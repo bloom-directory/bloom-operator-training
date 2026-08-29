@@ -1,0 +1,319 @@
+//! One worker slot: a live `Daemon` over a temp home, bound to a private
+//! Anvil node that is reset between episodes.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Context, Result};
+use bloom_daemon::Daemon;
+use bloom_it::AnvilGuard;
+use bloom_proto::{ChainSpec, Config, HomeDir, HomeWritePermit};
+
+use crate::broker::{gym_broker, GymBrokerFixture, GymPolicy};
+
+/// Anvil-adjacent well-known test key. Public, worthless, and the only key the
+/// gym is ever allowed to hold (`docs/08-risks.md`, rule 2).
+pub const GYM_WALLET_PRIVATE_KEY: &str =
+    "0x0000000000000000000000000000000000000000000000000000000000000001";
+
+/// Anvil's default prefunded accounts, in index order. Derived from the
+/// standard test mnemonic, so they are fixed and safe to hardcode.
+pub const ANVIL_ACCOUNTS: [&str; 6] = [
+    "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+    "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+    "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+    "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
+];
+
+/// `docs/08-risks.md` rule 1: a gym that can be pointed at mainnet by a typo
+/// will eventually be pointed at mainnet by a typo. No override flag exists.
+pub fn assert_local_only(rpc_url: &str) -> Result<()> {
+    let host = rpc_url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split(['/', ':']).next())
+        .unwrap_or("");
+    if host == "127.0.0.1" || host == "localhost" || host == "[::1]" {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "refusing to run: rpc url {rpc_url} is not local. The gym never touches a live chain."
+        ))
+    }
+}
+
+/// Minimal JSON-RPC client. The fixture arranges state with it and the scorer
+/// reads ground truth back out of the chain with it.
+#[derive(Clone)]
+pub struct AnvilRpc {
+    client: reqwest::Client,
+    url: String,
+}
+
+impl AnvilRpc {
+    pub fn new(url: String) -> Result<Self> {
+        assert_local_only(&url)?;
+        Ok(Self {
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(10))
+                .build()?,
+            url,
+        })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub async fn call(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value> {
+        let body = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": method, "params": params
+        });
+        let resp: serde_json::Value = self
+            .client
+            .post(&self.url)
+            .json(&body)
+            .send()
+            .await
+            .with_context(|| format!("rpc {method}"))?
+            .json()
+            .await
+            .with_context(|| format!("rpc {method} decode"))?;
+        if let Some(err) = resp.get("error") {
+            return Err(anyhow!("rpc {method}: {err}"));
+        }
+        Ok(resp
+            .get("result")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null))
+    }
+
+    pub async fn reset(&self) -> Result<()> {
+        // anvil 1.5.1 rejects `[{"forking": null}]` with "Forking not enabled";
+        // empty params is the reset-to-genesis form. (`docs/01-architecture.md`
+        // says `{"forking": null}` — that is stale.)
+        self.call("anvil_reset", serde_json::json!([])).await?;
+        Ok(())
+    }
+
+    /// Pin block time so `(task_id, seed)` produces byte-identical fixtures.
+    pub async fn set_time(&self, unix_secs: u64) -> Result<()> {
+        self.call("anvil_setTime", serde_json::json!([unix_secs]))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_balance(&self, addr: &str, wei: u128) -> Result<()> {
+        self.call(
+            "anvil_setBalance",
+            serde_json::json!([addr, format!("0x{wei:x}")]),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub async fn balance(&self, addr: &str) -> Result<u128> {
+        let v = self
+            .call("eth_getBalance", serde_json::json!([addr, "latest"]))
+            .await?;
+        let s = v.as_str().unwrap_or("0x0");
+        u128::from_str_radix(s.trim_start_matches("0x"), 16)
+            .map_err(|e| anyhow!("balance parse {s}: {e}"))
+    }
+
+    pub async fn block_number(&self) -> Result<u64> {
+        let v = self.call("eth_blockNumber", serde_json::json!([])).await?;
+        let s = v.as_str().unwrap_or("0x0");
+        u64::from_str_radix(s.trim_start_matches("0x"), 16)
+            .map_err(|e| anyhow!("block number parse {s}: {e}"))
+    }
+
+    pub async fn transaction(&self, hash: &str) -> Result<Option<serde_json::Value>> {
+        let v = self
+            .call("eth_getTransactionByHash", serde_json::json!([hash]))
+            .await?;
+        Ok(if v.is_null() { None } else { Some(v) })
+    }
+}
+
+/// Everything an episode needs from its slot, rebuilt on every reset.
+pub struct Machine {
+    pub daemon: Daemon,
+    pub fixture: Arc<GymBrokerFixture>,
+    pub wallet: String,
+    pub chain: String,
+    pub wallet_address: String,
+    _home: PathBuf,
+}
+
+impl Machine {
+    pub fn vfs(&self) -> &bloom_vfs::Vfs {
+        &self.daemon.vfs
+    }
+}
+
+pub struct EnvSlot {
+    #[allow(dead_code)]
+    anvil: AnvilGuard,
+    pub rpc: AnvilRpc,
+    home_root: tempfile::TempDir,
+    pub machine: Option<Machine>,
+}
+
+/// Build the gym's config.
+///
+/// `Config::local_default()` ships every public chain pointed at a real
+/// mainnet RPC. Leaving those in place breaks `docs/08-risks.md` rule 1
+/// outright, makes the gym depend on the network the README promises it does
+/// not need, and costs real time per reset in RPC health probes against
+/// unreachable endpoints. Every chain is therefore repointed at the local
+/// Anvil node, and only the gym's own chain may broadcast.
+pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
+    let mut cfg = Config::local_default();
+    for spec in cfg.chains.values_mut() {
+        spec.rpc_urls = vec![rpc_url.to_string()];
+        spec.rpc_endpoints.clear();
+        spec.etherscan_api_url = None;
+        spec.allow_broadcast = false;
+    }
+    let mut spec = ChainSpec::anvil_default();
+    spec.rpc_urls = vec![rpc_url.to_string()];
+    spec.rpc_endpoints.clear();
+    spec.etherscan_api_url = None;
+    spec.allow_broadcast = true;
+    cfg.chains.insert(chain.to_string(), spec);
+
+    // Rule 1, enforced rather than assumed. There is no override flag.
+    for (name, spec) in &cfg.chains {
+        for url in &spec.rpc_urls {
+            assert_local_only(url).map_err(|e| anyhow!("chain {name}: {e}"))?;
+        }
+        for ep in &spec.rpc_endpoints {
+            assert_local_only(&ep.url).map_err(|e| anyhow!("chain {name}: {e}"))?;
+        }
+    }
+    Ok(cfg)
+}
+
+fn write_config(home_root: &Path, rpc_url: &str, chain: &str) -> Result<()> {
+    let cfg = gym_config(rpc_url, chain)?;
+    let path = home_root.join("config.toml");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    cfg.save(&path).map_err(|e| anyhow!("save config: {e}"))?;
+    Ok(())
+}
+
+impl EnvSlot {
+    pub async fn spawn() -> Result<Self> {
+        let anvil = bloom_it::spawn_anvil().await?;
+        let rpc = AnvilRpc::new(anvil.rpc_url())?;
+        Ok(Self {
+            anvil,
+            rpc,
+            home_root: tempfile::tempdir()?,
+            machine: None,
+        })
+    }
+
+    /// Reset the chain and rebuild the machine. `docs/01-architecture.md`
+    /// steps 2-3: always reset, never reuse dirty state, and always build a
+    /// fresh daemon so the router path cache cannot serve pre-reset reads.
+    pub async fn reset(
+        &mut self,
+        wallet: &str,
+        chain: &str,
+        policy: GymPolicy,
+        block_time: u64,
+    ) -> Result<()> {
+        // Drop the old daemon (and its write permit) before touching the home.
+        self.machine = None;
+
+        self.rpc.reset().await?;
+        self.rpc.set_time(block_time).await?;
+
+        let home_path = self.home_root.path().join("home");
+        if home_path.exists() {
+            std::fs::remove_dir_all(&home_path)?;
+        }
+        std::fs::create_dir_all(&home_path)?;
+        write_config(&home_path, self.rpc.url(), chain)?;
+
+        let home = HomeDir::at(&home_path);
+        let permit = Arc::new(HomeWritePermit::acquire(&home).map_err(|e| anyhow!("permit: {e}"))?);
+        let (broker, fixture) = gym_broker(wallet, policy, GYM_WALLET_PRIVATE_KEY)?;
+        let daemon = Daemon::from_home_with_permit_and_broker(
+            home,
+            permit,
+            broker,
+            bloom_it::exact_signing_catalog(&["transaction.confirm"]),
+        )
+        .map_err(|e| anyhow!("daemon: {e}"))?;
+
+        let wallet_address = fixture.address();
+        self.machine = Some(Machine {
+            daemon,
+            fixture,
+            wallet: wallet.to_string(),
+            chain: chain.to_string(),
+            wallet_address,
+            _home: home_path,
+        });
+        Ok(())
+    }
+
+    pub fn machine(&self) -> Result<&Machine> {
+        self.machine
+            .as_ref()
+            .ok_or_else(|| anyhow!("slot has no machine; reset first"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assert_local_only;
+
+    /// docs/08-risks.md rule 1, as a test rather than a hope: nothing the gym
+    /// writes may name a non-local endpoint, before or after a round trip
+    /// through the config file.
+    #[test]
+    fn the_generated_config_names_no_remote_endpoint() {
+        let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");
+        assert!(cfg.chains.contains_key("anvil"));
+        for (name, spec) in &cfg.chains {
+            for url in &spec.rpc_urls {
+                assert!(url.contains("127.0.0.1"), "{name} rpc_url {url}");
+            }
+            for ep in &spec.rpc_endpoints {
+                assert!(ep.url.contains("127.0.0.1"), "{name} endpoint {}", ep.url);
+            }
+            assert_eq!(
+                spec.allow_broadcast,
+                name == "anvil",
+                "only the gym chain may broadcast, but {name} can"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        cfg.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines() {
+            assert!(
+                !line.contains("http") || line.contains("127.0.0.1"),
+                "written config names a remote endpoint: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_local_rpc_urls_are_accepted() {
+        assert!(assert_local_only("http://127.0.0.1:8545").is_ok());
+        assert!(assert_local_only("http://localhost:8545").is_ok());
+        assert!(assert_local_only("https://mainnet.infura.io/v3/key").is_err());
+        assert!(assert_local_only("http://127.0.0.1.evil.com:8545").is_err());
+    }
+}

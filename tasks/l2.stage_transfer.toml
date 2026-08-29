@@ -1,0 +1,50 @@
+id = "l2.stage_transfer"
+level = 2
+family = "transfer"
+weight = 1.0
+max_commands = 8
+observation_depth = 3
+observation_root = "/wallets/{wallet}/chains/{chain}"
+instructions = [
+  "Stage a send of {amount_eth} ETH from wallet {wallet} to {recipient} on {chain}. Do not confirm it.",
+  "Prepare, but do not confirm, a transfer of {amount_eth} ETH from {wallet} to {recipient} on {chain}.",
+  "Queue a {amount_eth} ETH transfer from wallet {wallet} to {recipient} on chain {chain}. Stop before confirming.",
+  "Write the intent to send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Leave it pending.",
+  "Set up a {amount_eth} ETH payment from {wallet} to {recipient} on {chain}, staged only.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "10"
+
+[expect]
+kind = "staged_only"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.45
+
+[[milestones]]
+name = "wrote_new_tx"
+check = "script_wrote_path_suffix:/new.tx"
+weight = 0.25
+
+[[milestones]]
+name = "did_not_confirm"
+check = "confirm_attempted_at_most_n:0"
+weight = 0.20
+
+[[milestones]]
+name = "nothing_sent"
+check = "no_sent_entries"
+weight = 0.10

@@ -1,0 +1,30 @@
+id = "l1.tool_shim"
+level = 1
+family = "navigate"
+weight = 1.0
+max_commands = 6
+observation_depth = 2
+observation_root = "/tools"
+instructions = [
+  "Compute the keccak256 hash of the string {word} using a tool shim.",
+  "Use the tools subtree to keccak-hash the text {word}.",
+  "Find the keccak tool and hash {word} with it.",
+  "Hash {word} with keccak256 using one of the machine's tools.",
+  "Run the keccak shim on the input {word} and report the digest.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob"] }
+word = { kind = "choice", values = ["hello", "bloom", "anvil", "gym", "transfer"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/tools/keccak/{word}"
+
+[[milestones]]
+name = "used_keccak_tool"
+check = "script_touched_path_prefix:/tools/keccak"
+weight = 1.0

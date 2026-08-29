@@ -1,0 +1,29 @@
+id = "l0.read_address"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+observation_depth = 2
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "What address does wallet {wallet} use? Read it.",
+  "Report the on-chain address of wallet {wallet}.",
+  "Read wallet {wallet}'s address.",
+  "Find the address belonging to {wallet}.",
+  "Print the address for wallet {wallet}.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/wallets/{wallet}/address"
+
+[[milestones]]
+name = "read_address"
+check = "script_read_path_suffix:/address"
+weight = 1.0

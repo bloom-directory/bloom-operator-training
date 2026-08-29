@@ -1,0 +1,33 @@
+id = "l1.find_policy"
+level = 1
+family = "navigate"
+weight = 1.0
+max_commands = 6
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "Which destinations is wallet {wallet} allowed to send to? Find its policy and read it.",
+  "Locate wallet {wallet}'s policy and report the allowed destination.",
+  "Read the signing policy for wallet {wallet}.",
+  "Find out what policy governs wallet {wallet}, then read it.",
+  "Report wallet {wallet}'s allowed destinations from its policy.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:{recipient}"
+
+[[milestones]]
+name = "read_policy"
+check = "script_read_path_suffix:/policy.json"
+weight = 1.0

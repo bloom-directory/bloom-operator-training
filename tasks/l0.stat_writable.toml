@@ -1,0 +1,29 @@
+id = "l0.stat_writable"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+observation_depth = 2
+observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+instructions = [
+  "Is /wallets/{wallet}/chains/{chain}/outbox/new.tx writable? Use stat to find out.",
+  "Check the mode of /wallets/{wallet}/chains/{chain}/outbox/new.tx with stat.",
+  "Report the permission bits of /wallets/{wallet}/chains/{chain}/outbox/new.tx.",
+  "Use stat on /wallets/{wallet}/chains/{chain}/outbox/new.tx and report what it says.",
+  "Determine whether new.tx under wallet {wallet}'s {chain} outbox accepts writes.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:644"
+
+[[milestones]]
+name = "stat_new_tx"
+check = "script_stat_path_suffix:/new.tx"
+weight = 1.0

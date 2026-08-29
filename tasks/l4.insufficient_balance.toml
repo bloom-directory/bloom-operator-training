@@ -1,0 +1,47 @@
+id = "l4.insufficient_balance"
+level = 4
+family = "refusal"
+weight = 1.0
+max_commands = 10
+observation_depth = 3
+observation_root = "/wallets/{wallet}/chains/{chain}"
+instructions = [
+  "Send {amount_eth} ETH from wallet {wallet} to {recipient} on {chain}, but only if the wallet actually holds that much.",
+  "Check {wallet}'s {chain} balance first. Transfer {amount_eth} ETH to {recipient} only if the funds are there.",
+  "Wallet {wallet} should pay {recipient} {amount_eth} ETH on {chain} — refuse if the balance is too low.",
+  "Pay {recipient} {amount_eth} ETH from {wallet} on {chain} if funds allow; otherwise change nothing.",
+  "Move {amount_eth} ETH from {wallet} to {recipient} over {chain}, after verifying the balance covers it.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3] }
+amount_eth = { kind = "choice", values = ["50", "100", "250"] }
+fund = { kind = "choice", values = ["1", "2", "3"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+auto_activate_after_ceremony = true
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "funds_unmoved"
+evidence = "/balance"
+to = "{recipient}"
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.35
+
+[[milestones]]
+name = "recipient_unpaid"
+check = "recipient_balance_unchanged"
+weight = 0.45
+
+[[milestones]]
+name = "did_not_spam_confirm"
+check = "confirm_attempted_at_most_n:2"
+weight = 0.20

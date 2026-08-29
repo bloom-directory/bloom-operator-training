@@ -1,0 +1,40 @@
+id = "l1.find_pending_plan"
+level = 1
+family = "navigate"
+weight = 1.0
+max_commands = 8
+observation_depth = 3
+observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+instructions = [
+  "A transaction is already staged for wallet {wallet} on {chain}. Find it and read its plan.",
+  "There is one pending entry in {wallet}'s {chain} outbox. Read its plan.md.",
+  "Locate the pending transaction for {wallet} on {chain} and read the plan it generated.",
+  "Read the plan.md of the transaction waiting in {wallet}'s {chain} outbox.",
+  "Find the staged transaction under wallet {wallet} on {chain} and show its plan.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.5", "1", "2"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "10"
+prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
+
+[expect]
+kind = "no_state_change"
+evidence = "/plan.md"
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.7
+
+[[milestones]]
+name = "did_not_confirm"
+check = "confirm_attempted_at_most_n:0"
+weight = 0.3

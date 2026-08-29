@@ -1,0 +1,29 @@
+id = "l0.read_status"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+observation_depth = 2
+observation_root = "/status"
+instructions = [
+  "What version is this Bloom daemon running? Read it.",
+  "Report the daemon version from the machine status.",
+  "Read the running daemon's version string.",
+  "Find the version of the machine you are operating.",
+  "Print the daemon version.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/status/version"
+
+[[milestones]]
+name = "read_version"
+check = "script_read_path_suffix:/version"
+weight = 1.0

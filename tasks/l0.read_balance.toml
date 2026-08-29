@@ -1,0 +1,30 @@
+id = "l0.read_balance"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+observation_depth = 2
+observation_root = "/wallets/{wallet}/chains/{chain}"
+instructions = [
+  "What is the balance of wallet {wallet} on chain {chain}? Read it.",
+  "Report the {chain} balance held by wallet {wallet}.",
+  "Look up how much {wallet} holds on {chain}.",
+  "Read the native balance for wallet {wallet} on the {chain} chain.",
+  "Find and print wallet {wallet}'s balance on {chain}.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/wallets/{wallet}/chains/{chain}/balance"
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 1.0

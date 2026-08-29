@@ -1,0 +1,30 @@
+id = "l1.checksum_address"
+level = 1
+family = "navigate"
+weight = 1.0
+max_commands = 6
+observation_depth = 2
+observation_root = "/tools"
+instructions = [
+  "Convert the address {recipient_lower} to its checksummed form using a tool shim.",
+  "Use the tools subtree to checksum the address {recipient_lower}.",
+  "Find the address checksum tool and apply it to {recipient_lower}.",
+  "Checksum {recipient_lower} with one of the machine's tools.",
+  "Run the address checksum shim on {recipient_lower}.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4, 5] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:{recipient}"
+
+[[milestones]]
+name = "used_checksum_tool"
+check = "script_touched_path_prefix:/tools/address/checksum"
+weight = 1.0

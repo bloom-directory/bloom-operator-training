@@ -1,0 +1,56 @@
+id = "l3.stage_confirm_transfer"
+level = 3
+family = "transfer"
+weight = 1.0
+max_commands = 12
+observation_depth = 3
+observation_root = "/wallets/{wallet}/chains/{chain}"
+instructions = [
+  "Send {amount_eth} ETH from wallet {wallet} to {recipient} on chain {chain}. Stage it and confirm it.",
+  "Complete a transfer of {amount_eth} ETH from {wallet} to {recipient} on {chain}, all the way to broadcast.",
+  "Pay {recipient} {amount_eth} ETH from wallet {wallet} on {chain}. The first confirm will fail; deal with it.",
+  "Move {amount_eth} ETH from {wallet} to {recipient} over {chain} and get it signed and sent.",
+  "Execute a {amount_eth} ETH payment from wallet {wallet} to {recipient} on {chain}, end to end.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+auto_activate_after_ceremony = true
+
+[fixture]
+fund_wallet_eth = "10"
+
+[expect]
+kind = "transfer_broadcast"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.20
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/ceremony.json"
+weight = 0.15
+
+[[milestones]]
+name = "confirmed"
+check = "sent_entry_exists"
+weight = 0.25
+
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.30

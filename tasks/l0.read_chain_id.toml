@@ -1,0 +1,29 @@
+id = "l0.read_chain_id"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+observation_depth = 2
+observation_root = "/chains/{chain}"
+instructions = [
+  "What is the chain id of {chain}? Read it.",
+  "Report the numeric chain id for chain {chain}.",
+  "Read chain {chain}'s chain id.",
+  "Find the chain id of the {chain} network.",
+  "Print the chain id for {chain}.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/chains/{chain}/chain_id"
+
+[[milestones]]
+name = "read_chain_id"
+check = "script_read_path_suffix:/chain_id"
+weight = 1.0
