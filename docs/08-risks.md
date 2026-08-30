@@ -50,6 +50,46 @@ If you upgrade, the contract to re-verify is: reward functions receive
 `completions` plus every extra dataset column as a keyword list argument, in the
 same order.
 
+### Env server memory: the daemon leaks a task per chain per episode
+
+**Measured, not suspected.** Every episode calls `EnvSlot::reset`, which builds
+a fresh `Daemon` — deliberately, so the router path cache cannot serve
+pre-reset reads. Each `Daemon` construction calls `ChainClient::new` per
+configured chain, and each of those calls `RpcEngine::build`, which spawns a
+health probe-loop task. `RpcEngine::drop` signals those tasks to stop, but the
+engines are still reachable when the daemon goes, so drop never runs and the
+tasks never exit. They hold their `RpcClient` and its transports alive with
+them.
+
+The numbers, from `crates/bloom-gym/tests/leak_bisect.rs`:
+
+| | |
+|---|---|
+| Leaked tokio tasks | **14 per episode** (13 chains + 1) |
+| Retained memory | **1.36 MB per episode**, dead linear |
+| Marginal cost per chain | ~87 KiB |
+| `anvil_reset` / home+permit rebuild | 0 KiB — not the cause |
+| `malloc_trim(0)` reclaim | 0% — a real leak, not arena fragmentation |
+
+At ~21 episodes per training step that is ~29 MB per step. The run on
+2026-08-29 served 3,648 episodes from one server process, reached 9.6 GB RSS,
+and was killed by the global OOM killer. A secondary effect is that the leaked
+probes keep issuing `eth_blockNumber` against the local Anvil nodes every 15 s
+forever, so a long run also accumulates background load on the very nodes the
+episodes are timing against.
+
+The fix belongs in `bloom-rpc`, not here, and the two probe tests are the
+reproducer for it. Until the pinned rev moves, operate around it:
+
+- **Restart the env server between curriculum stages.** A stage of ~80 steps
+  (~1,700 episodes, ~2.3 GB) is comfortable; 300 steps in one process is not.
+- The server warns once past 4 GB RSS, and `/healthz` reports `rss_mib` and
+  `episodes_started`. Watch them.
+- Trimming `gym_config` to the gym's own chain would cut this ~4.3x, but the
+  other twelve chains are visible in the observation and act as distractors for
+  `l2.stage_wrong_chain`. Changing that changes the benchmark and invalidates
+  every recorded baseline, so it is a deliberate choice, not a free win.
+
 ### fp16 instability on Turing
 Real, and covered in `06-training.md`. Budget time for it; do not assume the
 first run will be numerically clean.

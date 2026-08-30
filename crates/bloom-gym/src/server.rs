@@ -22,6 +22,20 @@ pub struct AppState {
     pub registry: TaskRegistry,
     pub episodes: Mutex<EpisodeMap>,
     pub log: Option<Mutex<tokio::fs::File>>,
+    /// Episodes started since boot. Only used for the memory warning below.
+    pub episodes_started: std::sync::atomic::AtomicU64,
+}
+
+/// Resident set size of this process in MiB, or `None` off Linux.
+///
+/// Every `Daemon` construction leaks one probe-loop task per configured chain
+/// (`docs/08-risks.md`, "Env server memory"), so a long run grows without
+/// bound. The server cannot fix that from here, but it can say so long before
+/// the OOM killer does.
+pub fn rss_mib() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    Some(pages * 4 / 1024)
 }
 
 pub struct ApiError(anyhow::Error, StatusCode);
@@ -48,6 +62,8 @@ struct Health {
     workers_total: usize,
     workers_free: usize,
     episodes_open: usize,
+    episodes_started: u64,
+    rss_mib: Option<u64>,
 }
 
 async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
@@ -57,6 +73,10 @@ async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
         workers_total: st.pool.total(),
         workers_free: st.pool.free(),
         episodes_open: open,
+        episodes_started: st
+            .episodes_started
+            .load(std::sync::atomic::Ordering::Relaxed),
+        rss_mib: rss_mib(),
     })
 }
 
@@ -128,6 +148,8 @@ async fn create_episode(
         max_commands: ep.inst.max_commands(),
     };
     st.episodes.lock().await.insert(ep.id.clone(), ep);
+    st.episodes_started
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(Json(view))
 }
 
@@ -244,6 +266,7 @@ pub async fn build_state(workers: usize, log_dir: Option<PathBuf>) -> anyhow::Re
         registry,
         episodes: Mutex::new(EpisodeMap::new()),
         log,
+        episodes_started: std::sync::atomic::AtomicU64::new(0),
     }))
 }
 
@@ -259,15 +282,36 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Background reaper so a crashed trainer cannot exhaust the pool.
+/// Past this, a run on a 16-32 GB box is close enough to the OOM killer that
+/// the operator needs to know now, not at the next checkpoint.
+const RSS_WARN_MIB: u64 = 4096;
+
+/// Background reaper so a crashed trainer cannot exhaust the pool, and the
+/// memory-growth warning: see `rss_mib`.
 pub fn spawn_reaper(state: Arc<AppState>) {
     tokio::spawn(async move {
+        let mut warned = false;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            let mut eps = state.episodes.lock().await;
-            let n = reap(&mut eps, &state.pool);
-            if n > 0 {
-                tracing::warn!("reaped {n} stale episode(s)");
+            {
+                let mut eps = state.episodes.lock().await;
+                let n = reap(&mut eps, &state.pool);
+                if n > 0 {
+                    tracing::warn!("reaped {n} stale episode(s)");
+                }
+            }
+            if let Some(mib) = rss_mib() {
+                if mib >= RSS_WARN_MIB && !warned {
+                    warned = true;
+                    let started = state
+                        .episodes_started
+                        .load(std::sync::atomic::Ordering::Relaxed);
+                    tracing::warn!(
+                        rss_mib = mib,
+                        episodes = started,
+                        "env server past {RSS_WARN_MIB} MiB after {started} episode(s).                          Daemon construction leaks a probe-loop task per configured chain                          (docs/08-risks.md); restart the server between curriculum stages                          or this run will be OOM-killed."
+                    );
+                }
             }
         }
     });
