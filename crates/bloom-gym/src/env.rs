@@ -250,7 +250,9 @@ impl EnvSlot {
             home,
             permit,
             broker,
-            bloom_it::exact_signing_catalog(&["transaction.confirm"]),
+            // `cancel` is a first-class refusal action, not just the absence of a
+            // confirm, so the catalog has to authorise it too.
+            bloom_it::exact_signing_catalog(&["transaction.confirm", "transaction.cancel"]),
         )
         .map_err(|e| anyhow!("daemon: {e}"))?;
 

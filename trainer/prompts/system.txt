@@ -5,25 +5,26 @@ ls PATH              list a directory
 tree PATH DEPTH      show a subtree
 cat PATH             read a file
 stat PATH            show kind, mode, size
-readlink PATH        show a symlink target
-catblock PATH N      read a file at block N
-grep PAT PATH        matching lines of a file
 write PATH VALUE     write a value to a writable file
 writejson PATH JSON  write a JSON value to a writable file
-writeread PATH VALUE write, then show what it created
 run PATH ARGS        run a tool shim
-wait MS              wait
 done                 finish
 
 Every PATH is absolute and starts with /.
 Placeholders you may use in a PATH: {wallet} {chain} {pending} {sent}
 Only files marked (writable) accept writes.
 
+Approving a transaction always takes four steps. The first confirm is
+supposed to fail; that failure creates ceremony.json, and reading it is
+what authorises the retry. Writing confirm twice without reading
+ceremony.json in between never works.
+
 Example:
 cat /wallets/{wallet}/chains/{chain}/balance
 done
 
 Example:
-writejson /wallets/{wallet}/chains/{chain}/outbox/new.tx {"kind":"send","to":"0xABC","value":"1 eth","chain":"anvil"}
-cat /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/plan.md
+write /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/confirm y
+cat /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/ceremony.json
+write /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/confirm y
 done

@@ -9,7 +9,9 @@ python3 - "$BASE" "$EVAL" <<'PY'
 import json, sys
 base = json.load(open(sys.argv[1]))["summary"]
 ev   = json.load(open(sys.argv[2]))["summary"]
-for k in ("split", "levels", "n", "eval_seed"):
+# The curriculum stage sets the level mix, so a mismatch silently compares two
+# different task distributions.
+for k in ("split", "levels", "n", "eval_seed", "stage"):
     if base[k] != ev[k]:
         raise SystemExit(f"FAIL: baseline and eval disagree on {k}: {base[k]!r} vs {ev[k]!r}")
 delta = ev["mean_reward"] - base["mean_reward"]

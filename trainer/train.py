@@ -162,7 +162,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--levels", default="0,1")
-    ap.add_argument("--stage", default="start", choices=["start", "l0", "l1", "l2"])
+    ap.add_argument("--stage", default="start", choices=["start", "l0", "l1", "l2", "ceremony"])
     ap.add_argument("--prompts", type=int, default=256)
     ap.add_argument("--steps", type=int, default=0, help="0 = one epoch over --prompts")
     ap.add_argument("--out", default="runs/l01")
@@ -180,7 +180,19 @@ def main():
     ap.add_argument("--fp32-base", action="store_true",
                     help="last-resort fp16 stability fallback (docs/06-training.md)")
     ap.add_argument("--seed", type=int, default=0)
+    # Long runs get interrupted. Checkpoint often and be able to pick up where
+    # the last one left off, so an interruption costs minutes, not the run.
+    ap.add_argument("--save-steps", type=int, default=25)
+    ap.add_argument("--resume", default=None,
+                    help="checkpoint dir to resume from, or 'auto' for the latest in --out")
+    ap.add_argument("--init-adapter", default=None,
+                    help="LoRA adapter to continue training from (carries one "
+                         "curriculum stage's learning into the next)")
+    ap.add_argument("--tasks", default=None,
+                    help="comma-separated task ids to restrict to")
     args = ap.parse_args()
+    if args.tasks:
+        args.tasks = [t for t in args.tasks.split(",") if t]
 
     levels = [int(x) for x in args.levels.split(",") if x != ""]
     out = Path(args.out)
@@ -192,7 +204,8 @@ def main():
 
     tok = load_tokenizer(args.model)
     pairs = sample_tasks(gym, args.prompts, "train", levels=levels,
-                         stage=args.stage, seed=args.seed)
+                         stage=args.stage, seed=args.seed,
+                         tasks_filter=args.tasks)
     train = build_dataset(gym, pairs, tok, label="train")
 
     peft_config = LoraConfig(
@@ -219,7 +232,7 @@ def main():
         gradient_checkpointing=True,
         use_vllm=False,                # does not fit alongside the trainer in 6 GB
         logging_steps=1,
-        save_steps=50,
+        save_steps=args.save_steps,
         save_total_limit=None,         # every gate-passing adapter is worth keeping
         num_train_epochs=1,
         max_steps=args.steps or -1,
@@ -233,15 +246,43 @@ def main():
     )
 
     reward = make_reward_fn(gym.url, out / "rollouts.jsonl")
-    trainer = GRPOTrainer(
-        model=args.model,
-        reward_funcs=reward,
-        args=config,
-        train_dataset=train,
-        processing_class=tok,
-        peft_config=peft_config,
-    )
-    trainer.train()
+    # A curriculum only works if each stage starts where the last one ended.
+    # With --init-adapter we load that adapter as the live policy and keep
+    # training it, instead of creating a fresh one.
+    if args.init_adapter:
+        from peft import PeftModel
+        from transformers import AutoModelForCausalLM
+
+        base = AutoModelForCausalLM.from_pretrained(
+            args.model,
+            dtype="float32" if args.fp32_base else "float16",
+            attn_implementation="sdpa",
+        )
+        model = PeftModel.from_pretrained(base, args.init_adapter, is_trainable=True)
+        print(f"[curriculum] continuing from adapter {args.init_adapter}")
+        trainer = GRPOTrainer(
+            model=model,
+            reward_funcs=reward,
+            args=config,
+            train_dataset=train,
+            processing_class=tok,
+        )
+    else:
+        trainer = GRPOTrainer(
+            model=args.model,
+            reward_funcs=reward,
+            args=config,
+            train_dataset=train,
+            processing_class=tok,
+            peft_config=peft_config,
+        )
+    resume = args.resume
+    if resume == "auto":
+        ckpts = sorted(out.glob("checkpoint-*"),
+                       key=lambda p: int(p.name.split("-")[1]))
+        resume = str(ckpts[-1]) if ckpts else None
+        print(f"[resume] {'from ' + resume if resume else 'no checkpoint found, starting fresh'}")
+    trainer.train(resume_from_checkpoint=resume)
     trainer.save_model(str(out / "adapter"))
     print(f"saved adapter to {out / 'adapter'}")
     if torch.cuda.is_available():

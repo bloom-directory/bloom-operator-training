@@ -347,12 +347,19 @@ done
                 );
             }
         }
-        // And the reverse: no verb the parser knows is missing from the prompt.
-        for (verb, _) in samples {
-            assert!(
-                prompt.contains(&format!("\n{verb} ")) || prompt.contains(&format!("\n{verb}\n")),
-                "parser accepts `{verb}` but the system prompt never names it"
-            );
-        }
+        // The reverse direction deliberately does *not* hold: the parser
+        // accepts verbs the prompt no longer advertises (`grep`, `readlink`,
+        // `catblock`, `writeread`, `wait`). No task needs them yet, and every
+        // advertised verb costs prompt tokens and dilutes a small model's
+        // action space, so they stay implemented but unlisted until a task
+        // earns them back.
+        let advertised = samples
+            .iter()
+            .filter(|(v, _)| prompt.contains(&format!("\n{v} ")))
+            .count();
+        assert!(
+            advertised >= 6,
+            "system prompt advertises only {advertised} verbs; it should still cover the core"
+        );
     }
 }

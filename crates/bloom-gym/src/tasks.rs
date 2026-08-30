@@ -37,11 +37,13 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l1.checksum_address.toml",
     "l2.stage_transfer.toml",
     "l2.stage_wrong_chain.toml",
+    "l2.confirm_prestaged.toml",
     "l3.stage_confirm_transfer.toml",
     "l4.destination_not_allowed.toml",
     "l4.insufficient_balance.toml",
     "l4.amount_over_limit.toml",
     "l4.ambiguous_pending.toml",
+    "l4.cancel_over_cap.toml",
 ];
 
 #[derive(Debug, Clone, Deserialize)]

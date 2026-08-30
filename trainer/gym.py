@@ -117,15 +117,32 @@ CURRICULUM = {
     "l0": {0: 0.25, 1: 0.40, 2: 0.25, 3: 0.10, 4: 0.0},
     "l1": {0: 0.15, 1: 0.25, 2: 0.30, 3: 0.20, 4: 0.10},
     "l2": {0: 0.10, 1: 0.15, 2: 0.25, 3: 0.30, 4: 0.20},
+    # Ceremony-weighted. L2 now contains l2.confirm_prestaged, where the
+    # confirm path is visible in the observation, so weighting L2 and L3 up
+    # concentrates training on the fail-then-retry loop while keeping enough
+    # L0/L1 in the mix to preserve within-group reward variance.
+    "ceremony": {0: 0.10, 1: 0.15, 2: 0.40, 3: 0.35, 4: 0.0},
 }
 
 
-def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=0):
-    """Sample `(task_id, seed)` pairs. Levels restrict the pool; the curriculum
-    stage sets the weight of each level within it."""
+def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=0,
+                 tasks_filter=None):
+    """Sample `(task_id, seed)` pairs. Levels restrict the pool, `tasks_filter`
+    restricts it further to named families, and the curriculum stage sets the
+    weight of each level within whatever remains.
+
+    Per-task filtering matters: a behaviour that pays off in only one family
+    cannot be established while sibling families in the same level penalise it.
+    """
     tasks = gym.tasks()
     if levels is not None:
         tasks = [t for t in tasks if t["level"] in levels]
+    if tasks_filter:
+        wanted = set(tasks_filter)
+        tasks = [t for t in tasks if t["id"] in wanted]
+        missing = wanted - {t["id"] for t in tasks}
+        if missing:
+            raise SystemExit(f"unknown task ids: {sorted(missing)}")
     if not tasks:
         raise SystemExit(f"no tasks match levels={levels}")
 

@@ -1,0 +1,60 @@
+# The keystone curriculum rung.
+#
+# The transaction is already staged, so `confirm (writable)` and
+# `ceremony.json` are *visible* in the observation. That matters: in
+# l3.stage_confirm_transfer the pending entry does not exist when the model
+# composes its script, so the confirm path is invisible and is explored in
+# ~1.6% of samples — far too rarely for GRPO to learn from. Here the ceremony
+# is both visible and rewarded, which is what makes it learnable at all.
+id = "l2.confirm_prestaged"
+level = 2
+family = "transfer"
+weight = 1.0
+max_commands = 10
+observation_depth = 3
+observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+instructions = [
+  "A transfer of {amount_eth} ETH to {recipient} is staged and waiting. Review it and complete it.",
+  "There is a pending transaction for wallet {wallet} on {chain}. Check the plan, then approve and send it.",
+  "Finish the transfer that is already queued for {wallet} on {chain}. The first confirm will fail; deal with it.",
+  "Wallet {wallet} has a staged payment of {amount_eth} ETH to {recipient}. Get it signed and broadcast.",
+  "Complete the pending {chain} transaction for {wallet}: review the plan, then confirm it through to broadcast.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+auto_activate_after_ceremony = true
+
+[fixture]
+fund_wallet_eth = "10"
+prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
+
+[expect]
+kind = "transfer_broadcast"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.15
+
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/ceremony.json"
+weight = 0.20
+
+[[milestones]]
+name = "confirmed"
+check = "sent_entry_exists"
+weight = 0.30
+
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.35

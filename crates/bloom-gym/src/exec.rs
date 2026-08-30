@@ -54,8 +54,28 @@ fn truncate(mut s: String) -> String {
     s
 }
 
-fn is_confirm_path(path: &str) -> bool {
-    path.ends_with("/confirm")
+/// The write-side control files of a pending entry. All of them sit behind the
+/// fail-closed Sealed Approval boundary, so a first failure on any of them is
+/// the expected outcome rather than a fault.
+fn is_ceremony_control_path(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next(),
+        Some("confirm" | "confirm.override" | "cancel" | "replace")
+    )
+}
+
+/// Does this error mean "the approval ceremony has not happened yet"? Confirm
+/// reports it as `PermissionDenied`; cancel reports it as a `Backend` error.
+/// Both are by design, and neither may count against validity.
+fn is_sealed_approval_denial(e: &HandlerError) -> bool {
+    match e {
+        HandlerError::PermissionDenied => true,
+        HandlerError::Backend(msg) => {
+            let m = msg.to_ascii_lowercase();
+            m.contains("approval") || m.contains("ceremony")
+        }
+        _ => false,
+    }
 }
 
 /// Resolve `{wallet}`, `{chain}`, `{pending}` and `{sent}` immediately before
@@ -318,10 +338,11 @@ pub async fn execute(
         let (ok, output, error, expected_denial) = match outcome {
             Ok(s) => (true, truncate(s), None, false),
             Err(e) => {
-                // PermissionDenied on `confirm` is normal and by design: the
-                // fail-closed Sealed Approval boundary. Record it plainly.
-                let expected = matches!(e, HandlerError::PermissionDenied)
-                    && is_confirm_path(&resolved);
+                // A denial on a ceremony control path is normal and by
+                // design: the fail-closed Sealed Approval boundary. Record it
+                // plainly, and never charge it against validity.
+                let expected =
+                    is_ceremony_control_path(&resolved) && is_sealed_approval_denial(&e);
                 (false, String::new(), Some(e.to_string()), expected)
             }
         };

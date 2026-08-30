@@ -77,9 +77,14 @@ def main():
     ap.add_argument("--split", default="test", choices=["train", "validation", "test"])
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--temperature", type=float, default=0.0)
-    ap.add_argument("--stage", default="l1")
+    ap.add_argument("--stage", default="l1",
+                    choices=["start", "l0", "l1", "l2", "ceremony"])
     ap.add_argument("--out", default=None)
+    ap.add_argument("--tasks", default=None,
+                    help="comma-separated task ids to restrict to")
     args = ap.parse_args()
+    if args.tasks:
+        args.tasks = [t for t in args.tasks.split(",") if t]
 
     levels = [int(x) for x in args.levels.split(",") if x != ""]
     gym = Gym()
@@ -88,7 +93,8 @@ def main():
     # The fixed seed makes the evaluation set identical across runs, which is
     # what makes "+0.15 over baseline" a measurable claim.
     pairs = sample_tasks(gym, args.n, args.split, levels=levels,
-                         stage=args.stage, seed=args.seed)
+                         stage=args.stage, seed=args.seed,
+                         tasks_filter=args.tasks)
 
     tok, model = load_policy(args.model, args.adapter)
 
@@ -146,6 +152,7 @@ def main():
         "levels": levels,
         "n": len(rows),
         "eval_seed": args.seed,
+        "stage": args.stage,
         "temperature": args.temperature,
         "mean_reward": statistics.fmean(rewards) if rewards else 0.0,
         "std_reward": statistics.pstdev(rewards) if len(rewards) > 1 else 0.0,
