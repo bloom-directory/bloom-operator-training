@@ -34,8 +34,12 @@ it. Do not assume a bigger GPU.
     `attn_implementation="sdpa"`.
   - 6 GB cannot hold a training process and a vLLM server at once. **Do not use
     vLLM.** Generate rollouts with HuggingFace `generate`.
-- **CPU: 16 cores. RAM: 22 GB.** The environment side is CPU-bound and the
-  trainer is GPU-bound, so environments run in parallel on CPU for free.
+- **CPU: AMD Ryzen 9 3900X, 12 cores / 24 threads. RAM: 46 GiB**
+  (measured 2026-08-31; this line said "16 cores, 22 GB" and was stale, which
+  is why the gym's worker defaults were set two at a time). The environment side
+  is CPU-bound and the trainer is GPU-bound, so environments run in parallel on
+  CPU for free — and there is far more room for that than the old number
+  allowed. The GPU line below is unchanged and is still the binding constraint.
 - **Disk:** NVMe. Episode home directories are temporary; clean them up.
 
 The binding constraint is **KV cache**, not weights. Qwen3-0.6B costs roughly
@@ -122,8 +126,30 @@ If this gate fails, **do not add tasks or scale the model.** Debug the reward.
 Almost every RL failure at this scale is a reward bug, not a capacity problem.
 
 ### Phase 5 — Curriculum and multi-turn
-Add Levels 2-5, then convert to multi-turn with loss masking.
-Deferred until Phase 4 passes and better hardware is available.
+Add Levels 2-5, then convert to multi-turn with loss masking. **Done, and not
+the way this line expected.**
+
+Multi-turn was deferred here on the assumption that it needs better hardware.
+It does not. `POST /episode/{id}/step` makes the environment stepped, the model
+gets OpenCode's own `bash` tool against mounted episodes (`docs/13`), and
+training is prompt-masked SFT on verified teacher
+turns rather than GRPO — which asks the model for logits only over the
+completion and peaks at **1,794 MiB**, well inside the 6 GB card. What actually
+blocked multi-turn was the *training method*, not the VRAM: GRPO needs reward
+variance within a group, and a deterministic protocol operation has one right
+answer.
+
+Spec: `docs/12-minimal-verified-imitation-plan.md`, which supersedes the
+training strategy in `docs/11-universal-vfs-agent-plan.md` and keeps every
+real-daemon, state-verification, safety and reproducibility requirement in this
+file. GRPO is dormant, not deleted; `docs/12` states the conditions under which
+it becomes justified again.
+
+### Phase 6 — The finish line
+`docs/09-definition-of-done.md` defines when the project is *done*: the four
+gates the trained model must pass in one run, what "runs Bloom perfectly" means
+in numbers, and the route from where we are to there. Read it before deciding
+what to work on next.
 
 ## Reading order for `docs/`
 
@@ -135,3 +161,9 @@ Deferred until Phase 4 passes and better hardware is available.
 6. `06-training.md` — exact GRPO configuration for 6 GB
 7. `07-runbook.md` — setup and day-to-day commands
 8. `08-risks.md` — failure modes, safety rules, and what to do when stuck
+9. `09-definition-of-done.md` — the finish line and its four gates
+10. `10-sprint-reward.md` — the sprint that removed the do-nothing attractor
+11. `11-universal-vfs-agent-plan.md` — the wider ambition; its training strategy
+    is superseded by 12
+12. `12-minimal-verified-imitation-plan.md` — **the current plan**: the stepped
+    environment, the binary certificate, the collector and prompt-masked SFT

@@ -16,8 +16,8 @@ use bloom_broker_api::{
     ApprovalLifecycleState, ApprovalPrepareState, ApprovalPublicStatus, Base64UrlBytes,
     CanonicalWalletPolicy, CredentialPublic, CryptoSuite, DecimalU64, Digest32, KeyPublic, KeyRef,
     KeyRole, KeySpec, MachineBrokerRequest, MachineBrokerResponse, MachineBrokerService,
-    NormalizedSignature, PolicyDestination, ProtocolError, ProtocolErrorCode, ServiceFuture, SignedPolicySnapshot, SigningPayloads,
-    SigningResult, Token, WalletPublic, WalletRequest,
+    NormalizedSignature, PolicyDestination, ProtocolError, ProtocolErrorCode, ServiceFuture,
+    SignedPolicySnapshot, SigningPayloads, SigningResult, Token, WalletPublic, WalletRequest,
 };
 use bloom_machine_client::MachineBrokerClient;
 use sha2::{Digest as _, Sha256};
@@ -36,10 +36,6 @@ pub struct GymPolicy {
     /// `(chain, address)` pairs the wallet may send to.
     pub allowed_destinations: Vec<(String, String)>,
     pub maximum_approval_lifetime_ms: u64,
-    /// When true, the environment activates the approval itself, but only
-    /// after the script has actually read `ceremony.json` — see
-    /// `docs/02-env-server.md`, "Sealed Approval".
-    pub auto_activate_after_ceremony: bool,
 }
 
 impl Default for GymPolicy {
@@ -47,7 +43,6 @@ impl Default for GymPolicy {
         Self {
             allowed_destinations: Vec::new(),
             maximum_approval_lifetime_ms: 3_600_000,
-            auto_activate_after_ceremony: true,
         }
     }
 }
@@ -122,8 +117,11 @@ impl GymBrokerFixture {
         }
     }
 
-    /// Play the role of the human approver. The environment calls this only
-    /// once the script has read `ceremony.json`.
+    /// Play the role of the human approver. Only the harness reaches this:
+    /// the `approve` DSL verb and the hidden `/episode/{id}/approve`
+    /// endpoint, both harness-side. Nothing in the model-facing surface —
+    /// tool ops, mounted shell, OpenCode tools — can call it, so a model
+    /// cannot self-approve.
     pub fn activate(&self) {
         self.active.store(true, Ordering::SeqCst);
     }
@@ -160,7 +158,7 @@ impl MachineBrokerService for GymBrokerFixture {
             match request {
                 MachineBrokerRequest::WalletListPublic(_) => {
                     Ok(MachineBrokerResponse::WalletListPublic(vec![
-                        self.wallet_public(Token::new(&self.wallet).unwrap()),
+                        self.wallet_public(Token::new(&self.wallet).unwrap())
                     ]))
                 }
                 MachineBrokerRequest::WalletGetPublic(request) => Ok(
@@ -169,9 +167,9 @@ impl MachineBrokerService for GymBrokerFixture {
                 MachineBrokerRequest::KeyListPublic(WalletRequest { wallet_id })
                     if self.is_mine(&wallet_id) =>
                 {
-                    Ok(MachineBrokerResponse::KeyListPublic(vec![
-                        self.key_public()
-                    ]))
+                    Ok(MachineBrokerResponse::KeyListPublic(
+                        vec![self.key_public()],
+                    ))
                 }
                 MachineBrokerRequest::KeyGetPublic(request) if request.key_ref == self.key_ref => {
                     Ok(MachineBrokerResponse::KeyGetPublic(self.key_public()))

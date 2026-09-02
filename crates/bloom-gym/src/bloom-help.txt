@@ -1,0 +1,39 @@
+Bloom mounts an agentic Ethereum wallet as a directory for agents. EXPERIMENTAL / UNAUDITED ALPHA: do not use with funds you cannot afford to lose, and review every generated transaction plan before signing. Read balances, contracts, ENS, prices, and status with cat/ls; stage wallet actions by writing intents into an outbox; confirm only after reviewing the generated plan. New agents should read https://bloom.directory/SKILL.md, then run bloom init and bloom serve --mount ~/bloom. Use bloom vfs only as a fallback when mounting is unavailable.
+
+Usage: bloom [OPTIONS] <COMMAND>
+
+Commands:
+  status       Show daemon status (chains configured, version, uptime)
+  vfs          VFS path operations (no NFS mount required)
+  wallet       Wallet management
+  request      Paid/free HTTP requests via the `/requests` VFS surface
+  serve        Run the daemon as a long-lived process
+  ipc          Talk to a running `bloom serve` over its UDS JSON-RPC socket
+  petals       Manage wasm petals: install, app, list, uninstall [aliases: petal]
+  update       Check for newer bloom releases on GitHub and inspect the current update-checker state
+  init         Initialise ~/.bloom with default config + dirs
+  completions  Print a shell completion script
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --home <HOME>
+          Override home directory (default: ~/.bloom)
+          
+          [env: BLOOM_HOME=]
+
+      --connect <ENDPOINT>
+          Connect to an explicit Bloom IPC endpoint.
+          
+          Currently only Unix socket endpoints are supported: `unix:/path/to/bloom.sock`. A bare path is accepted as a compatibility shorthand.
+
+      --ipc-socket <PATH>
+          Compatibility alias for `--connect unix:<path>`
+
+  -q, --quiet
+          Suppress daemon/diagnostic logs on stderr (values still print on stdout). `RUST_LOG` overrides this when set
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version

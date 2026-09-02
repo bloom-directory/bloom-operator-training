@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/chains/{chain}"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Read chain {chain}'s chain id.",
   "Find the chain id of the {chain} network.",
   "Print the chain id for {chain}.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I am configuring a client and need the numeric id {chain} identifies itself by. Go and look.",
+  "Which EIP-155 id belongs to {chain}? Check the machine rather than guessing.",
 ]
 
 [params]

@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/chains/{chain}"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Read the latest block number on chain {chain}.",
   "Find the head block number for {chain}.",
   "Print the {chain} chain head block number.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "How far along is {chain}? I want the tip block, not an estimate.",
+  "Check how many blocks {chain} has produced so far and tell me the number.",
 ]
 
 [params]

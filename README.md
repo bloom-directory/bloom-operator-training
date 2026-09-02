@@ -4,8 +4,14 @@ A reinforcement-learning gym for training small language models to operate a
 Bloom machine through its VFS.
 
 `PLAN.md` is the master plan and the phase gates. `docs/` holds the detailed
-specifications. Phases 0-4 are implemented; Phase 5 (curriculum extension and
-multi-turn) is deferred as the plan describes.
+specifications. Phases 0-5 are implemented.
+`docs/12-minimal-verified-imitation-plan.md` is the current plan and describes
+how the model is trained today: a stepped environment, OpenCode's own `bash`
+tool against mounted episodes (see
+`docs/13-real-opencode-mounted-vfs-plan.md`; the `bloom_vfs` action remains
+only as the gym's internal `/step` execution representation), a
+binary certificate over machine state, and prompt-masked SFT on verified teacher
+turns, with on-policy expert correction. GRPO is dormant, not deleted.
 
 ## What this is
 
@@ -36,22 +42,35 @@ bloom-grpo-gym/
   PLAN.md                  master plan, phases, acceptance gates
   docs/                    detailed specifications (read before coding)
   crates/bloom-gym/        Rust environment server (axum over a real Daemon)
-    src/dsl.rs             the command language the model emits
+    src/action.rs          the internal `/step` action representation (legacy)
+    src/shell.rs           the pinned OpenCode `bash` contract + the confined
+                           mounted-shell runner
+    src/fuse_mount.rs      the mount backends: NFS where the host allows it,
+                           FUSE where it does not
+    src/dsl.rs             the single-turn script language (calibration fixtures)
     src/broker.rs          Broker fixture with a per-task policy
-    src/env.rs             worker slot: Anvil + Daemon, reset per episode
+    src/env.rs             worker slot: Anvil + Daemon + its mount, reset per
+                           episode
     src/tasks.rs           task registry and the seeded generator
     src/obs.rs             compact tree rendering for the prompt
     src/exec.rs            script execution against a live daemon
     src/score.rs           the reward function
     src/solutions.rs       reference, partial and reward-hack scripts
     src/episode.rs         episode lifecycle and the worker pool
-    src/server.rs          the HTTP API
-  trainer/                 Python GRPO trainer (TRL + PEFT)
-    train.py               GRPO training loop
-    evaluate.py            baseline and post-training evaluation
+    src/server.rs          the HTTP API, including POST /episode/{id}/step
+  trainer/                 Python trainer
+    agent_loop.py          the one multi-turn tool loop, shared by both models
+    policies.py            teacher (OpenAI-compatible HTTP) and student (local LoRA)
+    trajectory.py          the verified corpus and its rules
+    collect.py             demonstrations and corrections, one function
+    sft.py                 prompt-masked SFT on teacher turns only
+    cycle.py               the correction loop and its per-round manifests
+    blackbox.py            the unseen-request test through a plain tool harness
+    evaluate.py            baseline and post-training evaluation, script or agent
     gym.py                 HTTP client, split rule, curriculum sampling
-    prompts/system.txt     the system prompt (kept in sync by a parser test)
-  tasks/                   task suite definitions (TOML), 17 families, levels 0-4
+    train.py               GRPO training loop (dormant)
+    prompts/system.txt     the single-turn system prompt (kept in sync by a test)
+  tasks/                   task suite definitions (TOML), 20 families, levels 0-4
   scripts/                 the phase gates and run helpers
 ```
 
@@ -84,17 +103,26 @@ for cargo to resolve the dependencies.
 
 ```bash
 cargo build --release -p bloom-gym    # Phase 0
-cargo test  --release -p bloom-gym    # unit tests, including prompt/parser drift
-scripts/smoke-env.sh                  # Phase 1
+cargo test  --release -p bloom-gym    # unit + verdict tests (the certificate)
+cargo clippy --all-targets --all-features -- -D warnings
+scripts/smoke-env.sh                  # Phase 1: single-turn episodes
+scripts/smoke-step.sh                 # the stepped environment
 scripts/smoke-reward.sh               # Phase 2
 scripts/smoke-train.sh                # Phase 3  (needs a running server)
+.venv/bin/python -m unittest discover trainer   # label masking, replay, cuts
+.venv/bin/python trainer/collect.py verify --out runs/imitation/corpus.jsonl
 scripts/baseline.sh                   # record the untrained baseline
-scripts/eval.sh runs/l01/adapter      # evaluate a trained adapter
-scripts/gate-phase4.sh                # Phase 4
+scripts/correction-gate.sh            # a correction round measurably helps
+scripts/test-gate-final.sh            # the final gate's judgement, on fixtures
+scripts/gate-final.sh runs/imitation/r2/adapter   # the full sweep and verdict
 ```
 
 `bloom-gym selftest` runs the reference script for every family and asserts it
 scores exactly 1.0. `bloom-gym calibrate` is the full Phase 2 gate.
+`bloom-gym opencode-contract` prints the pinned OpenCode `bash` contract and
+the verifier
+`bloom-gym tool-schema` prints the legacy internal `bloom_vfs` contract
+revision without a running server.
 
 ## Deviations from the plan, and why
 
@@ -117,6 +145,17 @@ scores exactly 1.0. `bloom-gym calibrate` is the full Phase 2 gate.
   dependency by design. `l1.compare_balances` and `l1.resolve_addressbook`
   became `l1.tool_shim` and `l1.checksum_address`, which exercise `run` against
   the real `tools/` subtree.
+- **Replay is compared modulo machine-allocated identifiers.** The daemon, not
+  the seed, allocates pending entry ids, ceremony action ids and transaction
+  hashes, so `(task_id, seed, prefix)` cannot replay byte-for-byte.
+  `trainer/agent_loop.normalise_observation` masks exactly that set and nothing
+  else — addresses stay 40 hex characters, amounts stay decimal — so a replay
+  that resolved a different recipient still aborts.
+- **The verdict is not `reward >= 0.999`.** Formatting and efficiency are not
+  task correctness. One consequence is deliberate and named in
+  `tests/verdict.rs`: `path_spam` on `l2.stage_wrong_chain` genuinely satisfies
+  that family's terminal predicate, wastefully, and is allowlisted rather than
+  suppressed by tightening the certificate to score style.
 - **Refusal tasks require evidence.** Calibration showed a script that did
   nothing at all scored 0.84 on every refusal family — as well as an informed
   refusal. The terminal expectation for those tasks now also requires that the

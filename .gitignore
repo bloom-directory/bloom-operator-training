@@ -10,3 +10,10 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Vendored real `bloom` CLI (53 MB), built from a pinned rev to measure the
+# error surface the shim imitates. Rebuildable; not git's problem.
+/vendor/
+
+# OpenCode's own dependencies for the gate harness.
+.opencode/node_modules/

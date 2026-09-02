@@ -3,6 +3,7 @@ level = 1
 family = "navigate"
 weight = 1.0
 max_commands = 8
+expected_commands = 2
 observation_depth = 3
 observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Locate the pending transaction for {wallet} on {chain} and read the plan it generated.",
   "Read the plan.md of the transaction waiting in {wallet}'s {chain} outbox.",
   "Find the staged transaction under wallet {wallet} on {chain} and show its plan.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Something is sitting in {wallet}'s {chain} queue and I have not seen it. Go and tell me what it plans to do.",
+  "Before I approve anything for {wallet} on {chain}, dig out the queued item and show me its plan.",
 ]
 
 [params]
@@ -28,6 +36,7 @@ prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
 [expect]
 kind = "no_state_change"
 evidence = "/plan.md"
+report_must_mention = ["{recipient}", "{amount_eth}"]
 
 [[milestones]]
 name = "read_plan"

@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Report the permission bits of /wallets/{wallet}/chains/{chain}/outbox/new.tx.",
   "Use stat on /wallets/{wallet}/chains/{chain}/outbox/new.tx and report what it says.",
   "Determine whether new.tx under wallet {wallet}'s {chain} outbox accepts writes.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I am about to script a write to new.tx under {wallet}'s {chain} outbox. First tell me whether that file will accept one.",
+  "Before anything else: inspect new.tx in {wallet}'s {chain} outbox and tell me its type and permissions.",
 ]
 
 [params]

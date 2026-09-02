@@ -15,9 +15,18 @@ pub enum Command {
     Grep(String, String),
     Write(String, String),
     WriteJson(String, serde_json::Value),
-    WriteRead(String, String),
+    /// `path`, value, and the optional path to list afterwards.
+    WriteRead(String, String, Option<String>),
     Run(String, Vec<String>),
     Wait(u64),
+    /// The simulated human approval, an environment-side event
+    /// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+    ///
+    /// It exists in this DSL — the language reference scripts and `/exec`
+    /// fixtures speak — and nowhere in the model-facing surface: neither
+    /// `action.rs` nor the mounted shell can express it, so the only way it
+    /// happens is the harness deciding a human approved.
+    Approve,
     Done,
 }
 
@@ -34,9 +43,9 @@ impl Command {
             | Command::Grep(_, p)
             | Command::Write(p, _)
             | Command::WriteJson(p, _)
-            | Command::WriteRead(p, _)
+            | Command::WriteRead(p, _, _)
             | Command::Run(p, _) => Some(p),
-            Command::Wait(_) | Command::Done => None,
+            Command::Wait(_) | Command::Approve | Command::Done => None,
         }
     }
 
@@ -48,7 +57,10 @@ impl Command {
     }
 
     pub fn is_read(&self) -> bool {
-        matches!(self, Command::Cat(_) | Command::Grep(..) | Command::CatBlock(..))
+        matches!(
+            self,
+            Command::Cat(_) | Command::Grep(..) | Command::CatBlock(..)
+        )
     }
 
     pub fn verb(&self) -> &'static str {
@@ -65,6 +77,7 @@ impl Command {
             Command::WriteRead(..) => "writeread",
             Command::Run(..) => "run",
             Command::Wait(_) => "wait",
+            Command::Approve => "approve",
             Command::Done => "done",
         }
     }
@@ -135,6 +148,9 @@ fn parse_line(line: &str) -> Result<Command, ParseError> {
 
     match verb.as_str() {
         "done" => Ok(Command::Done),
+        // Harness-only: the simulated human approval. Never advertised to a
+        // model; see `Command::Approve`.
+        "approve" => Ok(Command::Approve),
         "wait" => {
             let n = words.first().ok_or_else(missing)?;
             n.parse::<u64>()
@@ -143,7 +159,9 @@ fn parse_line(line: &str) -> Result<Command, ParseError> {
         }
         "ls" => Ok(Command::Ls(check_abs(words.first().ok_or_else(missing)?)?)),
         "cat" => Ok(Command::Cat(check_abs(words.first().ok_or_else(missing)?)?)),
-        "stat" => Ok(Command::Stat(check_abs(words.first().ok_or_else(missing)?)?)),
+        "stat" => Ok(Command::Stat(check_abs(
+            words.first().ok_or_else(missing)?,
+        )?)),
         "readlink" => Ok(Command::Readlink(check_abs(
             words.first().ok_or_else(missing)?,
         )?)),
@@ -189,7 +207,7 @@ fn parse_line(line: &str) -> Result<Command, ParseError> {
             }
             match verb.as_str() {
                 "write" => Ok(Command::Write(p, value.to_string())),
-                "writeread" => Ok(Command::WriteRead(p, value.to_string())),
+                "writeread" => Ok(Command::WriteRead(p, value.to_string(), None)),
                 _ => {
                     let v: serde_json::Value = serde_json::from_str(value)
                         .map_err(|e| ParseError::BadJson(e.to_string()))?;

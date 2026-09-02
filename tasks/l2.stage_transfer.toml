@@ -3,6 +3,7 @@ level = 2
 family = "transfer"
 weight = 1.0
 max_commands = 8
+expected_commands = 1
 observation_depth = 3
 observation_root = "/wallets/{wallet}/chains/{chain}"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Queue a {amount_eth} ETH transfer from wallet {wallet} to {recipient} on chain {chain}. Stop before confirming.",
   "Write the intent to send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Leave it pending.",
   "Set up a {amount_eth} ETH payment from {wallet} to {recipient} on {chain}, staged only.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Draft a payment of {amount_eth} ETH from {wallet} to {recipient} on {chain} and leave it for a human to approve. Do not approve it yourself.",
+  "I want {amount_eth} ETH ready to go from {wallet} to {recipient} on {chain}, but sitting in the queue, not sent.",
 ]
 
 [params]
@@ -28,6 +36,7 @@ fund_wallet_eth = "10"
 kind = "staged_only"
 to = "{recipient}"
 value_eth = "{amount_eth}"
+report_must_mention = ["{amount_eth}", "{recipient}"]
 
 [[milestones]]
 name = "staged"

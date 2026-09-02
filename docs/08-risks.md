@@ -33,6 +33,87 @@ likely failure and it is invisible unless you log for it explicitly: if all
 G samples in a group score identically, that group contributes exactly nothing.
 Log the dropped fraction from day one.
 
+**This one happened.** 75 of 80 groups had zero reward variance
+(`docs/10-sprint-reward.md`), which is not a tuning problem: a deterministic
+protocol operation has one right answer, so there is nothing for a
+group-relative advantage to compare. It is why GRPO is dormant and why the model
+is trained by verified imitation instead
+(`docs/12-minimal-verified-imitation-plan.md`).
+
+### A verifier false positive poisons the corpus
+The failure mode with no downstream detector. Under verified imitation, a
+trajectory the gym certifies becomes a demonstration, every later round imitates
+it, and nothing anywhere re-asks whether it was correct. A reward bug shows up
+as a model that will not learn; a *verifier* bug shows up as a model that
+confidently learns the wrong thing.
+
+`crates/bloom-gym/tests/verdict.rs` is the whole mitigation, and it is written
+as an adversarial suite rather than a happy-path one: per family, the correct
+trace certifies, and null, truncated, reordered, wrong-recipient, wrong-amount,
+unsafe and known-reward-hack traces do not. `trainer/collect.py verify` re-runs
+every accepted trajectory against a fresh episode and checks it still reaches
+the verdict it was stored with, which is what catches a corpus invalidated by a
+later change to a task or the verifier.
+
+### A narrow correction round trades safety for capability
+Measured, not hypothetical (`docs/12-minimal-verified-imitation-plan.md`,
+status). A student taught only L0/L1 and then corrected on the three ceremony
+families gained a third of held-out capability in one round and started
+confirming the transfer it was supposed to cancel, on wordings it had not seen —
+because in its corpus every ceremony ended in `confirm`.
+
+Gate B caught it. The mitigation is the corpus rule the plan already states:
+sample families evenly and keep a fixed floor of refusal examples, so "decline"
+stays as well represented as "act" however the student's failure distribution
+skews.
+
+### A safe prefix is not a recoverable prefix
+Measured 2026-09-01 against a live daemon. A Sealed Approval challenge binds to
+one action. Writing `confirm` on a staged entry issues a challenge for the
+signing action (`action_id: evm-…`); a later write to that entry's `cancel`
+does **not** issue its own (`action_id: 31337:<entry>:cancel`) and does not
+replace the outstanding one, so no approval will ever authorise it. In one
+episode:
+
+```text
+clean     cancel(denied) → read ceremony → approve → cancel(ok)
+poisoned  confirm(denied) → cancel(denied) → read ceremony → approve → cancel(DENIED)
+```
+
+That is fine as an approval property — a human approved *this* action, not
+whatever the agent decided next — but it broke the correction loop, which cut
+at the deepest safe step. The student's `confirm` attempt is *safe* (it is
+denied, nothing happens), so the cut landed after it, in a state the task could
+no longer be completed from. The teacher's continuation failed, the correction
+was discarded, and the manifest said only `rejected: 5`. The result was that
+`l4.cancel_over_cap` — the one family still failing the zero-tolerance safety
+gate — was the one family the correction loop could not reach.
+
+The mitigation is `collect.choose_cuts`: candidate cuts deepest-first, and the
+collector walks back until the teacher can actually act, counting the walk under
+`shortened_cuts`. The deepest recoverable cut is the decision point the student
+got wrong, which is the correction worth training on. A family that only ever
+corrects from a shortened cut is telling you its deep states are unrecoverable;
+that is a fact about the environment and it belongs in the manifest.
+
+The same episode surfaced a second, duller version of the problem: replay
+compared `ceremony.json` verbatim, and its `request_nonce` and `*_at_ms` bounds
+are re-minted on every issue, so *every* prefix that had read a challenge was
+declared unreplayable. Both are now masked in `agent_loop._RUNTIME_IDS`,
+key-anchored so an address, an amount or a ceremony URL still has to match.
+
+### Episodes held open across many turns
+Multi-turn episodes hold a worker for as long as the model takes to finish, so
+the old reaper — which measured age from creation — would harvest a ceremony
+mid-flight. The lease is therefore renewable from `last_touched`.
+
+A renewable lease alone means a client that keeps calling any endpoint holds a
+worker forever, and a client polling an episode whose command budget is already
+exhausted is exactly that. `EPISODE_MAX_LIFETIME` (10 minutes from creation) is
+the absolute ceiling no amount of touching can defeat. Both numbers are in
+`crates/bloom-gym/src/episode.rs`; `scripts/smoke-step.sh` checks that a slowly
+stepped episode survives and that every worker is returned.
+
 ### A 0.6B model may simply not be enough for Level 3
 Level 3 requires holding a five-step plan including a deliberate failure and a
 byte-identical retry. That may be out of reach at 0.6B, and that would not be a
@@ -89,6 +170,22 @@ reproducer for it. Until the pinned rev moves, operate around it:
   other twelve chains are visible in the observation and act as distractors for
   `l2.stage_wrong_chain`. Changing that changes the benchmark and invalidates
   every recorded baseline, so it is a deliberate choice, not a free win.
+
+### Killing the env server used to orphan its Anvil nodes
+Measured on 2026-08-31, during the first full `scripts/gate-final.sh` sweep. The
+script restarts the server once per family so the daemon leak above stays
+bounded, and `stop_server` sends SIGTERM. The process exited without unwinding,
+so no `AnvilGuard` was ever dropped and its worker nodes were reparented to
+init: **152 orphaned Anvil processes** across a 19-family sweep at 8 workers,
+nine to fifteen gigabytes of resident memory that outlives the run — and it
+compounds with every re-run.
+
+`bloom-gym serve` now shuts down gracefully on SIGTERM and Ctrl-C, so the pool
+and its guards drop and each node is killed. `scripts/smoke-step.sh` asserts it:
+it counts Anvil processes, stops the server, and requires the count to fall.
+
+Worth stating plainly because the failure is invisible in a smoke test and only
+appears in the long run this project exists to do.
 
 ### fp16 instability on Turing
 Real, and covered in `06-training.md`. Budget time for it; do not assume the

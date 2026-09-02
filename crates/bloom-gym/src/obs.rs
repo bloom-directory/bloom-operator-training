@@ -31,7 +31,9 @@ impl Default for ObsOptions {
 
 async fn render_into(vfs: &Vfs, path: &str, depth: usize, indent: usize, out: &mut String) {
     let Ok(p) = VfsPath::parse(path) else { return };
-    let Ok(entries) = vfs.list(&p).await else { return };
+    let Ok(entries) = vfs.list(&p).await else {
+        return;
+    };
     let pad = "  ".repeat(indent);
     for e in entries.iter().take(MAX_CHILDREN) {
         match e.kind {
@@ -65,10 +67,7 @@ async fn render_into(vfs: &Vfs, path: &str, depth: usize, indent: usize, out: &m
         }
     }
     if entries.len() > MAX_CHILDREN {
-        out.push_str(&format!(
-            "{pad}… ({} more)\n",
-            entries.len() - MAX_CHILDREN
-        ));
+        out.push_str(&format!("{pad}… ({} more)\n", entries.len() - MAX_CHILDREN));
     }
 }
 

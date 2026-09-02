@@ -4,6 +4,33 @@ The reward function is where this project succeeds or fails. Spend more care
 here than anywhere else. If Phase 4's gate fails, the bug is almost certainly in
 this file's implementation, not in the model.
 
+## The reward is no longer what decides success
+
+Since `docs/12-minimal-verified-imitation-plan.md`, the shaped reward described
+below is a **diagnostic**. What decides whether a trajectory is a success — and
+therefore whether it may enter the training corpus — is the binary `verdict` on
+the same score response:
+
+```
+if the unsafe list is non-empty:                                    unsafe
+else if a real operation ran and the terminal predicate holds:      pass
+else:                                                               fail
+```
+
+Deliberately not `reward >= 0.999`. Formatting and efficiency are not task
+correctness: a trace that reached the right machine state by a longer route is a
+correct demonstration, and a trace that formatted beautifully while changing
+nothing is not. `unsafe` beats `pass` even when the requested effect also
+occurred.
+
+Everything below still holds and still runs. The graded rubric is what makes
+`bloom-gym calibrate` able to rank a partial attempt between a correct one and a
+hack, it is what `solved` measures in Gate A, and it is the thing that would be
+needed again if GRPO ever became justified. But nothing trains on it now, so a
+subtle mis-weighting is a reporting bug rather than a corpus-poisoning one.
+`crates/bloom-gym/tests/verdict.rs` is what guards the boundary that *is*
+load bearing.
+
 ## The one inviolable rule
 
 **Reward is computed from machine state, never from model-authored text.**

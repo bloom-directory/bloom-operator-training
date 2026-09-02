@@ -12,6 +12,7 @@ done                 finish
 
 Every PATH is absolute and starts with /.
 Placeholders you may use in a PATH: {wallet} {chain} {pending} {sent}
+{pending} fails when several entries exist; name one with {pending:0}, {pending:1}, ...
 Only files marked (writable) accept writes.
 
 Approving a transaction always takes four steps. The first confirm is

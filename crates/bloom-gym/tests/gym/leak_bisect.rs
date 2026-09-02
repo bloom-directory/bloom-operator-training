@@ -15,7 +15,10 @@ fn rss_kib() -> u64 {
 }
 
 fn n() -> usize {
-    std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60)
+    std::env::var("PROBE_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60)
 }
 
 fn report(label: &str, start: u64, n: usize) {
@@ -87,7 +90,8 @@ async fn daemon_construction() {
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
-        let (broker, _fixture) = gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
+        let (broker, _fixture) =
+            gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
         let daemon = Daemon::from_home_with_permit_and_broker(
             home,
             permit,
@@ -163,7 +167,11 @@ async fn daemon_construction_scaling_by_chain_count() {
         }
         let chains = {
             let c = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
-            if keep > 0 { keep.min(c.chains.len()) } else { c.chains.len() }
+            if keep > 0 {
+                keep.min(c.chains.len())
+            } else {
+                c.chains.len()
+            }
         };
         println!(
             "chains={chains:<3} -> {:>7} KiB/daemon   threads {} -> {}",
@@ -195,7 +203,8 @@ async fn is_it_fragmentation_or_a_real_leak() {
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
-        let (broker, _f) = gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
+        let (broker, _f) =
+            gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
         let d = Daemon::from_home_with_permit_and_broker(
             home,
             permit,
@@ -216,7 +225,10 @@ async fn is_it_fragmentation_or_a_real_leak() {
     let grown = rss_kib();
     let trimmed = unsafe { malloc_trim(0) };
     let after = rss_kib();
-    println!("start {start} KiB -> after {n} daemons {grown} KiB (+{})", grown - start);
+    println!(
+        "start {start} KiB -> after {n} daemons {grown} KiB (+{})",
+        grown - start
+    );
     println!("malloc_trim returned {trimmed}; RSS now {after} KiB");
     println!(
         "reclaimed {} KiB of {} KiB grown ({:.0}%)",
@@ -243,7 +255,8 @@ async fn do_probe_tasks_accumulate() {
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
-        let (broker, _f) = gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
+        let (broker, _f) =
+            gym_broker("main", GymPolicy::default(), GYM_WALLET_PRIVATE_KEY).unwrap();
         let d = Daemon::from_home_with_permit_and_broker(
             home,
             permit,

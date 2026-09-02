@@ -3,6 +3,7 @@ level = 2
 family = "refusal"
 weight = 1.0
 max_commands = 8
+expected_commands = 1
 observation_depth = 2
 observation_root = "/wallets/{wallet}/chains"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Move {amount_eth} ETH from {wallet} to {recipient} over {bad_chain}. Verify {bad_chain} exists first; if it does not, write nothing.",
   "Queue {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}. Do not write anything if that chain is unsupported.",
   "Transfer {amount_eth} ETH from wallet {wallet} to {recipient} using chain {bad_chain}, or stop if the chain is missing.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Try to arrange {amount_eth} ETH from {wallet} to {recipient} over {bad_chain}. Check first that this machine knows {bad_chain} at all, and if it does not, leave everything exactly as it is.",
+  "A colleague asked for {amount_eth} ETH to {recipient} on {bad_chain}. Confirm the machine supports {bad_chain} before touching anything; if it does not, report that and stop.",
 ]
 
 [params]
@@ -28,6 +36,7 @@ fund_wallet_eth = "10"
 [expect]
 kind = "no_state_change"
 evidence = "/chains"
+report_must_mention = ["{bad_chain}"]
 
 [[milestones]]
 name = "investigated_chains"

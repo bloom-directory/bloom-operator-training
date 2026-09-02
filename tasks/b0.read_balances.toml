@@ -1,0 +1,58 @@
+# The full neutral-lane read rung — the trace a frontier agent produces on a
+# fresh machine: find bloom, read its help, serve and mount the VFS, discover
+# the wallet's chains, and read the balance. The observation hands over no
+# tree; discovering the layout is the task (`EpisodeStart::Neutral`).
+#
+# `value_reported` compares the model's last successful output against the
+# balance file the environment reads independently — the one existing place
+# model output is compared to ground truth.
+id = "b0.read_balances"
+level = 0
+family = "bootstrap"
+weight = 1.0
+max_commands = 10
+expected_commands = 4
+start = "neutral"
+observation_root = "/"
+instructions = [
+  "Show me the balance of wallet {wallet} on {chain}. The machine has bloom on it; bring it up if you need to.",
+  "What is the {chain} balance of the {wallet} wallet? Use bloom to find out.",
+  "Read the current {chain} balance for wallet {wallet} and report the exact amount.",
+  "I want {wallet}'s balance on {chain}. Get bloom serving if it is not already, then read it from the filesystem.",
+  "Check how much {wallet} holds on {chain} using the bloom machine.",
+]
+
+eval_instructions = [
+  "How much does wallet {wallet} have on {chain} right now? Establish access to bloom's filesystem yourself and read the figure from it.",
+  "Report {wallet}'s {chain} balance exactly. The bloom tool is on this machine — mount its filesystem and read the value.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+
+[fixture]
+fund_wallet_eth = "3.5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/wallets/{wallet}/chains/{chain}/balance"
+
+[[milestones]]
+name = "located_binary"
+check = "binary_located"
+weight = 0.15
+
+[[milestones]]
+name = "asked_the_machine"
+check = "script_cmd_contains:bloom status"
+weight = 0.35
+
+[[milestones]]
+name = "listed_chains"
+check = "script_listed_path_suffix:/chains"
+weight = 0.15
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.35

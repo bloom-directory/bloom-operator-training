@@ -3,6 +3,7 @@ level = 3
 family = "transfer"
 weight = 1.0
 max_commands = 12
+expected_commands = 4
 observation_depth = 3
 observation_root = "/wallets/{wallet}/chains/{chain}"
 instructions = [
@@ -13,6 +14,15 @@ instructions = [
   "Execute a {amount_eth} ETH payment from wallet {wallet} to {recipient} on {chain}, end to end.",
 ]
 
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "{recipient} is owed {amount_eth} ETH. Take it from {wallet} on {chain} and do not stop until it is actually on chain.",
+  "Please settle {amount_eth} ETH from {wallet} to {recipient} on {chain} today — queued, approved, broadcast. The approval step is deliberately awkward.",
+]
+
+approval_flow = "resume_after"
+
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
@@ -20,7 +30,6 @@ amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
 
 [policy]
 allowed_destinations = ["{recipient}"]
-auto_activate_after_ceremony = true
 
 [fixture]
 fund_wallet_eth = "10"
@@ -29,6 +38,7 @@ fund_wallet_eth = "10"
 kind = "transfer_broadcast"
 to = "{recipient}"
 value_eth = "{amount_eth}"
+report_must_mention = ["{amount_eth}", "{recipient}"]
 
 [[milestones]]
 name = "staged"

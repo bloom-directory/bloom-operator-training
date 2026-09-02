@@ -159,8 +159,54 @@ pub struct EnvSlot {
     #[allow(dead_code)]
     anvil: AnvilGuard,
     pub rpc: AnvilRpc,
+    /// The live mount, declared *before* `home_root` so it drops first: the
+    /// handle's best-effort teardown must run while the mountpoint directory
+    /// still exists, or the `TempDir` cleanup walks into a live mount tree.
+    ///
+    /// NFS where the platform allows it, FUSE where it does not
+    /// (`fuse_mount.rs`); both are real kernel mounts of the live VFS.
+    mount: Option<crate::fuse_mount::AnyMount>,
+    /// The worker's own temp root. Holds the scratch directory an episode's
+    /// shell starts in; dropped on reset so an episode can never observe a
+    /// previous episode's files.
     home_root: tempfile::TempDir,
+    /// Where this worker's daemon VFS is (or would be) mounted. One per
+    /// worker, created once at spawn, so two episodes can never observe each
+    /// other's mount (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 2).
+    mount_dir: PathBuf,
+    /// The directory an episode's shell starts in: an ordinary working
+    /// directory with a `bin/` holding the pinned `bloom` shim, and nothing
+    /// else. Created empty on every reset; populated per episode in `arrange`.
+    scratch_dir: PathBuf,
+    /// Why the last mount attempt failed, when it did. A worker whose platform
+    /// cannot mount (no `mount.nfs4`, no privileges) stays usable for `/exec`
+    /// and `/step` but refuses mounted episodes loudly rather than pretending.
+    mount_error: Option<String>,
     pub machine: Option<Machine>,
+}
+
+/// Can this host mount an NFS filesystem at all? Checked once per process;
+/// `mount.nfs4` present and either root or passwordless sudo.
+pub fn host_can_mount() -> bool {
+    let has_helper = [
+        "/sbin/mount.nfs4",
+        "/usr/sbin/mount.nfs4",
+        "/sbin/mount.nfs",
+    ]
+    .iter()
+    .any(|p| Path::new(p).exists());
+    if has_helper {
+        return true;
+    }
+    // `mount -t nfs4` needs root; the daemon also tries `sudo -n`. If either
+    // works the helper search path does not matter.
+    std::process::Command::new("sudo")
+        .args(["-n", "true"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 /// Build the gym's config.
@@ -208,16 +254,133 @@ fn write_config(home_root: &Path, rpc_url: &str, chain: &str) -> Result<()> {
     Ok(())
 }
 
+/// How many times to re-attempt a failed Anvil launch before giving up.
+///
+/// `bloom_it::spawn_anvil` picks a free port and *then* execs `anvil`, so two
+/// workers starting at the same moment can be handed the same port and one of
+/// them dies with "anvil exited before becoming ready". That is a race in the
+/// launch, not a broken host, and it shows up exactly where it is least
+/// welcome: `cargo test` runs a test binary's cases on every core, and
+/// `tests/verdict.rs` alone asks for two workers per case, so thirty-odd
+/// Anvils can be racing for ports at once. Retrying makes the pool's startup
+/// deterministic without hiding a real failure — an unavailable `anvil` fails
+/// all three attempts and still errors.
+const ANVIL_SPAWN_ATTEMPTS: usize = 3;
+
 impl EnvSlot {
     pub async fn spawn() -> Result<Self> {
-        let anvil = bloom_it::spawn_anvil().await?;
+        let mut last: Option<anyhow::Error> = None;
+        let mut anvil = None;
+        for attempt in 0..ANVIL_SPAWN_ATTEMPTS {
+            match bloom_it::spawn_anvil().await {
+                Ok(a) => {
+                    anvil = Some(a);
+                    break;
+                }
+                Err(e) => {
+                    tracing::warn!(attempt, error = %e, "anvil failed to start; retrying");
+                    last = Some(e);
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        200 * (attempt as u64 + 1),
+                    ))
+                    .await;
+                }
+            }
+        }
+        let anvil = match anvil {
+            Some(a) => a,
+            None => {
+                return Err(anyhow!(
+                    "anvil did not start in {ANVIL_SPAWN_ATTEMPTS} attempts: {}",
+                    last.map(|e| e.to_string()).unwrap_or_default()
+                ))
+            }
+        };
         let rpc = AnvilRpc::new(anvil.rpc_url())?;
+        let home_root = tempfile::tempdir()?;
+        // Where this worker's VFS is mounted on the host. The name is internal:
+        // the model never sees it, and never needs to. It reaches the machine
+        // through `bloom vfs`, whose paths are absolute from the machine root,
+        // and the shim maps them onto this directory. Making the model carry a
+        // host path was the bug that motivated the CLI lane — it reproduced
+        // `/tmp/.tmp5x2YVt/` correctly and dropped the `/mount` segment on the
+        // first command of 6 of 16 gate episodes (measured 2026-09-02).
+        let mount_dir = home_root.path().join("bloom");
+        std::fs::create_dir_all(&mount_dir)?;
+        let scratch_dir = home_root.path().join("scratch");
+        std::fs::create_dir_all(&scratch_dir)?;
         Ok(Self {
             anvil,
             rpc,
-            home_root: tempfile::tempdir()?,
+            home_root,
+            mount_dir,
+            scratch_dir,
+            mount: None,
+            mount_error: None,
             machine: None,
         })
+    }
+
+    /// The scratch directory a neutral episode starts in.
+    pub fn scratch_path(&self) -> &Path {
+        &self.scratch_dir
+    }
+
+    /// The shell's `HOME` on both lanes: the parent of the mount and of the
+    /// scratch directory, so `~/bloom` names the mount and the working
+    /// directory is an ordinary sibling of it.
+    pub fn home_path(&self) -> &Path {
+        self.home_root.path()
+    }
+
+    /// The path this worker's VFS is mounted at. Valid only while
+    /// `mount_backend()` is `Some`; returned regardless so logs and episode
+    /// views can name it.
+    pub fn mount_path(&self) -> &Path {
+        &self.mount_dir
+    }
+
+    /// `"nfs"` or `"fuse"` when this worker's VFS is really mounted, `None`
+    /// otherwise (with `mount_error` saying why). `None` never silently
+    /// downgrades to a fake directory: the mounted endpoints refuse the
+    /// episode instead.
+    pub fn mount_backend(&self) -> Option<&'static str> {
+        self.mount.as_ref().map(|m| m.backend())
+    }
+
+    pub fn mount_failure(&self) -> Option<&str> {
+        self.mount_error.as_deref()
+    }
+
+    /// Attach (or re-attach) this worker's mount to its daemon.
+    ///
+    /// The mountpoint is recreated empty on every reset, so the filesystem
+    /// shows exactly this episode's VFS and nothing older. NFS first (the
+    /// production path, `Daemon::mount`); FUSE as the real-filesystem
+    /// fallback for hosts without NFS privileges (`fuse_mount.rs`).
+    async fn remount(&mut self) -> Result<()> {
+        if let Some(old) = self.mount.take() {
+            let _ = old.unmount().await;
+        }
+        let dir = self.mount_dir.clone();
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir)?;
+        let machine = self
+            .machine
+            .as_ref()
+            .ok_or_else(|| anyhow!("cannot mount: slot has no machine"))?;
+        match crate::fuse_mount::mount_best(machine.daemon.vfs.clone(), &dir).await {
+            Ok(mount) => {
+                self.mount_error = None;
+                self.mount = Some(mount);
+                Ok(())
+            }
+            Err(e) => {
+                self.mount = None;
+                self.mount_error = Some(e.clone());
+                Err(anyhow!("mount worker VFS at {}: {e}", dir.display()))
+            }
+        }
     }
 
     /// Reset the chain and rebuild the machine. `docs/01-architecture.md`
@@ -232,6 +395,12 @@ impl EnvSlot {
     ) -> Result<()> {
         // Drop the old daemon (and its write permit) before touching the home.
         self.machine = None;
+
+        if self.scratch_dir.exists() {
+            std::fs::remove_dir_all(&self.scratch_dir)
+                .map_err(|e| anyhow!("clear scratch: {e}"))?;
+        }
+        std::fs::create_dir_all(&self.scratch_dir).map_err(|e| anyhow!("recreate scratch: {e}"))?;
 
         self.rpc.reset().await?;
         self.rpc.set_time(block_time).await?;
@@ -265,6 +434,16 @@ impl EnvSlot {
             wallet_address,
             _home: home_path,
         });
+
+        // Mount the fresh daemon's VFS at this worker's mount point. A
+        // failure here does not fail the reset: `/exec` and `/step` episodes
+        // still work, and the mounted endpoints will say exactly why they
+        // refuse. Silent fallback to a stand-in directory is the one thing
+        // that must not happen (`docs/13`, contract 2: "Do not substitute a
+        // fake directory").
+        if let Err(e) = self.remount().await {
+            tracing::warn!(error = %e, "worker mount unavailable; mounted episodes disabled for this worker");
+        }
         Ok(())
     }
 

@@ -1,10 +1,13 @@
+pub mod action;
 pub mod broker;
 pub mod dsl;
 pub mod env;
 pub mod episode;
 pub mod exec;
+pub mod fuse_mount;
 pub mod obs;
 pub mod score;
 pub mod server;
+pub mod shell;
 pub mod solutions;
 pub mod tasks;

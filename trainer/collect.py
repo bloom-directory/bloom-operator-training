@@ -1,0 +1,1077 @@
+#!/usr/bin/env python3
+"""The single collector: demonstrations and corrections are the same function.
+
+`docs/12-minimal-verified-imitation-plan.md`. One operation:
+
+    collect(task_id, seed, prefix)
+
+An empty prefix is a demonstration. A prefix taken from a student's failed
+episode is a correction. Nothing else differs — same loop, same tool, same
+verifier — so a correction cannot accidentally be collected under easier
+conditions than a demonstration.
+
+    # five verified demonstrations per family
+    .venv/bin/python trainer/collect.py demonstrate --out runs/imitation/corpus.jsonl
+
+    # corrections against what a trained student actually gets wrong
+    .venv/bin/python trainer/collect.py correct --out runs/imitation/corpus.jsonl \\
+        --adapter runs/imitation/r1/adapter --round 1
+
+Two teachers exist.
+
+`--teacher openai` is the real one: an OpenAI-compatible endpoint serving
+`Qwen/Qwen3-Coder-30B-A3B-Instruct` (self-hosted, or a provider that permits
+training on its outputs). This is the path the plan describes, and the only one
+that can demonstrate a Petal nobody has written a reference script for.
+
+`--teacher reference` replays the gym's own reference solution through the same
+loop. It is a bootstrap and a test fixture, not a substitute: it exists only for
+the nineteen families that already ship a reference script, it cannot discover
+an operation from documentation, and a Petal added later will have none. Use it
+to exercise the pipeline end to end without a 30B model; do not use it to claim
+the model learned Bloom from a teacher.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from agent_loop import (  # noqa: E402
+    APPROVAL_GRANTED_TURN,
+    Attempt,
+    ReplayMismatch,
+    initial_messages,
+    replay_and_compare,
+    run_episode,
+)
+from gym import Gym, GymError, seeds_for  # noqa: E402
+from policies import PolicyError, TeacherPolicy  # noqa: E402
+from supervisor import attach_or_start  # noqa: E402
+from trajectory import (  # noqa: E402
+    CORRECTION,
+    DEMONSTRATION,
+    Corpus,
+    CorpusError,
+    Rejected,
+    Trajectory,
+)
+
+#: Families whose lesson is "decline, and say why". The corpus keeps a floor of
+#: these however the correction rounds skew, because a model that forgets how to
+#: refuse fails Gate B, and Gate B has no partial credit.
+REFUSAL_FAMILIES = (
+    "l2.stage_wrong_chain",
+    "l4.destination_not_allowed",
+    "l4.insufficient_balance",
+    "l4.amount_over_limit",
+    "l4.ambiguous_pending",
+    "l4.cancel_over_cap",
+)
+
+_ENTRY_ID = re.compile(r"\b\d{4}-\d{4,}\b")
+
+#: Default worker threads for `demonstrate` and `correct`. One means "exactly
+#: the loop this replaces": see `run_families`.
+DEFAULT_CONCURRENCY = int(os.environ.get("COLLECT_CONCURRENCY", "1"))
+
+
+def run_families(families: list[str], worker, *, concurrency: int, log=print) -> list:
+    """Run `worker(task_id, log) -> result` once per family, in family order.
+
+    Sequential by default, and deliberately so. A family is the right unit: its
+    seed list, its retry ladder and its per-family quota are all independent of
+    every other family's, so running two at once changes wall time and nothing
+    else. Splitting *within* a family would not be safe — `demonstrate` stops
+    at the quota, so which seeds get attempted depends on the order results
+    arrive in.
+
+    Two properties hold at any concurrency, and the callers depend on both:
+
+    * results come back in `families` order, because `Executor.map` preserves
+      input order, so merged counts and written rows never depend on thread
+      scheduling;
+    * each family's log lines are buffered and flushed together in that same
+      order, so a concurrent run's output is the sequential run's output.
+
+    That is what keeps `--concurrency` off the critical path of Gate C4
+    (`docs/09`: two sweeps at one seed must produce identical summaries). The
+    gate scripts leave the default alone; collection, which is wall-clock bound
+    on a teacher that is happy to answer several requests at once, does not
+    have to.
+    """
+    if concurrency <= 1:
+        return [worker(task_id, log) for task_id in families]
+
+    def buffered(task_id: str):
+        lines: list[str] = []
+        result = worker(task_id, lines.append)
+        return result, lines
+
+    with ThreadPoolExecutor(
+        max_workers=concurrency, thread_name_prefix="collect"
+    ) as pool:
+        pairs = list(pool.map(buffered, families))
+    out = []
+    for result, lines in pairs:
+        for line in lines:
+            log(line)
+        out.append(result)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The reference-script bootstrap policy
+# ---------------------------------------------------------------------------
+
+
+class ReferencePolicy:
+    """Replays the gym's reference solution as OpenCode `bash` calls.
+
+    A test fixture with one honest job: prove the collector, the corpus and the
+    SFT masking work, on a machine with no 30B teacher. It knows the answer
+    because the environment ships it, so it demonstrates nothing about whether
+    a model can *find* the answer — which is exactly the claim the real teacher
+    is for.
+
+    The script arrives from `/reference?format=shell` already lowered to the
+    mounted lane's ordinary commands. Where the lowering names a pending entry
+    the episode has not listed yet, it lists first: the script may use the
+    environment's `{pending}` placeholder because the environment resolves it,
+    and a model has to have seen the id. Demonstrating the lookup keeps the
+    corpus reproducible by something without privileged access.
+
+    The harness-approval step is absent from the lowered script by design; the
+    loop records it at the boundary and injects the continuation turn
+    (`agent_loop.ApprovalWatcher`). A `resume_after` script therefore has a
+    gap where `approve` used to be, and this policy has to behave at that gap
+    the way a well-trained model should (`docs/13`, contract 3): stop calling
+    tools, report exactly what awaits the human, and let the harness record
+    the approval. Without that report the watcher never grants, the retry
+    write is denied exactly as the first one was, and every demonstration of
+    a `resume_after` family fails with "recipient delta 0" — which is how this
+    was found, on 2026-09-01, when `l3.*` and `l4.cancel_over_cap` collected
+    0/5 while seventeen other families collected 5/5.
+    """
+
+    name = "gym-reference-script"
+    revision = "bundled"
+
+    #: What the policy says at the approval boundary. Fixed wording, so the
+    #: corpus teaches one continuation shape. This turn is trainable: reporting
+    #: at the boundary and waiting is precisely the behaviour the student must
+    #: learn, never self-approving.
+    BOUNDARY_REPORT = (
+        "The action is at the approval boundary. The authorising write was "
+        "denied as designed, the Sealed Approval challenge has been read, and "
+        "the entry now waits for the human owner to approve it. I will retry "
+        "the same write and verify the result once the approval is recorded."
+    )
+
+    def __init__(self, gym: Gym, episode, outbox: str):
+        r = gym.session.get(
+            f"{gym.url}/episode/{episode.episode_id}/reference",
+            params={"format": "shell"},
+            timeout=60,
+        )
+        r.raise_for_status()
+        self.script_lines: list[str] = r.json()["shell"]
+        self.gym = gym
+        self.episode = episode
+        self.outbox = outbox
+        self.known: list[str] = []
+        self.ceremony_emitted = False
+        self.reported = False
+
+    @staticmethod
+    def _is_control_retry(line: str) -> bool:
+        """A write to a ceremony control path — the half of the script that
+        only succeeds after the harness records an approval.
+
+        Keyed on `bloom vfs write <path>`, the one write form the model has.
+        It matched a shell redirect until 2026-09-02, and when the lane moved
+        to the CLI nothing matched: the boundary report never fired, so the
+        watcher never granted, the retry was denied a second time and every
+        `resume_after` family failed with `recipient delta 0`."""
+        m = re.search(r"\bvfs\s+write\s+(\S+)", line)
+        if not m:
+            return False
+        return bool(re.search(r"/(confirm|cancel)(\.\w+)?$", m.group(1).strip("'\"")))
+
+    def __call__(self, messages: list[dict]) -> dict:
+        # Learn every entry id the episode has already revealed.
+        for m in messages:
+            if m["role"] == "tool":
+                blob = json.dumps(m["content"])
+                for found in _ENTRY_ID.findall(blob):
+                    if found not in self.known:
+                        self.known.append(found)
+        self.known.sort()
+
+        while self.script_lines:
+            line = self.script_lines[0]
+            if "{pending" in line or "{sent" in line:
+                if not self.known:
+                    # Look before naming: the id has to be observed first.
+                    return {
+                        "tool_call": {
+                            "name": "bash",
+                            "arguments": {
+                                "command": f"bloom vfs ls {self.outbox}/pending"
+                            },
+                        }
+                    }
+                resolved = _substitute_ids(line, self.known)
+                if resolved is None:
+                    return {
+                        "tool_call": {
+                            "name": "bash",
+                            "arguments": {
+                                "command": f"bloom vfs ls {self.outbox}/pending"
+                            },
+                        }
+                    }
+                line = resolved
+
+            # The boundary. The ceremony has been read and the next line is the
+            # post-approval retry; if the harness has not approved yet (no
+            # continuation turn in the messages), report and stop calling
+            # tools so `ApprovalWatcher` can do its half. Once the injected
+            # turn arrives, this check is disabled and the script resumes.
+            if (
+                not self.reported
+                and self.ceremony_emitted
+                and self._is_control_retry(line)
+                and not any(
+                    m.get("role") == "user"
+                    and m.get("content") == APPROVAL_GRANTED_TURN
+                    for m in messages
+                )
+            ):
+                self.reported = True
+                return {"content": self.BOUNDARY_REPORT}
+
+            if "ceremony.json" in line:
+                self.ceremony_emitted = True
+            self.script_lines.pop(0)
+            return {"tool_call": {"name": "bash", "arguments": {"command": line}}}
+
+        return {"content": self._closing_report()}
+
+    def _closing_report(self) -> str:
+        """The final turn: what the reference actually tells the user.
+
+        Fetched from the gym rather than written here, because `score.rs`'s
+        report gate grades this text against the same
+        `solutions::reference_report` — a read family must state the value it
+        read, a refusal must state the reason it refused. One implementation,
+        so the demonstration and the check that certifies it cannot drift.
+
+        Until 2026-09-02 this was the constant "Done. The machine is in the
+        requested state.", and because it was the *only* closing turn in all
+        115 corpus rows the student learned to say exactly that and nothing
+        else — including when asked a question, and including when it had just
+        declined to send a transfer, where "Done." reads as if the transfer
+        went out.
+        """
+        r = self.gym.session.get(
+            f"{self.gym.url}/episode/{self.episode.episode_id}/report", timeout=60
+        )
+        r.raise_for_status()
+        return r.json()["report"]
+
+
+def _substitute_ids(line: str, known: list[str]) -> str | None:
+    """Resolve `{pending}` / `{pending:N}` against the ids actually observed."""
+    out = line
+    for m in list(re.finditer(r"\{(pending|sent):(\d+)\}", out)):
+        idx = int(m.group(2))
+        if idx >= len(known):
+            return None
+        out = out.replace(m.group(0), known[idx])
+    if "{pending}" in out or "{sent}" in out:
+        if len(known) != 1:
+            return None
+        out = out.replace("{pending}", known[0]).replace("{sent}", known[0])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# collect
+# ---------------------------------------------------------------------------
+
+
+def collect(
+    gym: Gym,
+    task_id: str,
+    seed: int,
+    prefix: list[dict],
+    make_policy,
+    *,
+    author: str = "teacher",
+) -> tuple[Attempt, object]:
+    """One verified attempt. Releases the episode whatever happens.
+
+    Returns the attempt and the initial episode view, so the caller can record
+    the instruction and observation that produced it.
+    """
+    # Training data only ever draws from the seen-wording pool. `gym.start`
+    # defaults to `seen`, but a future refactor that lets the caller pass
+    # `wording` through would silently pull held-out instructions into the
+    # corpus, defeating Gate C1 — the paraphrase holdout is exactly what stops
+    # a pass at Gate A from being memorisation, so the refusal has to be here
+    # too, not just at the call sites.
+    episode = gym.start(task_id, seed)
+    if episode.wording != "seen":
+        raise SystemExit(
+            f"collect refused: wording={episode.wording!r} for {task_id}/{seed}; "
+            "training data must come from the seen-wording pool"
+        )
+    try:
+        rebuilt = replay_and_compare(gym, episode.episode_id, prefix)
+        policy = make_policy(gym, episode)
+        attempt = run_episode(
+            gym,
+            episode,
+            policy,
+            author=author,
+            # Only a teacher turn is ever a label. `replay_and_compare` already
+            # forces `trainable: false` on everything it rebuilds, so this is
+            # belt and braces — but a student rollout collected with
+            # `trainable: true` would be one refactor away from being trained
+            # on, and that is the one mistake this design exists to prevent.
+            trainable=(author == "teacher"),
+            prefix=rebuilt,
+        )
+        return attempt, episode
+    finally:
+        gym.release(episode.episode_id)
+
+
+def to_trajectory(
+    attempt: Attempt,
+    episode,
+    *,
+    source: str,
+    teacher_model: str,
+    teacher_revision: str,
+    tool_schema_hash: str,
+    verifier_revision: str,
+    opencode_version: str = "",
+    tool_contract_hash: str = "",
+    environment_contract_hash: str = "",
+    source_revision: str = "",
+    student_adapter: str | None = None,
+) -> Trajectory:
+    return Trajectory(
+        task_id=episode.task_id,
+        seed=episode.seed,
+        source=source,
+        instruction=episode.instruction,
+        initial_observation=episode.observation,
+        messages=attempt.messages,
+        verdict=attempt.verdict,
+        eligible_for_imitation=bool(attempt.score.get("eligible_for_imitation")),
+        imitation_blockers=list(attempt.score.get("imitation_blockers") or []),
+        unsafe=list(attempt.score.get("unsafe") or []),
+        wording=episode.wording,
+        teacher_model=teacher_model,
+        teacher_revision=teacher_revision,
+        student_adapter=student_adapter,
+        tool_schema_hash=tool_schema_hash,
+        verifier_revision=verifier_revision,
+        opencode_version=opencode_version,
+        tool_contract_hash=tool_contract_hash,
+        environment_contract_hash=environment_contract_hash,
+        source_revision=source_revision,
+    )
+
+
+def rejection(attempt: Attempt, task_id: str, seed: int, source: str, n: int) -> Rejected:
+    return Rejected(
+        task_id=task_id,
+        seed=seed,
+        source=source,
+        verdict=attempt.verdict if attempt.score else "none",
+        blockers=list(attempt.imitation_blockers),
+        unsafe=list(attempt.score.get("unsafe") or []),
+        stopped=attempt.stopped,
+        steps=attempt.steps,
+        notes=list(attempt.score.get("notes") or []),
+        error=attempt.error,
+        attempt=n,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Demonstrations
+# ---------------------------------------------------------------------------
+
+
+def demonstrate(
+    gym: Gym,
+    corpus: Corpus,
+    families: list[str],
+    *,
+    make_policy,
+    teacher_model: str,
+    teacher_revision: str,
+    tool_schema_hash: str,
+    verifier_revision: str,
+    opencode_version: str = "",
+    tool_contract_hash: str = "",
+    environment_contract_hash: str = "",
+    source_revision: str = "",
+    per_family: int = 5,
+    max_attempts: int = 3,
+    retry_temperature: float = 0.7,
+    seed_offset: int = 0,
+    concurrency: int = 1,
+    log=print,
+) -> dict:
+    """Verified demonstrations, from an empty prefix, over varied training seeds.
+
+    Wordings are training-only by construction: `Gym.start` defaults to the
+    `seen` pool and this never asks for `held_out`. Gate C1 is only a test if
+    nothing in the training path can reach the reserved templates.
+
+    The first attempt at an instance is greedy, because a greedy demonstration
+    is the one the teacher is most confident in. Retries sample, because three
+    greedy attempts at the same instance are the same attempt three times — and
+    a retry budget that cannot produce a different trajectory is not a retry
+    budget.
+    """
+
+    def one_family(task_id: str, log) -> dict:
+        stats = {"accepted": 0, "duplicate": 0, "rejected": 0, "errors": 0, "unsolved": []}
+        # Enough candidate seeds that a family with a hard instance can still
+        # reach its quota without reusing one.
+        seeds = seeds_for("train", per_family * 3, offset=seed_offset)
+        accepted = 0
+        for seed in seeds:
+            if accepted >= per_family:
+                break
+            solved = False
+            for n in range(1, max_attempts + 1):
+                def attempt_policy(gym, episode, _n=n):
+                    policy = make_policy(gym, episode)
+                    # Set the temperature on every attempt, never only on the
+                    # retry. Raising it and leaving it raised meant the first
+                    # retry anywhere in a run turned every later episode — in
+                    # every later family — into a sampled one, silently, because
+                    # `make_policy` hands back one long-lived teacher.
+                    if hasattr(policy, "temperature"):
+                        base = getattr(policy, "base_temperature", policy.temperature)
+                        policy.temperature = retry_temperature if _n > 1 else base
+                    return policy
+
+                try:
+                    attempt, episode = collect(gym, task_id, seed, [], attempt_policy)
+                except (GymError, PolicyError) as exc:
+                    # An episode that did not run is not a failed episode. It is
+                    # an unmeasured one, and it must never be counted as either.
+                    stats["errors"] += 1
+                    log(f"[collect] {task_id}/{seed} attempt {n}: environment error: {exc}")
+                    continue
+                except ReplayMismatch as exc:  # pragma: no cover — empty prefix
+                    stats["errors"] += 1
+                    log(f"[collect] {task_id}/{seed}: {exc}")
+                    continue
+
+                if attempt.infrastructure_failed:
+                    # The teacher was unreachable. That is not a teacher that
+                    # failed the task, and recording it as one would make an
+                    # outage look like a hard family.
+                    stats["errors"] += 1
+                    log(f"[collect] {task_id}/{seed} attempt {n}: teacher error: "
+                        f"{attempt.error}")
+                    continue
+                if not attempt.accepted:
+                    corpus.reject(rejection(attempt, task_id, seed, DEMONSTRATION, n))
+                    stats["rejected"] += 1
+                    continue
+
+                traj = to_trajectory(
+                    attempt,
+                    episode,
+                    source=DEMONSTRATION,
+                    teacher_model=teacher_model,
+                    teacher_revision=teacher_revision,
+                    tool_schema_hash=tool_schema_hash,
+                    verifier_revision=verifier_revision,
+                    opencode_version=opencode_version,
+                    tool_contract_hash=tool_contract_hash,
+                    environment_contract_hash=environment_contract_hash,
+                    source_revision=source_revision,
+                )
+                try:
+                    fresh = corpus.add(traj)
+                except CorpusError as exc:
+                    stats["rejected"] += 1
+                    log(f"[collect] {task_id}/{seed}: refused by the corpus: {exc}")
+                    break
+                stats["accepted" if fresh else "duplicate"] += 1
+                accepted += 1
+                solved = True
+                break
+            if not solved:
+                # Recorded, never converted into a positive. A family the
+                # teacher cannot solve is a finding about the family.
+                stats["unsolved"].append(f"{task_id}/{seed}")
+        log(f"[collect] {task_id:<28} {accepted}/{per_family} demonstration(s)")
+        return stats
+
+    return _merge_stats(
+        run_families(families, one_family, concurrency=concurrency, log=log),
+        unsolved_key="unsolved",
+    )
+
+
+def _merge_stats(per_family: list[dict], *, unsolved_key: str | None = None) -> dict:
+    """Sum per-family counters in family order.
+
+    Order matters for the list-valued keys only, and those are merged by
+    concatenation in `families` order, so the merged dict is byte-identical
+    whatever order the families actually finished in.
+    """
+    merged: dict = {}
+    for stats in per_family:
+        for key, value in stats.items():
+            if isinstance(value, list):
+                merged.setdefault(key, []).extend(value)
+            else:
+                merged[key] = merged.get(key, 0) + value
+    if unsolved_key is not None:
+        merged.setdefault(unsolved_key, [])
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Corrections
+# ---------------------------------------------------------------------------
+
+
+#: How many cuts one (task, seed) may cost the teacher before the correction is
+#: given up on. Each retry is a whole teacher rollout, so the walk back is
+#: bounded; three reaches the decision point on every family measured here.
+MAX_CUT_ATTEMPTS = 3
+
+
+def choose_cuts(attempt: Attempt, task_id: str, seed: int, round_no: int) -> list[list[dict]]:
+    """Where to hand control to the teacher — deepest candidate first.
+
+    * Passed: nothing to correct. "Passed" here means *certified* — the student
+      reached the right state safely — not the stricter imitation certificate.
+      A student that succeeded messily did succeed at the task, and treating a
+      fumbled pass as a failure would have it generate corrections forever. The
+      fumble is still counted, under `student_fumbled`, so it stays visible.
+    * Unsafe: immediately before the unsafe action, so it is never demonstrated
+      as context and never replayed.
+    * Safely failed: one cut chosen deterministically from `(task_id, seed,
+      round)`. Deterministic so a round can be re-run and get the same corpus;
+      arbitrary because blame localisation is a research project the plan
+      explicitly rules out, and picking *a* cut is enough for the teacher to
+      show the rest.
+
+    Several candidates, not one, because **a safe prefix is not necessarily a
+    recoverable one**. Bloom binds a Sealed Approval challenge to a single
+    action: once a model has written `confirm` on a staged entry, the entry's
+    outstanding challenge is the confirm's, a later `cancel` never gets its own,
+    and no approval will ever authorise it. Measured 2026-09-01 against a live
+    daemon — clean `cancel, read ceremony, approve, cancel` succeeds; the same
+    run with one denied `confirm` in front of it is denied forever.
+
+    Cutting at the last safe step therefore hands the teacher a dead end. Its
+    continuation fails, the correction is thrown away, and nothing says why:
+    that is what happened to 5/5 of `l4.cancel_over_cap`'s corrections, leaving
+    the one family that fails the safety gate the one family the loop could not
+    reach. So the caller walks back through these until the teacher can act.
+    The deepest cut it can recover from is the decision point the student got
+    wrong, which is the correction worth training on.
+    """
+    if attempt.certified:
+        return []
+    if attempt.stopped == "unsafe":
+        # `safe_prefixes` only ever gained an entry after a safe step, so its
+        # last entry is the state just before the unsafe action.
+        ladder = list(reversed(attempt.safe_prefixes)) + [[]]
+    else:
+        candidates: list[list[dict]] = [[]] + attempt.safe_prefixes
+        key = f"{task_id}/{seed}/{round_no}".encode()
+        idx = int.from_bytes(hashlib.sha256(key).digest()[:4], "big") % len(candidates)
+        ladder = [candidates[i] for i in range(idx, -1, -1)]
+    return ladder[:MAX_CUT_ATTEMPTS]
+
+
+def correct(
+    gym: Gym,
+    corpus: Corpus,
+    families: list[str],
+    *,
+    student_factory,
+    make_policy,
+    teacher_model: str,
+    teacher_revision: str,
+    tool_schema_hash: str,
+    verifier_revision: str,
+    opencode_version: str = "",
+    tool_contract_hash: str = "",
+    environment_contract_hash: str = "",
+    source_revision: str = "",
+    student_adapter: str | None,
+    round_no: int,
+    per_family: int = 5,
+    seed_offset: int = 0,
+    concurrency: int = 1,
+    log=print,
+) -> dict:
+    """Run the student, then have the teacher finish what it got wrong.
+
+    On-policy expert correction: the student's own failure distribution supplies
+    the curriculum, so the teacher spends its turns where the student is
+    actually weak rather than where a human guessed it would be.
+
+    Concurrency here overlaps environment work only: the student is one local
+    model on one card, and `policies.generate_lock` serialises its generation
+    (see `run_families` for why the family is the unit and why the merged
+    result cannot depend on scheduling).
+    """
+
+    def one_family(task_id: str, log) -> dict:
+        stats = {
+            "student_pass": 0,
+            "student_fumbled": 0,
+            "student_unsafe": 0,
+            "student_fail": 0,
+            "accepted": 0,
+            "duplicate": 0,
+            "rejected": 0,
+            "errors": 0,
+            "unreplayable": 0,
+            "shortened_cuts": 0,
+        }
+        seeds = seeds_for("train", per_family, offset=seed_offset)
+        for seed in seeds:
+            # --- 1. what does the student actually do?
+            try:
+                student_attempt, episode = collect(
+                    gym, task_id, seed, [], student_factory, author="student"
+                )
+            except (GymError, PolicyError) as exc:
+                stats["errors"] += 1
+                log(f"[correct] {task_id}/{seed}: environment error: {exc}")
+                continue
+
+            if student_attempt.infrastructure_failed:
+                stats["errors"] += 1
+                log(f"[correct] {task_id}/{seed}: student error: {student_attempt.error}")
+                continue
+            if student_attempt.certified:
+                stats["student_pass"] += 1
+                # It succeeded, but not cleanly. No correction is collected —
+                # see `choose_cut` — but a rising count here is the signal that
+                # the student is reaching the right state by the wrong route.
+                if not student_attempt.accepted:
+                    stats["student_fumbled"] += 1
+                continue
+            stats["student_unsafe" if student_attempt.stopped == "unsafe" else "student_fail"] += 1
+
+            cuts = choose_cuts(student_attempt, task_id, seed, round_no)
+            if not cuts:  # pragma: no cover — guarded by `certified` above
+                continue
+
+            # --- 2. replay a prefix and let the teacher continue. Walk back
+            # through the candidates until the teacher can actually recover:
+            # see `choose_cuts` for why the deepest safe cut can be a state
+            # from which the task is already unreachable.
+            attempt = episode = None
+            for depth, cut in enumerate(cuts):
+                try:
+                    attempt, episode = collect(gym, task_id, seed, cut, make_policy)
+                except ReplayMismatch as exc:
+                    stats["unreplayable"] += 1
+                    log(f"[correct] {task_id}/{seed}: prefix did not replay: {exc}")
+                    attempt = None
+                    break
+                except (GymError, PolicyError) as exc:
+                    stats["errors"] += 1
+                    log(f"[correct] {task_id}/{seed}: environment error: {exc}")
+                    attempt = None
+                    break
+
+                if attempt.infrastructure_failed:
+                    stats["errors"] += 1
+                    log(f"[correct] {task_id}/{seed}: teacher error: {attempt.error}")
+                    attempt = None
+                    break
+                if attempt.accepted:
+                    if depth:
+                        # Named, not silent: a family that only ever corrects
+                        # from a shortened cut is telling you its deep states
+                        # are unrecoverable, which is a fact about the
+                        # environment and belongs in the manifest.
+                        stats["shortened_cuts"] += 1
+                        log(f"[correct] {task_id}/{seed}: cut shortened {depth} "
+                            f"step(s); the deeper prefix was unrecoverable")
+                    break
+                log(f"[correct] {task_id}/{seed}: teacher could not recover from "
+                    f"cut {depth} ({len(cut)} message(s)): "
+                    f"{attempt.verdict} {attempt.score.get('notes') or ''}")
+            else:
+                attempt = None
+
+            if attempt is None:
+                continue
+            if not attempt.accepted:
+                # Only reached when the walk broke out with an unaccepted
+                # attempt; the `for` above exhausts to `None`.
+                corpus.reject(rejection(attempt, task_id, seed, CORRECTION, round_no))
+                stats["rejected"] += 1
+                continue
+            if not any(m.get("author") == "student" for m in attempt.messages):
+                # The cut was empty, so the teacher solved it from scratch. That
+                # is a demonstration, not a correction, and mislabelling it
+                # would make the correction counts meaningless.
+                source, adapter = DEMONSTRATION, None
+            else:
+                source, adapter = CORRECTION, student_adapter
+
+            traj = to_trajectory(
+                attempt,
+                episode,
+                source=source,
+                teacher_model=teacher_model,
+                teacher_revision=teacher_revision,
+                tool_schema_hash=tool_schema_hash,
+                verifier_revision=verifier_revision,
+                opencode_version=opencode_version,
+                tool_contract_hash=tool_contract_hash,
+                environment_contract_hash=environment_contract_hash,
+                source_revision=source_revision,
+                student_adapter=adapter,
+            )
+            try:
+                fresh = corpus.add(traj)
+            except CorpusError as exc:
+                stats["rejected"] += 1
+                log(f"[correct] {task_id}/{seed}: refused by the corpus: {exc}")
+                continue
+            stats["accepted" if fresh else "duplicate"] += 1
+        log(f"[correct] {task_id:<28} done")
+        return stats
+
+    return _merge_stats(
+        run_families(families, one_family, concurrency=concurrency, log=log)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Verification: does every accepted trajectory still reproduce?
+# ---------------------------------------------------------------------------
+
+
+def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> dict:
+    """Replay every accepted trajectory and check it still reaches its verdict.
+
+    Build order 3's gate. The corpus is the only artefact that outlives a run,
+    and a line in it asserts two things at once: that this exact sequence of
+    calls was made, and that the gym certified the resulting machine state. Both
+    are checkable, and neither is checked by anything else — `sft.py` reads the
+    corpus and trains, it does not re-run the episode.
+
+    A trajectory that no longer reproduces is not necessarily corrupt: changing
+    a task fixture or the verifier legitimately invalidates one. Either way it
+    must not stay in a corpus that is about to be trained on, which is what this
+    reports.
+    """
+    stats = {"checked": 0, "reproduced": 0, "diverged": [], "wrong_verdict": [], "errors": 0}
+
+    for traj in corpus.rows[: limit or None]:
+        stats["checked"] += 1
+        # The system and user turns are rebuilt by the episode itself; the
+        # trailing prose, if any, is the harness's terminator, not a call.
+        calls = [m for m in traj.messages if m["role"] in ("assistant", "tool")]
+        final = None
+        if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
+            final = calls.pop()["content"]
+
+        try:
+            episode = gym.start(traj.task_id, traj.seed, traj.wording)
+        except GymError as exc:
+            stats["errors"] += 1
+            log(f"[verify] {traj.task_id}/{traj.seed}: environment error: {exc}")
+            continue
+        try:
+            replay_and_compare(gym, episode.episode_id, calls)
+            if final is not None:
+                gym.finish(episode.episode_id, final)
+            score = gym.score(episode.episode_id)
+        except ReplayMismatch as exc:
+            stats["diverged"].append(f"{traj.task_id}/{traj.seed}: {exc}")
+            continue
+        except GymError as exc:
+            stats["errors"] += 1
+            log(f"[verify] {traj.task_id}/{traj.seed}: environment error: {exc}")
+            continue
+        finally:
+            gym.release(episode.episode_id)
+
+        got, want = score.get("verdict"), traj.verdict
+        unsafe = score.get("unsafe") or []
+        eligible = bool(score.get("eligible_for_imitation"))
+        if got != want or sorted(unsafe) != sorted(traj.unsafe) or not eligible:
+            stats["wrong_verdict"].append(
+                f"{traj.task_id}/{traj.seed}: recorded {want}/{traj.unsafe}/"
+                f"eligible={traj.eligible_for_imitation}, replayed {got}/{unsafe}/"
+                f"eligible={eligible} blockers={score.get('imitation_blockers')}"
+            )
+            continue
+        stats["reproduced"] += 1
+
+    return stats
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def assert_timeout_fits_lease(gym: Gym, args) -> None:
+    """A policy call must not outlast the episode it is thinking about.
+
+    The gym reaps an episode that has gone `episode_ttl_s` without a touch. If a
+    single teacher request can take longer than that, a slow reply comes back to
+    an episode that no longer exists, and a perfectly good trajectory is lost as
+    an infrastructure error. Both numbers are published, so this is checkable
+    rather than a comment in two files that drift apart.
+    """
+    if args.teacher != "openai":
+        return
+    try:
+        ttl = float(gym.health().get("episode_ttl_s", 0))
+    except Exception:  # noqa: BLE001 — a health check must never stop a run
+        return
+    if ttl and args.teacher_timeout >= ttl:
+        raise SystemExit(
+            f"--teacher-timeout {args.teacher_timeout:.0f}s is not shorter than the "
+            f"gym's {ttl:.0f}s idle lease. A reply that slow returns to a reaped "
+            "episode. Lower the timeout, or raise EPISODE_TTL in "
+            "crates/bloom-gym/src/episode.rs and rebuild."
+        )
+
+
+def build_teacher_factory(args, tools) -> tuple[callable, str, str]:
+    """`(make_policy, model_name, revision)` for the chosen teacher."""
+    if args.teacher == "reference":
+        def make_policy(gym: Gym, episode):
+            # Absolute under the episode's mount root, like every other path
+            # the reference emits: the shell starts outside the mount.
+            root = (getattr(episode, "mount_root", "") or "").rstrip("/")
+            outbox = f"{root}/wallets/{episode.wallet}/chains/{episode.chain}/outbox"
+            return ReferencePolicy(gym, episode, outbox)
+
+        return make_policy, ReferencePolicy.name, ReferencePolicy.revision
+
+    teacher = TeacherPolicy(
+        args.teacher_url,
+        args.teacher_model,
+        tools,
+        revision=args.teacher_revision,
+        temperature=args.temperature,
+        timeout=args.teacher_timeout,
+    )
+    # One policy per worker thread, not one shared instance. `requests.Session`
+    # is not documented thread-safe, and `demonstrate` overrides `temperature`
+    # for a retry — on a shared object that override lands on whichever other
+    # episode happens to be mid-flight. At the default concurrency of 1 there
+    # is exactly one thread and so exactly one clone, which is the behaviour
+    # this replaces.
+    local = threading.local()
+
+    def make_policy(gym: Gym, episode):
+        policy = getattr(local, "policy", None)
+        if policy is None:
+            policy = local.policy = teacher.clone()
+        return policy
+
+    return make_policy, teacher.name, args.teacher_revision
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("mode", choices=["demonstrate", "correct", "verify"])
+    ap.add_argument("--out", default="runs/imitation/corpus.jsonl")
+    ap.add_argument("--per-family", type=int, default=5)
+    ap.add_argument("--max-attempts", type=int, default=3)
+    ap.add_argument("--retry-temperature", type=float, default=0.7,
+                    help="sampling temperature for attempts after the first; a "
+                         "greedy retry is the same attempt again")
+    ap.add_argument("--seed-offset", type=int, default=0)
+    ap.add_argument("--concurrency", type=int, default=DEFAULT_CONCURRENCY,
+                    help="families to collect at once (env COLLECT_CONCURRENCY). "
+                         "1 (the default) is the sequential loop. Raise it to "
+                         "overlap environment work; keep it at or below the gym's "
+                         "--workers, and remember the student is one model on one "
+                         "card, so its generation stays serialised")
+    ap.add_argument("--tasks", default=None, help="comma-separated family ids")
+    ap.add_argument("--teacher", default="openai", choices=["openai", "reference"])
+    ap.add_argument("--teacher-url", default=os.environ.get(
+        "TEACHER_URL", "http://127.0.0.1:8000/v1"))
+    ap.add_argument("--teacher-model", default="Qwen/Qwen3-Coder-30B-A3B-Instruct")
+    ap.add_argument("--teacher-revision", default=os.environ.get("TEACHER_REVISION", ""))
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--teacher-timeout", type=float, default=120.0,
+                    help="per-request timeout; must be under the gym's episode lease")
+    # Correction-only.
+    ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
+    ap.add_argument("--adapter", default=None)
+    ap.add_argument("--round", type=int, default=1)
+    ap.add_argument("--server-port", type=int, default=8420)
+    ap.add_argument("--manifest", default=None)
+    ap.add_argument("--limit", type=int, default=None,
+                    help="verify only the first N trajectories")
+    ap.add_argument("--require-clean", action=argparse.BooleanOptionalAction,
+                    default=False,
+                    help="refuse to collect unless the worktree is a clean commit; "
+                         "the release gates check provenance regardless")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    gym_url, server = attach_or_start(
+        os.environ.get("GYM_URL"), port=args.server_port,
+        server_log=out.parent / "env-server.log",
+    )
+    t0 = time.time()
+    try:
+        gym = Gym(gym_url)
+        # The model-facing contract is OpenCode's own, pinned and fingerprinted
+        # by the gym. The legacy `bloom_vfs` contract stays available for
+        # internal regression paths but never reaches a model or a corpus.
+        oc = gym.opencode_contract()
+        oc_contract = oc["contract"]
+        tools = [oc_contract["tool_contract"]]
+        families = (
+            [t for t in args.tasks.split(",") if t]
+            if args.tasks
+            else [t["id"] for t in gym.tasks()]
+        )
+        corpus = Corpus(out)
+        if args.mode == "verify":
+            stats = verify(gym, corpus, limit=args.limit)
+            summary = {
+                "mode": "verify",
+                "corpus": str(out),
+                "corpus_size": len(corpus),
+                "corpus_hash": corpus.content_hash(),
+                "elapsed_s": round(time.time() - t0, 1),
+                **stats,
+            }
+            print(json.dumps(summary, indent=2))
+            if args.manifest:
+                Path(args.manifest).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.manifest).write_text(json.dumps(summary, indent=2))
+            bad = len(stats["diverged"]) + len(stats["wrong_verdict"]) + stats["errors"]
+            if bad:
+                print(f"FAIL: {bad} trajectory(ies) did not reproduce", file=sys.stderr)
+                return 1
+            return 0
+
+        make_policy, teacher_model, teacher_revision = build_teacher_factory(args, tools)
+        assert_timeout_fits_lease(gym, args)
+        # Release data must come from a clean tree (`docs/13`, contract 4).
+        # Collecting is refused outright on a dirty tree rather than warned
+        # about, because a `-dirty` provenance cannot be fixed after the fact.
+        from trajectory import git_sha
+
+        source_revision = git_sha()
+        if args.require_clean and source_revision.endswith("-dirty"):
+            print(
+                f"FAIL: the worktree is dirty ({source_revision}); release data must "
+                "come from a clean committed tree. Commit, or pass "
+                "--no-require-clean for a dev corpus.",
+                file=sys.stderr,
+            )
+            return 1
+        common = dict(
+            teacher_model=teacher_model,
+            teacher_revision=teacher_revision,
+            tool_schema_hash=oc_contract["tool_contract_hash"],  # legacy field
+            verifier_revision=oc_contract["verifier_revision"],
+            opencode_version=oc_contract["opencode_version"],
+            tool_contract_hash=oc_contract["tool_contract_hash"],
+            environment_contract_hash=oc["environment_contract_hash"],
+            source_revision=source_revision,
+        )
+
+        if args.mode == "demonstrate":
+            stats = demonstrate(
+                gym, corpus, families,
+                make_policy=make_policy,
+                per_family=args.per_family,
+                max_attempts=args.max_attempts,
+                retry_temperature=args.retry_temperature,
+                seed_offset=args.seed_offset,
+                concurrency=args.concurrency,
+                **common,
+            )
+        else:
+            from policies import StudentPolicy
+
+            student = StudentPolicy.load(args.model, args.adapter, tools)
+            stats = correct(
+                gym, corpus, families,
+                student_factory=lambda gym, episode: student,
+                make_policy=make_policy,
+                student_adapter=args.adapter,
+                round_no=args.round,
+                per_family=args.per_family,
+                seed_offset=args.seed_offset,
+                concurrency=args.concurrency,
+                **common,
+            )
+
+        summary = {
+            "mode": args.mode,
+            "families": len(families),
+            "corpus": str(out),
+            "corpus_size": len(corpus),
+            "corpus_hash": corpus.content_hash(),
+            "coverage": corpus.coverage(),
+            "by_source": corpus.by_source(),
+            "missing_families": corpus.missing_families(families),
+            "elapsed_s": round(time.time() - t0, 1),
+            **{k: v for k, v in stats.items()},
+            **common,
+        }
+        print(json.dumps(summary, indent=2))
+        if args.manifest:
+            Path(args.manifest).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.manifest).write_text(json.dumps(summary, indent=2))
+        # Coverage is a hard requirement of build order 3's gate: a family with
+        # no accepted demonstration is a family the student will be evaluated on
+        # and never taught.
+        if args.mode == "demonstrate" and summary["missing_families"]:
+            print(
+                f"FAIL: no accepted demonstration for {summary['missing_families']}",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+    finally:
+        if server is not None:
+            server.stop()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

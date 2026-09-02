@@ -3,6 +3,7 @@ level = 1
 family = "navigate"
 weight = 1.0
 max_commands = 6
+expected_commands = 1
 observation_depth = 2
 observation_root = "/tools"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Find the keccak tool and hash {word} with it.",
   "Hash {word} with keccak256 using one of the machine's tools.",
   "Run the keccak shim on the input {word} and report the digest.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I need the keccak256 digest of {word} and I would rather the machine computed it than that I guessed.",
+  "This box has hashing helpers somewhere. Track one down and get me the keccak of {word}.",
 ]
 
 [params]

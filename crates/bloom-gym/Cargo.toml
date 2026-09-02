@@ -14,6 +14,7 @@ bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev =
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
 bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a", features = ["unsigned-audit-test-seam"] }
+bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
 bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
 bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
 bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
@@ -22,7 +23,7 @@ bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git"
 alloy-signer-local = "2.0.5"
 alloy = { version = "2", default-features = false, features = ["std", "signers"] }
 
-axum       = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+axum       = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tokio      = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,3 +40,4 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
 serde_jcs = "0.2"
 async-trait = "0.1"
+fuser = "0.18.0"
