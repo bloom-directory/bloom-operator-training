@@ -1,5 +1,16 @@
 # Bloom Agent: Real OpenCode + Mounted VFS Training Plan
 
+> **Superseded in its mount, kept for its reasoning (2026-09-02).** The
+> conclusion below — that the model must drive Bloom the way a person does,
+> through OpenCode's ordinary tools rather than an invented `bloom_vfs`
+> function — still holds and is what shipped. The *mount* did not. On Linux
+> the model reaches the machine through `bloom vfs ls|cat|stat|write` with
+> paths absolute from the machine root, which needs no mount, no sudo rule and
+> no particular working directory. Nothing should mount anything for the model
+> again: that requirement is what produced the whole class of path bugs this
+> plan tried to manage. See `07-runbook.md`, "Deploying the agent on a real
+> Machine".
+
 ## Status and decision
 
 This plan replaces the **model-facing interface** in

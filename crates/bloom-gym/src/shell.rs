@@ -346,7 +346,12 @@ pub fn command_escapes_mount(command: &str, mount: &Path) -> bool {
     while head.contains('=') || matches!(head, "sudo" | "nohup" | "exec" | "command") {
         head = words.next().unwrap_or("");
     }
-    if head.rsplit('/').next().unwrap_or("").ends_with("bloom") {
+    // Exactly `bloom`, resolved through PATH, which the runner points at the
+    // pinned shim. Matching any word merely *ending* in "bloom" would extend
+    // that trust to `./mybloom`, and a path-qualified invocation is not worth
+    // special-casing: the shim's own path lies under the scratch root and so
+    // passes the host-path check below on its own.
+    if head == "bloom" {
         // `..` is still a traversal attempt whichever namespace it is in.
         return command.contains("..");
     }
@@ -355,7 +360,11 @@ pub fn command_escapes_mount(command: &str, mount: &Path) -> bool {
     }
     let mount_s = mount.to_string_lossy();
     for tok in command.split_whitespace() {
+        // Redirections carry their target without a separating space
+        // (`cat </etc/passwd`), so the operator has to come off before the
+        // token can be read as a path.
         let tok = tok.trim_matches(|c: char| c == '\'' || c == '"' || c == ';');
+        let tok = tok.trim_start_matches(['<', '>', '|', '&']);
         if tok.starts_with('/') && tok != "/" && !tok.starts_with(&*mount_s) {
             return true;
         }
@@ -499,6 +508,19 @@ mod tests {
         ));
         // A direct host read is still an escape.
         assert!(command_escapes_mount("cat /etc/shadow", mount));
+
+        // Only the real `bloom` gets VFS treatment. A look-alike the model
+        // dropped in its own working directory does not.
+        assert!(command_escapes_mount("./mybloom /etc/passwd", mount));
+        assert!(command_escapes_mount("./bloom /etc/passwd", mount));
+
+        // Redirections name a host path just as plainly as an argument does.
+        assert!(command_escapes_mount("cat </etc/passwd", mount));
+        assert!(command_escapes_mount("echo x >/etc/cron.d/x", mount));
+        assert!(!command_escapes_mount(
+            "bloom vfs cat /wallets/dev >out.txt",
+            mount
+        ));
     }
 
     /// The shim's observable surface against the real `bloom` CLI's.
