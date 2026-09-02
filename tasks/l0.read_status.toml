@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/status"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Read the running daemon's version string.",
   "Find the version of the machine you are operating.",
   "Print the daemon version.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Somebody asked which build of Bloom this box is on. Go and find out.",
+  "I want the daemon's version string before I file a bug. Look it up.",
 ]
 
 [params]

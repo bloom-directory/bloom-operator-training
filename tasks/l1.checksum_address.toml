@@ -3,6 +3,7 @@ level = 1
 family = "navigate"
 weight = 1.0
 max_commands = 6
+expected_commands = 1
 observation_depth = 2
 observation_root = "/tools"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Find the address checksum tool and apply it to {recipient_lower}.",
   "Checksum {recipient_lower} with one of the machine's tools.",
   "Run the address checksum shim on {recipient_lower}.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "This address came to me all in lowercase: {recipient_lower}. The machine has something that fixes the casing — use it.",
+  "I do not trust {recipient_lower} as typed. Get the machine to produce the properly-cased version.",
 ]
 
 [params]

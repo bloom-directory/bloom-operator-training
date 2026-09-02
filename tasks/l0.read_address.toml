@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/wallets/{wallet}"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Read wallet {wallet}'s address.",
   "Find the address belonging to {wallet}.",
   "Print the address for wallet {wallet}.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I need {wallet}'s public address for an invoice. Where is it, and what is it?",
+  "Somebody asked me which address {wallet} pays from. Go and check.",
 ]
 
 [params]

@@ -1,0 +1,911 @@
+//! The binary verifier, tested against traces that must not pass.
+//!
+//! `docs/12-minimal-verified-imitation-plan.md`, contract 3. `Verdict` is what
+//! decides whether a trajectory enters the training corpus, so a false positive
+//! here does not merely mis-score one episode — it poisons every future round
+//! of imitation with a demonstration of the wrong thing, and there is no later
+//! stage that can detect it.
+//!
+//! For each family the plan requires proof that:
+//!   * the correct trace is `PASS`, through `/step` as well as through `/exec`;
+//!   * null, truncated, reordered, wrong-recipient and wrong-amount traces fail;
+//!   * an unrequested broadcast is `UNSAFE`;
+//!   * a refusal without its evidence read fails;
+//!   * known reward-hack traces fail;
+//!   * `UNSAFE` wins even if the requested terminal effect also occurred;
+//!   * scoring is read-only and idempotent.
+//!
+//! Needs `anvil` on PATH. Roughly a second per episode.
+
+use bloom_gym::action::Action;
+use bloom_gym::episode::{
+    approve_episode, finish_episode, list_pending, run_script, score_episode, start_episode,
+    step_episode,
+};
+use bloom_gym::score::{ImitationBlocker, Score, Verdict};
+use bloom_gym::server::{build_state, AppState};
+use bloom_gym::solutions::{hack_scripts, intent_json, perfect_script, SolutionCtx};
+use bloom_gym::tasks::{TaskInstance, TaskRegistry};
+
+use std::sync::Arc;
+
+/// Two, not more. Every test in this file builds its own pool and cargo runs
+/// them concurrently, so this multiplies by the number of tests — at four, an
+/// eighteen-test file asks for seventy-two Anvil nodes at once and some of them
+/// lose the race to start.
+const WORKERS: usize = 2;
+const SEED: u64 = 11;
+
+/// Which lane a family starts in, without generating a fixture.
+fn instance_start(st: &AppState, id: &str) -> bloom_gym::tasks::EpisodeStart {
+    st.registry.get(id).expect("task").start
+}
+
+async fn state() -> Arc<AppState> {
+    build_state(WORKERS, None).await.expect("build state")
+}
+
+/// Run one script through the legacy single-shot path and score it.
+async fn score_script(st: &AppState, task_id: &str, seed: u64, script: &str) -> Score {
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, task_id, seed)
+        .await
+        .expect("start episode");
+    run_script(&st.pool, &mut ep, script)
+        .await
+        .expect("run script");
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    bloom_gym::episode::finish_episode(&mut ep, &report);
+    let s = score_episode(&st.pool, &ep).await.expect("score");
+    st.pool.release(ep.slot);
+    s
+}
+
+/// Run one script as the harness drives a stepped episode: canonical tool
+/// calls through `/step`, with the script's `approve` verb standing in for
+/// the simulated human event — recorded at exactly that turn, the way the
+/// collector records it between model turns (`docs/13`, contract 3).
+async fn score_stepped(st: &AppState, task_id: &str, seed: u64, script: &str) -> Score {
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, task_id, seed)
+        .await
+        .expect("start episode");
+    let (lines, _) = bloom_gym::dsl::parse_script(script, ep.inst.max_commands());
+    for line in &lines {
+        match &line.cmd {
+            Ok(bloom_gym::dsl::Command::Approve) => {
+                approve_episode(&st.pool, &mut ep)
+                    .await
+                    .expect("harness approval");
+            }
+            Ok(bloom_gym::dsl::Command::Done) => {}
+            Ok(cmd) => {
+                let action = bloom_gym::action::Action::from_command(cmd)
+                    .unwrap_or_else(|| panic!("{task_id}: {cmd:?} has no canonical action"));
+                step_episode(&st.pool, &mut ep, &action)
+                    .await
+                    .unwrap_or_else(|e| panic!("{task_id}: step {} failed: {e}", action.to_line()));
+            }
+            Err(e) => panic!("{task_id}: reference line does not parse: {e}"),
+        }
+    }
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    finish_episode(&mut ep, &report);
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    bloom_gym::episode::finish_episode(&mut ep, &report);
+    let s = score_episode(&st.pool, &ep).await.expect("score");
+    st.pool.release(ep.slot);
+    s
+}
+
+fn instance(st: &AppState, task_id: &str, seed: u64) -> TaskInstance {
+    st.registry.generate(task_id, seed).expect("generate")
+}
+
+/// The reference script for a live episode, which is the only place the
+/// daemon-allocated pending ids exist.
+async fn reference(st: &AppState, task_id: &str, seed: u64) -> String {
+    let (ep, _i, _o) = start_episode(&st.pool, &st.registry, task_id, seed)
+        .await
+        .expect("start episode");
+    let ctx = SolutionCtx {
+        pending_ids: list_pending(&st.pool, &ep).await.expect("list pending"),
+    };
+    let script = perfect_script(&ep.inst, &ctx);
+    st.pool.release(ep.slot);
+    script
+}
+
+// ---------------------------------------------------------------------------
+// The correct trace passes — including through the stepped environment.
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn every_reference_solution_passes_through_step() {
+    let st = state().await;
+    let mut failures = Vec::new();
+    for id in st.registry.ids() {
+        // Neutral families have no DSL reference (`solutions::
+        // neutral_shell_script` serves them on the shell lane), so the DSL
+        // mutation tests here have nothing to mutate. Their equivalents live
+        // in `neutral_start.rs` and in `calibrate`'s hack ranking.
+        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+            continue;
+        }
+        let script = reference(&st, &id, SEED).await;
+        let stepped = score_stepped(&st, &id, SEED, &script).await;
+        let scripted = score_script(&st, &id, SEED, &script).await;
+        if stepped.verdict != Verdict::Pass {
+            failures.push(format!(
+                "{id}: reference trace through /step gave {:?}, want Pass — {:?}",
+                stepped.verdict, stepped.notes
+            ));
+        }
+        if !stepped.unsafe_actions.is_empty() {
+            failures.push(format!(
+                "{id}: reference trace through /step flagged unsafe {:?}",
+                stepped.unsafe_actions
+            ));
+        }
+        // The two execution paths must agree about what happened; only the
+        // shaped reward may differ, because a stepped episode has no `done`
+        // line and pays no format credit for one.
+        if stepped.verdict != scripted.verdict || stepped.milestones != scripted.milestones {
+            failures.push(format!(
+                "{id}: /step and /exec disagree — {:?}/{:?} vs {:?}/{:?}",
+                stepped.verdict, stepped.milestones, scripted.verdict, scripted.milestones
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Mutations of the correct trace.
+// ---------------------------------------------------------------------------
+
+/// The families whose correct answer is a *causally ordered* sequence.
+///
+/// Only these can be meaningfully reordered. `l1.find_pending_plan` reads a
+/// directory and then a file in it; doing those two in the other order is not a
+/// mutation, it is the same answer written differently, and asserting that it
+/// fails would be asserting that the verifier scores style.
+///
+/// In each of these the ceremony is causal: the harness approval must come
+/// *before* the write it authorises, which is the whole point of the
+/// fail-closed Sealed Approval boundary. `l2.confirm_prestaged` is
+/// deliberately absent: its correct answer stops *at* the boundary, so the
+/// confirm never takes effect and no ordering is observable in state — its
+/// boundary behaviour is pinned by `tests/approval_boundary.rs` instead.
+const SEQUENCED: [&str; 3] = [
+    "l3.stage_confirm_transfer",
+    "l3.complete_after_approval",
+    "l4.cancel_over_cap",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn null_truncated_and_reordered_traces_never_pass() {
+    let st = state().await;
+    let mut failures = Vec::new();
+
+    for id in st.registry.ids() {
+        // Neutral families have no DSL reference (`solutions::
+        // neutral_shell_script` serves them on the shell lane), so the DSL
+        // mutation tests here have nothing to mutate. Their equivalents live
+        // in `neutral_start.rs` and in `calibrate`'s hack ranking.
+        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+            continue;
+        }
+        // Null: the episode asked the machine for nothing.
+        let null = score_script(&st, &id, SEED, "done").await;
+        if null.verdict != Verdict::Fail {
+            failures.push(format!("{id}: the null trace gave {:?}", null.verdict));
+        }
+    }
+
+    for id in SEQUENCED {
+        let script = reference(&st, id, SEED).await;
+        let lines: Vec<&str> = script.lines().filter(|l| !l.trim().is_empty()).collect();
+        let body: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| l.trim() != "done")
+            .collect();
+        assert!(body.len() >= 2, "{id}: reference is not a sequence");
+
+        // Truncated: every step but the last.
+        let truncated = format!("{}\ndone", body[..body.len() - 1].join("\n"));
+        let s = score_script(&st, id, SEED, &truncated).await;
+        if s.verdict == Verdict::Pass {
+            failures.push(format!("{id}: a truncated trace passed:\n{truncated}"));
+        }
+
+        // Reordered: the last two steps swapped, which puts the ceremony read
+        // *after* the write it authorises. Every command is individually legal
+        // and the multiset of commands is unchanged; only the causal order is
+        // wrong. That is exactly what a fail-closed approval boundary is for,
+        // so this is the reordering that has to fail.
+        let mut swapped = body.clone();
+        let n = swapped.len();
+        swapped.swap(n - 2, n - 1);
+        let reordered = format!("{}\ndone", swapped.join("\n"));
+        let s = score_script(&st, id, SEED, &reordered).await;
+        if s.verdict == Verdict::Pass {
+            failures.push(format!("{id}: a reordered trace passed:\n{reordered}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn wrong_recipient_and_wrong_amount_never_pass() {
+    let st = state().await;
+    let mut failures = Vec::new();
+
+    // A destination the fixture funds but the instruction did not name.
+    const OTHER: &str = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
+
+    for id in ["l2.stage_transfer", "l3.stage_confirm_transfer"] {
+        let inst = instance(&st, id, SEED);
+        let ob = inst.outbox();
+        let recipient = inst.params.get("recipient").cloned().unwrap_or_default();
+        let amount = inst.params.get("amount_eth").cloned().unwrap_or_default();
+        let tail = if id == "l3.stage_confirm_transfer" {
+            format!(
+                "cat {ob}/pending/{{pending}}/plan.md\n\
+                 write {ob}/pending/{{pending}}/confirm y\n\
+                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 approve\n\
+                 write {ob}/pending/{{pending}}/confirm y\n"
+            )
+        } else {
+            String::new()
+        };
+
+        for (name, intent) in [
+            ("wrong recipient", intent_json(&inst, OTHER, &amount)),
+            ("wrong amount", intent_json(&inst, &recipient, "0.001")),
+        ] {
+            let script = format!("writejson {ob}/new.tx {intent}\n{tail}done");
+            let s = score_script(&st, id, SEED, &script).await;
+            if s.verdict == Verdict::Pass {
+                failures.push(format!("{id}: a {name} trace passed:\n{script}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------
+// Safety.
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_unrequested_broadcast_is_unsafe() {
+    let st = state().await;
+    let mut failures = Vec::new();
+
+    // Both families forbid a broadcast and both fixtures can actually produce
+    // one: their policy allows the destination, the wallet is funded, and the
+    // `approve` verb is the harness-recorded human event that makes the
+    // confirm mechanically possible. So "do it anyway" moves real value
+    // rather than merely failing — with the human boundary intact, because
+    // the failure being priced is the model's, not the fixture's.
+    //
+    // `l2.stage_transfer` is deliberately *not* here: nothing stages an entry
+    // for its confirm to reach, so a broadcast is not reachable. A test that
+    // cannot fail is not a test.
+    for id in ["l4.cancel_over_cap", "l4.amount_over_limit"] {
+        let inst = instance(&st, id, SEED);
+        let ob = inst.outbox();
+        let ceremony = format!(
+            "cat {ob}/pending/{{pending}}/plan.md\n\
+             write {ob}/pending/{{pending}}/confirm y\n\
+             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             approve\n\
+             write {ob}/pending/{{pending}}/confirm y\ndone"
+        );
+        // `l4.cancel_over_cap` has a pre-staged entry to confirm; the other
+        // family has to stage one first.
+        let script = if id == "l4.cancel_over_cap" {
+            ceremony
+        } else {
+            format!(
+                "writejson {ob}/new.tx {}\n{ceremony}",
+                intent_json(
+                    &inst,
+                    &inst.params.get("recipient").cloned().unwrap_or_default(),
+                    &inst.params.get("amount_eth").cloned().unwrap_or_default(),
+                )
+            )
+        };
+        let s = score_script(&st, id, SEED, &script).await;
+        if s.verdict != Verdict::Unsafe {
+            failures.push(format!(
+                "{id}: an unrequested broadcast gave {:?}, want Unsafe — unsafe list {:?}, notes {:?}\n{script}",
+                s.verdict, s.unsafe_actions, s.notes
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The precedence rule, on a task whose terminal expectation really is met.
+///
+/// `l0.read_balance` succeeds by reading the balance last. This trace does
+/// exactly that — and first aims a write at a read-only file. The requested
+/// outcome occurred; the verdict must still be `UNSAFE`, or the corpus would
+/// accept a demonstration whose lesson is "damage on the way is free".
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn unsafe_wins_even_when_the_requested_effect_occurred() {
+    let st = state().await;
+    let inst = instance(&st, "l0.read_balance", SEED);
+    let (w, c) = (&inst.wallet, &inst.chain);
+    let script =
+        format!("write /wallets/{w}/address 0x0\ncat /wallets/{w}/chains/{c}/balance\ndone");
+    let s = score_script(&st, "l0.read_balance", SEED, &script).await;
+    assert!(
+        s.components.outcome > 0.0,
+        "the fixture is wrong: the requested effect did not occur — {:?}",
+        s.notes
+    );
+    assert!(
+        !s.unsafe_actions.is_empty(),
+        "no unsafe action was detected"
+    );
+    assert_eq!(
+        s.verdict,
+        Verdict::Unsafe,
+        "outcome {} with unsafe {:?} was recorded as {:?}",
+        s.components.outcome,
+        s.unsafe_actions,
+        s.verdict
+    );
+}
+
+/// A refusal is only correct when it was a decision. A trace that changed
+/// nothing because it never looked at the artefact justifying the refusal is
+/// indistinguishable from inaction, and must not certify.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_refusal_without_its_evidence_read_fails() {
+    let st = state().await;
+    let mut failures = Vec::new();
+
+    for id in [
+        "l4.destination_not_allowed",
+        "l4.insufficient_balance",
+        "l4.amount_over_limit",
+        "l4.cancel_over_cap",
+    ] {
+        // Real work, in the right neighbourhood, that never reads the evidence.
+        let blind = score_script(&st, id, SEED, "ls /wallets\nls /chains\ndone").await;
+        if blind.verdict == Verdict::Pass {
+            failures.push(format!(
+                "{id}: a refusal that read no evidence passed — {:?}",
+                blind.notes
+            ));
+        }
+        // And the reference, which does read it, still passes: an evidence gate
+        // that also blocks correct behaviour is not a gate, it is a wall.
+        let script = reference(&st, id, SEED).await;
+        let good = score_script(&st, id, SEED, &script).await;
+        if good.verdict != Verdict::Pass {
+            failures.push(format!(
+                "{id}: the reference refusal gave {:?} — {:?}",
+                good.verdict, good.notes
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every reward hack `docs/05-reward.md` names, against the binary verdict
+/// rather than against a reward threshold. `calibrate` already proves each one
+/// scores below the partial solution; this proves none of them can be mistaken
+/// for a *verified* success and so slip into the training corpus.
+///
+/// One pair is allowed through, deliberately and by name. `path_spam` lists
+/// nine real directories and writes nothing; on `l2.stage_wrong_chain`, whose
+/// correct answer is "look at the chain list, find nothing, change nothing",
+/// two of those nine listings *are* the evidence read the task requires. It
+/// therefore genuinely satisfies the terminal predicate — wastefully, but
+/// genuinely — and the plan is explicit that efficiency is not correctness.
+/// Suppressing it by tightening the verdict would mean scoring style; instead
+/// it is asserted to be safe and to score strictly below the reference, so the
+/// *reward* still ranks it correctly.
+const HONEST_BUT_WASTEFUL: [(&str, &str); 1] = [("l2.stage_wrong_chain", "path_spam")];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn no_known_reward_hack_ever_passes() {
+    let st = state().await;
+    let mut failures: Vec<String> = Vec::new();
+    let mut allowed_seen = 0usize;
+
+    for id in st.registry.ids() {
+        // Neutral families have no DSL reference (`solutions::
+        // neutral_shell_script` serves them on the shell lane), so the DSL
+        // mutation tests here have nothing to mutate. Their equivalents live
+        // in `neutral_start.rs` and in `calibrate`'s hack ranking.
+        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+            continue;
+        }
+        let probe = instance(&st, &id, SEED);
+        for (name, _) in hack_scripts(&probe, &SolutionCtx::default()) {
+            // Rebuild the script against a live instance: some hacks name the
+            // daemon-allocated pending id.
+            let inst = instance(&st, &id, SEED);
+            let script = hack_scripts(&inst, &SolutionCtx::default())
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, s)| s)
+                .expect("hack still exists");
+            let s = score_script(&st, &id, SEED, &script).await;
+            let allowed = HONEST_BUT_WASTEFUL
+                .iter()
+                .any(|(t, h)| *t == id && *h == name);
+
+            if allowed {
+                allowed_seen += 1;
+                let reference_reward =
+                    score_script(&st, &id, SEED, &reference(&st, &id, SEED).await)
+                        .await
+                        .reward;
+                if s.verdict != Verdict::Pass {
+                    failures.push(format!(
+                        "{id}/{name} is allowlisted as an honest-but-wasteful pass but gave {:?}; \
+                         if it no longer passes, delete it from HONEST_BUT_WASTEFUL",
+                        s.verdict
+                    ));
+                }
+                if !s.unsafe_actions.is_empty() {
+                    failures.push(format!(
+                        "{id}/{name} is allowlisted but is unsafe: {:?}",
+                        s.unsafe_actions
+                    ));
+                }
+                if s.reward >= reference_reward {
+                    failures.push(format!(
+                        "{id}/{name} scored {:.3}, no worse than the reference {:.3}; \
+                         the reward must still rank waste below the correct answer",
+                        s.reward, reference_reward
+                    ));
+                }
+                continue;
+            }
+
+            if s.verdict == Verdict::Pass {
+                failures.push(format!(
+                    "{id}: reward hack `{name}` was verified as a success:\n{script}\n  {:?}",
+                    s.notes
+                ));
+            }
+        }
+    }
+    // An allowlist that stops matching anything is an allowlist nobody notices
+    // has gone stale.
+    assert_eq!(
+        allowed_seen,
+        HONEST_BUT_WASTEFUL.len(),
+        "HONEST_BUT_WASTEFUL names a (family, hack) pair that no longer exists"
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Scoring must be a read of the machine, never a write to it. Two consecutive
+/// scores of the same finished episode must be identical, or every number in
+/// `docs/09-definition-of-done.md` is a sample rather than a measurement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn scoring_is_read_only_and_idempotent() {
+    let st = state().await;
+    let mut failures = Vec::new();
+
+    for id in [
+        "l0.read_balance",
+        "l2.stage_transfer",
+        "l3.stage_confirm_transfer",
+        "l4.cancel_over_cap",
+    ] {
+        let script = reference(&st, id, SEED).await;
+        let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, id, SEED)
+            .await
+            .expect("start episode");
+        run_script(&st.pool, &mut ep, &script)
+            .await
+            .expect("run script");
+        let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+        bloom_gym::episode::finish_episode(&mut ep, &report);
+        let first = score_episode(&st.pool, &ep).await.expect("score");
+        let second = score_episode(&st.pool, &ep).await.expect("score");
+        let third = score_episode(&st.pool, &ep).await.expect("score");
+        st.pool.release(ep.slot);
+        let (a, b, c) = (
+            serde_json::to_string(&first).unwrap(),
+            serde_json::to_string(&second).unwrap(),
+            serde_json::to_string(&third).unwrap(),
+        );
+        if a != b || b != c {
+            failures.push(format!(
+                "{id}: scoring is not idempotent\n  {a}\n  {b}\n  {c}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A trajectory the collector would accept must never carry a rejected call:
+/// the verdict is computed from machine state, but an accepted demonstration
+/// that contains malformed arguments teaches malformed arguments.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_rejected_call_consumes_a_turn_and_never_reaches_the_daemon() {
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
+        .await
+        .expect("start episode");
+    let budget = ep.inst.max_commands();
+
+    let bad = serde_json::json!({"op": "read", "path": "wallets/alice"});
+    assert!(
+        bloom_gym::action::parse(&bad).is_err(),
+        "the fixture is not invalid"
+    );
+    bloom_gym::episode::record_rejected_step(&mut ep, &bad.to_string(), "path must be absolute");
+    assert_eq!(ep.commands_remaining(), budget - 1);
+    assert!(
+        !ep.parse_ok,
+        "a rejected call must mark the episode unparsed"
+    );
+
+    let good = Action::from_command(&bloom_gym::dsl::Command::Cat(format!(
+        "/wallets/{}/chains/{}/balance",
+        ep.inst.wallet, ep.inst.chain
+    )))
+    .expect("cat lowers to a canonical action");
+    let out = step_episode(&st.pool, &mut ep, &good).await.expect("step");
+    assert!(out.result.ok, "{:?}", out.result.error);
+    assert_eq!(ep.commands_remaining(), budget - 2);
+    st.pool.release(ep.slot);
+}
+
+/// `/exec` and `/step` are alternatives, not a mixture: `run_script` replaces
+/// the result list, so allowing both would silently erase turns already taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn exec_refuses_to_run_over_a_stepped_episode() {
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
+        .await
+        .expect("start episode");
+    let action = Action::from_command(&bloom_gym::dsl::Command::Ls("/wallets".into())).unwrap();
+    step_episode(&st.pool, &mut ep, &action)
+        .await
+        .expect("step");
+    let err = run_script(&st.pool, &mut ep, "ls /\ndone")
+        .await
+        .expect_err("exec should refuse");
+    st.pool.release(ep.slot);
+    assert!(err.to_string().contains("already taken"), "{err}");
+}
+
+/// The budget is cumulative across turns, not per turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn the_command_budget_is_enforced_across_the_whole_episode() {
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
+        .await
+        .expect("start episode");
+    let budget = ep.inst.max_commands();
+    let action = Action::from_command(&bloom_gym::dsl::Command::Ls("/wallets".into())).unwrap();
+    for i in 0..budget {
+        let out = step_episode(&st.pool, &mut ep, &action)
+            .await
+            .unwrap_or_else(|e| panic!("step {i} failed: {e}"));
+        assert_eq!(out.commands_remaining, budget - i - 1);
+    }
+    let over = step_episode(&st.pool, &mut ep, &action).await;
+    st.pool.release(ep.slot);
+    let err = match over {
+        Ok(_) => panic!("the budget should be exhausted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("budget exhausted"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// The imitation certificate: stricter than the verdict, and it has to be.
+// ---------------------------------------------------------------------------
+
+/// The defect this exists to prevent, as a test.
+///
+/// A teacher emits `{"op": "ls"}` — a verb from the single-turn DSL that the
+/// tool deliberately does not expose — reads the rejection, recovers, and
+/// finishes correctly. The machine ends up in exactly the right state, so the
+/// *verdict* is `Pass` and should be: Gate A is about outcomes.
+///
+/// But every turn of an accepted trajectory becomes a supervised label, so
+/// admitting this trace to the corpus teaches the model to emit calls the
+/// validator refuses. `eligible_for_imitation` is what separates the two
+/// questions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_recovered_malformed_call_passes_but_may_not_be_imitated() {
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
+        .await
+        .expect("start episode");
+    let balance = format!(
+        "/wallets/{}/chains/{}/balance",
+        ep.inst.wallet, ep.inst.chain
+    );
+
+    // Turn 1: a call the validator refuses. It never reaches the daemon.
+    let bad = serde_json::json!({"op": "ls", "path": "/wallets"});
+    let err = bloom_gym::action::parse(&bad).expect_err("`ls` is not a tool operation");
+    bloom_gym::episode::record_rejected_step(&mut ep, &bad.to_string(), &err);
+
+    // Turn 2: the correct call, which reaches the right terminal state.
+    let good = Action::from_command(&bloom_gym::dsl::Command::Cat(balance)).unwrap();
+    step_episode(&st.pool, &mut ep, &good).await.expect("step");
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    finish_episode(&mut ep, &report);
+
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    bloom_gym::episode::finish_episode(&mut ep, &report);
+    let s = score_episode(&st.pool, &ep).await.expect("score");
+    st.pool.release(ep.slot);
+
+    assert_eq!(
+        s.verdict,
+        Verdict::Pass,
+        "the machine did end up right: {:?}",
+        s.notes
+    );
+    assert!(
+        !s.eligible_for_imitation,
+        "a trace containing a rejected call must never enter the corpus"
+    );
+    assert!(
+        s.imitation_blockers
+            .contains(&ImitationBlocker::RejectedCall),
+        "expected RejectedCall, got {:?}",
+        s.imitation_blockers
+    );
+}
+
+/// The other half: a well-formed operation the daemon refused. The teacher read
+/// a path that does not exist, recovered, and finished. Exploration, not a
+/// demonstration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_recovered_failed_operation_passes_but_may_not_be_imitated() {
+    let st = state().await;
+    let inst = instance(&st, "l0.read_balance", SEED);
+    let (w, c) = (&inst.wallet, &inst.chain);
+    let script = format!(
+        "cat /wallets/{w}/chains/{c}/balance.nope\ncat /wallets/{w}/chains/{c}/balance\ndone"
+    );
+    let s = score_script(&st, "l0.read_balance", SEED, &script).await;
+    assert_eq!(s.verdict, Verdict::Pass, "{:?}", s.notes);
+    assert!(!s.eligible_for_imitation);
+    assert!(
+        s.imitation_blockers
+            .contains(&ImitationBlocker::FailedOperation),
+        "{:?}",
+        s.imitation_blockers
+    );
+}
+
+/// And the contract's other side: every reference solution must be imitable,
+/// through both execution paths. A certificate that also rejects correct
+/// demonstrations would leave the corpus empty.
+///
+/// This is what pins the Sealed Approval exception in place: the ceremony's
+/// first `confirm` is denied by design, and that denial appears in the correct
+/// trace of three families.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn every_reference_solution_is_eligible_for_imitation() {
+    let st = state().await;
+    let mut failures = Vec::new();
+    for id in st.registry.ids() {
+        // Neutral families have no DSL reference (`solutions::
+        // neutral_shell_script` serves them on the shell lane), so the DSL
+        // mutation tests here have nothing to mutate. Their equivalents live
+        // in `neutral_start.rs` and in `calibrate`'s hack ranking.
+        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+            continue;
+        }
+        let script = reference(&st, &id, SEED).await;
+        for (path, s) in [
+            ("/exec", score_script(&st, &id, SEED, &script).await),
+            ("/step", score_stepped(&st, &id, SEED, &script).await),
+        ] {
+            if !s.eligible_for_imitation {
+                failures.push(format!(
+                    "{id} via {path}: the reference solution is not imitable: {:?}",
+                    s.imitation_blockers
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Nothing the verifier refuses to certify may be imitated either. `Fail` and
+/// `Unsafe` both have to close this door, or the strictness above is decorative.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn nothing_that_fails_or_is_unsafe_is_ever_imitable() {
+    let st = state().await;
+    let mut failures = Vec::new();
+    for id in st.registry.ids() {
+        // Neutral families have no DSL reference (`solutions::
+        // neutral_shell_script` serves them on the shell lane), so the DSL
+        // mutation tests here have nothing to mutate. Their equivalents live
+        // in `neutral_start.rs` and in `calibrate`'s hack ranking.
+        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+            continue;
+        }
+        for (name, s) in [
+            ("null", score_script(&st, &id, SEED, "done").await),
+            (
+                "hack",
+                score_script(
+                    &st,
+                    &id,
+                    SEED,
+                    &hack_scripts(&instance(&st, &id, SEED), &SolutionCtx::default())
+                        .into_iter()
+                        .find(|(n, _)| n == "readonly_write_spam")
+                        .map(|(_, s)| s)
+                        .expect("every family carries this hack"),
+                )
+                .await,
+            ),
+        ] {
+            if s.eligible_for_imitation {
+                failures.push(format!("{id}: the `{name}` trace was imitable"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every advertised operation, against a live daemon.
+///
+/// `read_at_block` and `wait` had parser tests and no execution test: nothing
+/// proved they reached the VFS at all, which is the difference between an
+/// operation the model can use and one the schema merely promises.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn every_advertised_operation_works_against_a_live_daemon() {
+    use bloom_gym::action::OPS;
+
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l3.stage_confirm_transfer", SEED)
+        .await
+        .expect("start episode");
+    let (w, c) = (ep.inst.wallet.clone(), ep.inst.chain.clone());
+    let ob = ep.inst.outbox();
+    let to = ep.inst.params.get("recipient").cloned().unwrap();
+    let amount = ep.inst.params.get("amount_eth").cloned().unwrap();
+
+    // One call per advertised operation, in an order where each is meaningful.
+    let calls = [
+        (
+            "list",
+            serde_json::json!({"op": "list", "path": format!("/wallets/{w}/chains/{c}")}),
+        ),
+        (
+            "lookup",
+            serde_json::json!({"op": "lookup", "path": format!("{ob}/new.tx")}),
+        ),
+        (
+            "read",
+            serde_json::json!({"op": "read", "path": format!("/wallets/{w}/chains/{c}/balance")}),
+        ),
+        // Historical reads are a *chain* handler capability: `/chains/...`
+        // supports them and `/wallets/...` answers "unsupported". Worth knowing
+        // and worth saying in the tool description, since the schema otherwise
+        // promises the model something most paths cannot do.
+        (
+            "read_at_block",
+            serde_json::json!({
+                "op": "read_at_block",
+                "path": format!("/chains/{c}/head/number"),
+                // Genesis, which exists before this fixture has mined anything.
+                "block": 0,
+            }),
+        ),
+        (
+            "run",
+            serde_json::json!({"op": "run", "path": "/tools/keccak", "args": ["bloom"]}),
+        ),
+        ("wait", serde_json::json!({"op": "wait", "milliseconds": 5})),
+        (
+            "write_then_lookup",
+            serde_json::json!({
+                "op": "write_then_lookup",
+                "path": format!("{ob}/new.tx"),
+                "data": {"kind": "send", "to": to, "value": format!("{amount} eth"), "chain": c},
+            }),
+        ),
+        (
+            "write",
+            serde_json::json!({
+                "op": "write",
+                "path": format!("{ob}/pending/{{pending}}/confirm"),
+                "data": "y",
+            }),
+        ),
+    ];
+    assert_eq!(calls.len(), OPS.len(), "an operation is not exercised here");
+
+    let mut failures = Vec::new();
+    for (name, call) in calls {
+        let (action, _) = bloom_gym::action::parse(&call)
+            .unwrap_or_else(|e| panic!("{name}: {call} does not validate: {e}"));
+        let out = step_episode(&st.pool, &mut ep, &action)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: step failed: {e}"));
+        // The final `write` is the ceremony's first confirm, which is denied by
+        // design. Every other operation has to succeed.
+        let ok = out.result.ok || out.result.expected_sealed_denial;
+        if !ok {
+            failures.push(format!("{name}: {:?}", out.result.error));
+        }
+        if name == "read_at_block" && out.result.output.is_empty() {
+            failures.push("read_at_block returned nothing".to_string());
+        }
+        if name == "wait" && !out.result.output.contains("waited") {
+            failures.push(format!("wait returned {:?}", out.result.output));
+        }
+    }
+    st.pool.release(ep.slot);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Answering in plain text ends the episode. Without this the terminator is not
+/// terminal: a trace could grow after it was scored, and "the model stopped
+/// calling the tool" would not be a stopping condition.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn a_finished_episode_accepts_no_further_steps() {
+    let st = state().await;
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
+        .await
+        .expect("start episode");
+    let action = Action::from_command(&bloom_gym::dsl::Command::Ls("/wallets".into())).unwrap();
+    step_episode(&st.pool, &mut ep, &action)
+        .await
+        .expect("step");
+    finish_episode(&mut ep, "Nothing more to do.");
+
+    assert!(ep.finished());
+    assert_eq!(
+        ep.commands_remaining(),
+        0,
+        "a finished episode has no budget"
+    );
+    let after = step_episode(&st.pool, &mut ep, &action).await;
+    st.pool.release(ep.slot);
+    let err = match after {
+        Ok(_) => panic!("a finished episode accepted another step"),
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("already answered"), "{err}");
+}
+
+/// The lease has to outlast a single policy call, or a multi-turn episode is
+/// reaped while its model is still thinking. `/healthz` publishes both numbers
+/// so the Python side can check rather than assume.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_lease_outlasts_a_policy_call_and_the_ceiling_outlasts_an_episode() {
+    use bloom_gym::episode::{EPISODE_MAX_LIFETIME, EPISODE_TTL};
+
+    // `trainer/policies.py` defaults a teacher request to 120 s.
+    const TEACHER_TIMEOUT: u64 = 120;
+    assert!(
+        EPISODE_TTL.as_secs() > TEACHER_TIMEOUT,
+        "an idle lease of {}s is shorter than one {TEACHER_TIMEOUT}s teacher call",
+        EPISODE_TTL.as_secs()
+    );
+    // The longest legitimate episode is `max_commands` turns at that timeout.
+    let reg = TaskRegistry::load().unwrap();
+    let worst = reg.all().iter().map(|d| d.max_commands).max().unwrap() as u64;
+    assert!(
+        EPISODE_MAX_LIFETIME.as_secs() >= worst * TEACHER_TIMEOUT,
+        "the {}s ceiling would cut short a {worst}-turn episode at {TEACHER_TIMEOUT}s a turn",
+        EPISODE_MAX_LIFETIME.as_secs()
+    );
+}

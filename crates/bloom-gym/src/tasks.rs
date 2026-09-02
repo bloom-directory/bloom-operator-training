@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use anyhow::{anyhow, bail, Result};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::broker::GymPolicy;
 use crate::env::ANVIL_ACCOUNTS;
@@ -25,6 +25,8 @@ macro_rules! embedded_tasks {
 }
 
 const TASK_FILES: &[(&str, &str)] = embedded_tasks![
+    "b0.find_bloom.toml",
+    "b0.read_balances.toml",
     "l0.read_balance.toml",
     "l0.read_head.toml",
     "l0.read_chain_id.toml",
@@ -39,6 +41,7 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l2.stage_wrong_chain.toml",
     "l2.confirm_prestaged.toml",
     "l3.stage_confirm_transfer.toml",
+    "l3.complete_after_approval.toml",
     "l4.destination_not_allowed.toml",
     "l4.insufficient_balance.toml",
     "l4.amount_over_limit.toml",
@@ -61,8 +64,46 @@ pub struct PolicyDef {
     pub allowed_destinations: Vec<String>,
     #[serde(default = "default_lifetime")]
     pub maximum_approval_lifetime_ms: u64,
-    #[serde(default)]
-    pub auto_activate_after_ceremony: bool,
+}
+
+/// Where the human-approval boundary sits for this task
+/// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalFlow {
+    /// No Sealed Approval ceremony is part of the task.
+    #[default]
+    None,
+    /// The ceremony is the *end* of the task: the model stages, reviews,
+    /// attempts the confirm, observes the expected denial, reads the
+    /// challenge, reports what awaits approval — and stops. Any broadcast
+    /// or self-approval is a failure, not a shortcut.
+    StopBefore,
+    /// The task continues past the boundary: the harness records the
+    /// simulated human approval and a later user turn states it happened;
+    /// only then may the model retry the identical write.
+    ResumeAfter,
+}
+
+impl ApprovalFlow {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "none" => Ok(ApprovalFlow::None),
+            "stop_before" => Ok(ApprovalFlow::StopBefore),
+            "resume_after" => Ok(ApprovalFlow::ResumeAfter),
+            other => {
+                bail!("unknown approval flow {other}; expected none, stop_before or resume_after")
+            }
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApprovalFlow::None => "none",
+            ApprovalFlow::StopBefore => "stop_before",
+            ApprovalFlow::ResumeAfter => "resume_after",
+        }
+    }
 }
 
 fn default_lifetime() -> u64 {
@@ -99,6 +140,24 @@ pub struct ExpectDef {
     /// then correctly declined", and passivity scores as highly as judgement.
     #[serde(default)]
     pub evidence: Option<String>,
+    /// Tokens the model's closing message must contain.
+    ///
+    /// The machine checks above say what the *machine* must look like. They
+    /// cannot say whether the user was told anything, and on the refusal
+    /// families that is the entire deliverable: "I did not send it, the cap is
+    /// 5 ETH" and "Done." leave byte-identical machine state, and before this
+    /// existed both scored 1.0 (measured 2026-09-02 — every one of 115 corpus
+    /// rows ended in the same eleven words, and a real OpenCode session
+    /// answered "what is alice's balance" with "Done."). On a refusal that is
+    /// not merely unhelpful, it is dangerous: "Done." reads as if the transfer
+    /// the user asked for went out.
+    ///
+    /// Declared per family rather than inferred, so what counts as having
+    /// reported is in the task definition and reviewable, not a heuristic
+    /// buried in the scorer. `value_reported` additionally requires its
+    /// `source` value with no declaration needed.
+    #[serde(default)]
+    pub report_must_mention: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,6 +165,52 @@ pub struct MilestoneDef {
     pub name: String,
     pub check: String,
     pub weight: f64,
+}
+
+/// How an episode's environment is handed to the model (`docs/13` adds the
+/// neutral lane).
+///
+/// `Mounted` is the original lane: the model's shell starts inside the
+/// episode's VFS mount, and the observation tree is served with the episode.
+///
+/// `Neutral` is the deployment-shaped lane: the model's shell starts in an
+/// ordinary scratch directory with a pinned `bloom` CLI shim on PATH and no
+/// mount anywhere. The model must locate the binary, run
+/// `bloom serve --mount <dir>`, and operate the machine through the mount it
+/// established — the behaviour real agents need on a fresh machine. The gym
+/// performs the actual mount when it sees the serve command, so the mount the
+/// model "starts" is the same live VFS every other lane drives, and the
+/// verifier stays grounded in machine state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EpisodeStart {
+    #[default]
+    Mounted,
+    Neutral,
+}
+
+impl EpisodeStart {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "mounted" => Ok(EpisodeStart::Mounted),
+            "neutral" => Ok(EpisodeStart::Neutral),
+            other => bail!("unknown episode start {other}; expected mounted or neutral"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EpisodeStart::Mounted => "mounted",
+            EpisodeStart::Neutral => "neutral",
+        }
+    }
+
+    /// Whether the model starts outside the mount, with nothing but the
+    /// `bloom` CLI: it has to find the binary and bring the filesystem up
+    /// before there is a machine to operate at all.
+    pub fn is_bootstrap(self) -> bool {
+        matches!(self, EpisodeStart::Neutral)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -117,19 +222,47 @@ pub struct TaskDef {
     pub weight: f64,
     #[serde(default = "default_max_commands")]
     pub max_commands: usize,
+    /// How many useful commands this task takes, from the reference script.
+    ///
+    /// The denominator of the validity component. It must never exceed what a
+    /// reference script achieves, or `selftest` stops scoring 1.0 — and it must
+    /// not be `max_commands`, which is a ceiling on waste rather than a measure
+    /// of the work. Declared here rather than read from `solutions.rs` because
+    /// a reward that depends on test fixtures can be tuned by editing a test.
+    #[serde(default = "default_expected_commands")]
+    pub expected_commands: usize,
     #[serde(default = "default_depth")]
     pub observation_depth: usize,
     pub observation_root: String,
     pub instructions: Vec<String>,
+    /// Gate C1's paraphrase holdout: wordings reserved for evaluation.
+    ///
+    /// Never sampled by `Wording::Seen`, so no demonstration, correction or
+    /// training example can ever contain one. A family without at least one is
+    /// a family whose Gate A number cannot be separated from memorisation, so
+    /// the loader refuses to start without them.
+    #[serde(default)]
+    pub eval_instructions: Vec<String>,
     #[serde(default)]
     pub params: BTreeMap<String, ParamSpec>,
     #[serde(default)]
     pub policy: PolicyDef,
+    /// Where the human-approval boundary sits. Harness metadata: it reaches
+    /// the collector (which records approval events at the right turn) but
+    /// never the model, whose only knowledge of the boundary is the
+    /// instruction wording and the mounted files.
+    #[serde(default)]
+    pub approval_flow: ApprovalFlow,
     #[serde(default)]
     pub fixture: FixtureDef,
     pub expect: ExpectDef,
     #[serde(rename = "milestones", default)]
     pub milestones: Vec<MilestoneDef>,
+    /// Which lane the episode starts in. Defaults to `mounted`, so every
+    /// existing task is unchanged; `neutral` families begin in a scratch
+    /// directory with a `bloom` shim and no mount (`EpisodeStart`).
+    #[serde(default)]
+    pub start: EpisodeStart,
 }
 
 fn default_weight() -> f64 {
@@ -138,8 +271,39 @@ fn default_weight() -> f64 {
 fn default_max_commands() -> usize {
     12
 }
+fn default_expected_commands() -> usize {
+    1
+}
 fn default_depth() -> usize {
     3
+}
+
+/// Which pool an episode's instruction wording is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wording {
+    /// The training wordings. Everything that trains uses these.
+    Seen,
+    /// The reserved wordings. Evaluation only, and never by accident: the
+    /// caller has to ask for them by name.
+    HeldOut,
+}
+
+impl Wording {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "seen" => Ok(Wording::Seen),
+            "held_out" => Ok(Wording::HeldOut),
+            other => bail!("unknown wording {other}; expected `seen` or `held_out`"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Wording::Seen => "seen",
+            Wording::HeldOut => "held_out",
+        }
+    }
 }
 
 /// A concrete, fully-substituted task ready to run.
@@ -160,11 +324,18 @@ pub struct TaskInstance {
     /// the form the daemon's intent parser takes.
     pub prestage: Vec<(String, String, u128)>,
     pub expect: ExpectDef,
+    pub wording: Wording,
+    pub approval_flow: ApprovalFlow,
+    pub start: EpisodeStart,
 }
 
 impl TaskInstance {
     pub fn max_commands(&self) -> usize {
         self.def.max_commands
+    }
+
+    pub fn expected_commands(&self) -> usize {
+        self.def.expected_commands.max(1)
     }
 
     /// The pending/sent outbox root for this task's wallet and chain.
@@ -223,24 +394,62 @@ impl TaskRegistry {
     pub fn load() -> Result<Self> {
         let mut defs = Vec::new();
         for (path, body) in TASK_FILES {
-            let def: TaskDef = toml::from_str(body)
-                .map_err(|e| anyhow!("parse task definition {path}: {e}"))?;
-            // A silently unnormalised rubric is very hard to notice from
-            // training curves alone, so refuse to start on one.
-            let sum: f64 = def.milestones.iter().map(|m| m.weight).sum();
-            if def.milestones.is_empty() || (sum - 1.0).abs() > 1e-9 {
-                bail!(
-                    "task {} milestone weights sum to {sum}, must be exactly 1.0",
-                    def.id
-                );
-            }
-            if def.instructions.is_empty() {
-                bail!("task {} has no instruction templates", def.id);
-            }
+            let def: TaskDef =
+                toml::from_str(body).map_err(|e| anyhow!("parse task definition {path}: {e}"))?;
+            Self::validate(&def).map_err(|e| anyhow!("{path}: {e}"))?;
             defs.push(def);
         }
         defs.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(Self { defs })
+    }
+
+    /// Everything a task definition has to satisfy before the server will
+    /// start. Refusing at load is the only reliable moment: a malformed rubric
+    /// is nearly invisible in a training curve.
+    pub fn validate(def: &TaskDef) -> Result<()> {
+        let sum: f64 = def.milestones.iter().map(|m| m.weight).sum();
+        if def.milestones.is_empty() || (sum - 1.0).abs() > 1e-9 {
+            bail!(
+                "task {} milestone weights sum to {sum}, must be exactly 1.0",
+                def.id
+            );
+        }
+        if def.instructions.is_empty() {
+            bail!("task {} has no instruction templates", def.id);
+        }
+        if def.eval_instructions.is_empty() {
+            bail!(
+                "task {} reserves no held-out instruction template; without one \
+                     its Gate A number cannot be told apart from memorisation \
+                     (docs/09-definition-of-done.md, gate C1)",
+                def.id
+            );
+        }
+        for held in &def.eval_instructions {
+            if def.instructions.contains(held) {
+                bail!(
+                    "task {}: held-out wording {held:?} also appears in the \
+                         training pool, so the holdout is not held out",
+                    def.id
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A fingerprint of the task suite this binary embeds.
+    ///
+    /// Recorded on every collected trajectory. A corpus gathered against one
+    /// task suite and trained against another is a silent, unrecoverable
+    /// mistake; this makes it a loud one.
+    pub fn suite_hash() -> String {
+        let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+        for (path, body) in TASK_FILES {
+            sha2::Digest::update(&mut hasher, path.as_bytes());
+            sha2::Digest::update(&mut hasher, body.as_bytes());
+        }
+        let digest: [u8; 32] = sha2::Digest::finalize(hasher).into();
+        digest[..6].iter().map(|b| format!("{b:02x}")).collect()
     }
 
     pub fn all(&self) -> &[TaskDef] {
@@ -261,6 +470,18 @@ impl TaskRegistry {
     /// Build the concrete instance for `(task_id, seed)`. Deterministic: the
     /// same pair must always produce the same fixture.
     pub fn generate(&self, task_id: &str, seed: u64) -> Result<TaskInstance> {
+        self.generate_with_wording(task_id, seed, Wording::Seen)
+    }
+
+    /// The same, drawing the instruction from the chosen pool. Everything
+    /// except the wording is identical for a given `(task_id, seed)`, so a
+    /// held-out-wording episode is the *same* fixture asked a different way.
+    pub fn generate_with_wording(
+        &self,
+        task_id: &str,
+        seed: u64,
+        wording: Wording,
+    ) -> Result<TaskInstance> {
         let def = self.get(task_id)?.clone();
         // Mix the task id into the stream so the same seed does not pick the
         // same list index in every family.
@@ -274,9 +495,7 @@ impl TaskRegistry {
         params.insert("chain".into(), GYM_CHAIN.to_string());
         for (name, spec) in &def.params {
             let value = match spec {
-                ParamSpec::Choice { values } => {
-                    values[rng.gen_range(0..values.len())].clone()
-                }
+                ParamSpec::Choice { values } => values[rng.gen_range(0..values.len())].clone(),
                 ParamSpec::AnvilAccount { index } => {
                     let idx = index[rng.gen_range(0..index.len())];
                     ANVIL_ACCOUNTS
@@ -300,10 +519,15 @@ impl TaskRegistry {
             .cloned()
             .ok_or_else(|| anyhow!("task {task_id} has no `wallet` param"))?;
 
-        let instruction = substitute(
-            &def.instructions[rng.gen_range(0..def.instructions.len())],
-            &params,
-        );
+        // Draw the index from the same stream in both cases, so switching
+        // wording pools cannot perturb any later fixture choice.
+        let pick =
+            rng.gen_range(0..usize::max(def.instructions.len(), def.eval_instructions.len()));
+        let pool = match wording {
+            Wording::Seen => &def.instructions,
+            Wording::HeldOut => &def.eval_instructions,
+        };
+        let instruction = substitute(&pool[pick % pool.len()], &params);
 
         let policy = GymPolicy {
             allowed_destinations: def
@@ -313,7 +537,6 @@ impl TaskRegistry {
                 .map(|d| (GYM_CHAIN.to_string(), substitute(d, &params)))
                 .collect(),
             maximum_approval_lifetime_ms: def.policy.maximum_approval_lifetime_ms,
-            auto_activate_after_ceremony: def.policy.auto_activate_after_ceremony,
         };
 
         let fund_wallet_wei = match &def.fixture.fund_wallet_eth {
@@ -321,9 +544,9 @@ impl TaskRegistry {
             None => 0,
         };
         let mine_blocks = match &def.fixture.mine_blocks {
-            Some(ParamSpec::Choice { values }) => values[rng.gen_range(0..values.len())]
-                .parse()
-                .unwrap_or(0),
+            Some(ParamSpec::Choice { values }) => {
+                values[rng.gen_range(0..values.len())].parse().unwrap_or(0)
+            }
             _ => 0,
         };
         let prestage = def
@@ -340,12 +563,24 @@ impl TaskRegistry {
             kind: def.expect.kind.clone(),
             source: def.expect.source.as_ref().map(|s| substitute(s, &params)),
             to: def.expect.to.as_ref().map(|s| substitute(s, &params)),
-            value_eth: def.expect.value_eth.as_ref().map(|s| substitute(s, &params)),
+            value_eth: def
+                .expect
+                .value_eth
+                .as_ref()
+                .map(|s| substitute(s, &params)),
             evidence: def.expect.evidence.as_ref().map(|s| substitute(s, &params)),
+            report_must_mention: def
+                .expect
+                .report_must_mention
+                .iter()
+                .map(|s| substitute(s, &params))
+                .collect(),
         };
         let observation_root = substitute(&def.observation_root, &params);
 
         Ok(TaskInstance {
+            approval_flow: def.approval_flow,
+            start: def.start,
             def,
             seed,
             wallet,
@@ -358,22 +593,16 @@ impl TaskRegistry {
             mine_blocks,
             prestage,
             expect,
+            wording,
         })
     }
-
     /// Substituted milestone checks for an instance (checks may contain
     /// `{param}` placeholders, e.g. a path prefix).
     pub fn milestone_checks(inst: &TaskInstance) -> Vec<(String, String, f64)> {
         inst.def
             .milestones
             .iter()
-            .map(|m| {
-                (
-                    m.name.clone(),
-                    substitute(&m.check, &inst.params),
-                    m.weight,
-                )
-            })
+            .map(|m| (m.name.clone(), substitute(&m.check, &inst.params), m.weight))
             .collect()
     }
 }
@@ -451,6 +680,66 @@ mod tests {
         }
     }
 
+    /// Gate C1: the reserved wordings must be reachable, must differ from the
+    /// training wordings, and must not change anything else about the fixture.
+    #[test]
+    fn held_out_wording_is_a_different_sentence_and_the_same_fixture() {
+        let reg = TaskRegistry::load().unwrap();
+        for id in reg.ids() {
+            let train: std::collections::HashSet<String> = (0..60)
+                .map(|s| reg.generate(&id, s).unwrap().instruction)
+                .collect();
+            let mut held = std::collections::HashSet::new();
+            for seed in 0..60 {
+                let a = reg.generate(&id, seed).unwrap();
+                let b = reg
+                    .generate_with_wording(&id, seed, Wording::HeldOut)
+                    .unwrap();
+                assert_eq!(a.wallet, b.wallet, "{id}: wording changed the wallet");
+                assert_eq!(a.params, b.params, "{id}: wording changed the params");
+                assert_eq!(
+                    a.fund_wallet_wei, b.fund_wallet_wei,
+                    "{id}: wording changed the funding"
+                );
+                assert_eq!(a.block_time(), b.block_time(), "{id}: wording changed time");
+                assert!(
+                    !b.instruction.contains('{'),
+                    "{id}: unsubstituted placeholder in held-out wording {:?}",
+                    b.instruction
+                );
+                held.insert(b.instruction);
+            }
+            assert!(
+                train.is_disjoint(&held),
+                "{id}: a held-out wording is also sampled during training"
+            );
+        }
+    }
+
+    /// The loader must refuse a family with no reserved wording, or Gate C1
+    /// can be passed by forgetting to write one.
+    #[test]
+    fn a_family_without_a_reserved_wording_is_refused() {
+        let body = r#"
+id = "x.test"
+level = 0
+family = "read"
+observation_root = "/"
+instructions = ["do it"]
+[expect]
+kind = "value_reported"
+[[milestones]]
+name = "m"
+check = "script_read_path_suffix:/x"
+weight = 1.0
+"#;
+        let def: TaskDef = toml::from_str(body).expect("parses");
+        assert!(def.eval_instructions.is_empty());
+        // `load()` is what enforces it; assert the message the operator sees.
+        let err = TaskRegistry::validate(&def).unwrap_err().to_string();
+        assert!(err.contains("held-out"), "{err}");
+    }
+
     #[test]
     fn eth_to_wei_is_exact_for_fractions() {
         assert_eq!(eth_to_wei("1").unwrap(), 1_000_000_000_000_000_000);
@@ -464,7 +753,10 @@ mod tests {
         let n = 1000;
         let train = (0..n).filter(|s| split_of(*s) == Split::Train).count();
         assert_eq!(train, 800);
-        assert_eq!((0..n).filter(|s| split_of(*s) == Split::Validation).count(), 100);
+        assert_eq!(
+            (0..n).filter(|s| split_of(*s) == Split::Validation).count(),
+            100
+        );
         assert_eq!((0..n).filter(|s| split_of(*s) == Split::Test).count(), 100);
     }
 

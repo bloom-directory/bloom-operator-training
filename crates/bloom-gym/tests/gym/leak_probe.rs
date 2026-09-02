@@ -17,7 +17,10 @@ fn rss_kib() -> u64 {
 #[ignore]
 async fn reset_does_not_retain_memory() {
     let mut slot = EnvSlot::spawn().await.expect("spawn slot");
-    let n: usize = std::env::var("PROBE_N").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let n: usize = std::env::var("PROBE_N")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
 
     // Warm up: the first few resets allocate caches that are legitimately kept.
     for _ in 0..5 {

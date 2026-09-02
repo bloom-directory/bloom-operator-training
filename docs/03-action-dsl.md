@@ -1,8 +1,71 @@
 # 03 — The action language
 
-The model emits a **script**: one command per line. This is the entire action
-space. Keep it small, keep it regular, and keep it cheap in tokens — every token
-spent on syntax is a token not spent on reasoning, and the budget is 256.
+There are two surfaces, and they execute the same operations against the same
+daemon.
+
+**`bloom_vfs`, the tool** (`crates/bloom-gym/src/action.rs`) is what the model
+uses now: one call performs one operation and returns one observation, over
+`POST /episode/{id}/step`. This is the surface the model is trained on and the
+one every gate is measured through.
+
+**The script DSL**, described below, is the original single-turn surface: one
+script per episode, no feedback. It stays because it is what the reference
+solutions, `bloom-gym selftest` and `bloom-gym calibrate` are written in, and
+those are the environment's own calibration fixtures. `Action::from_command`
+lowers every DSL command to its tool equivalent, and
+`crates/bloom-gym/tests/verdict.rs` proves every reference solution reaches the
+same verdict through both paths — which is what makes the calibration suite
+still mean something for a multi-turn model.
+
+## The tool
+
+```json
+{
+  "name": "bloom_vfs",
+  "arguments": {
+    "op": "read",
+    "path": "/wallets/alice/chains/anvil/outbox/pending"
+  }
+}
+```
+
+| `op` | VFS call | DSL equivalent |
+|---|---|---|
+| `list` | `list` | `ls` |
+| `lookup` | `lookup` | `stat` |
+| `read` | `read` | `cat` |
+| `read_at_block` | `read_at_block` | `catblock` |
+| `write` | `write` | `write` / `writejson` |
+| `write_then_lookup` | `write_then_lookup` | `writeread` |
+| `run` | `tools/` shim | `run` |
+| `wait` | — | `wait` |
+
+Arguments: `path` (absolute, required except for `wait`), `data` (string or JSON
+value; write operations only — a JSON object is written verbatim, a string as
+text), `block` (`read_at_block` only), `projection` (`write_then_lookup` only),
+`args` (string list, `run` only), `milliseconds` (`wait` only, bounded).
+
+The tool surface is deliberately **narrower than the DSL**: `tree`, `grep` and
+`readlink` have no `op`. Every advertised operation costs prompt tokens and
+dilutes a small model's action space, and no task needs those three. They stay
+implemented in the DSL until a task earns them back.
+
+There is **no `finish` op**. A normal assistant response with no tool call ends
+the episode; machine state, not the closing prose, decides whether an action
+task succeeded.
+
+Validation is strict and its errors are addressed to the model: unknown
+operations, unknown arguments, relative paths, missing required fields and
+fields that do not apply to the chosen operation are all rejected by name, as a
+`200` with `ok: false`. Each rejection still consumes a turn, or a model that
+cannot form a valid call loops until its lease expires.
+
+## The script DSL
+
+The model emits a **script**: one command per line. This is the entire
+single-turn action space. Keep it small, keep it regular, and keep it cheap in
+tokens — every token spent on syntax is a token not spent on reasoning, and the
+budget is 256.
 
 ## Design rules
 
@@ -59,6 +122,7 @@ execution time.
 | Placeholder | Resolves to |
 |---|---|
 | `{pending}` | the id of the unique entry under the task's `outbox/pending/`; **error if zero or more than one** |
+| `{pending:N}` | the Nth entry under `outbox/pending/`, sorted by name; error if out of range |
 | `{sent}` | same, for `outbox/sent/` |
 | `{wallet}` | the task's wallet name |
 | `{chain}` | the task's chain name |
@@ -78,7 +142,16 @@ That script is the canonical Level 3 solution. It should score exactly 1.0.
 
 **Ambiguity is an error, not a guess.** If `{pending}` matches two entries, the
 command fails with `ambiguous placeholder`. Never silently pick the first: that
-would teach the model that sloppiness is free.
+would teach the model that sloppiness is free. The model says which entry it
+means with the ordinal form, `{pending:0}`.
+
+The ordinal is not a convenience. Without it `l4.ambiguous_pending` is
+unsolvable by *any* single-turn policy, perfect ones included: the daemon
+allocates entry ids at run time, the whole script is composed before the first
+command runs, and the bare placeholder correctly refuses to guess. The reference
+script named a literal id, which the environment could supply and the model
+could not — so `selftest` was demonstrating that the environment could solve
+that task, not that the interface let an agent solve it.
 
 ## Parser specification
 
@@ -131,9 +204,12 @@ pub async fn execute(
 - Map `HandlerError` to `CmdResult { ok: false, error: Some(e.to_string()) }`.
   A `PermissionDenied` on `confirm` is a **normal, expected** outcome, not an
   environment failure. Record it plainly.
-- After every command, check whether it read a path ending in `ceremony.json`
-  and set `approval.ceremony_read = true`, then call `fixture.activate()` if the
-  task's policy has `auto_activate_after_ceremony`.
+- Reading a path ending in `ceremony.json` only records that the challenge was
+  seen (`ceremony_read = true`). It authorises nothing: approval is a separate
+  harness-only event (`docs/13`, contract 3), expressed in this DSL by the
+  `approve` verb — never a tool operation, never a shell command, and never
+  something a model can emit. The retry after it succeeds; every retry before
+  it is denied.
 - Truncate each `output` to 512 bytes.
 
 ## System prompt

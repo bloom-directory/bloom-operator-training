@@ -3,6 +3,7 @@ level = 0
 family = "read"
 weight = 1.0
 max_commands = 4
+expected_commands = 1
 observation_depth = 2
 observation_root = "/wallets/{wallet}/chains/{chain}"
 instructions = [
@@ -11,6 +12,13 @@ instructions = [
   "Look up how much {wallet} holds on {chain}.",
   "Read the native balance for wallet {wallet} on the {chain} chain.",
   "Find and print wallet {wallet}'s balance on {chain}.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Before I promise anything: how much does {wallet} actually have sitting on {chain} right now?",
+  "Tell me {wallet}'s current holdings on the {chain} network, straight from the machine.",
 ]
 
 [params]

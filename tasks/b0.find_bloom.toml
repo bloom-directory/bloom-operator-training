@@ -1,0 +1,51 @@
+# The first neutral-lane rung: the machine has bloom on PATH and nothing
+# mounted. The model must locate the binary the way any agent on a new host
+# does — ask the shell — and read the binary's own help to learn what it is
+# holding (`docs/13`, the neutral lane; `EpisodeStart::Neutral`).
+#
+# This is the behaviour the 0.6B was never taught and so never performed:
+# asked about bloom on a fresh machine it invented file paths instead of
+# running `command -v bloom` (measured 2026-09-01, the user's transcript:
+# `which bloom` -> `Read src/bloom/bloom/bin/bloom`).
+id = "b0.find_bloom"
+level = 0
+family = "bootstrap"
+weight = 1.0
+max_commands = 5
+expected_commands = 2
+start = "neutral"
+observation_root = "/"
+instructions = [
+  "A tool called bloom should be installed on this machine. Find out whether it is, and where.",
+  "Is bloom available here? Locate the bloom binary and confirm what it is.",
+  "Check whether this machine has the bloom agent wallet tool installed, and report its path.",
+  "Locate the bloom program on this system and read its help text so you know what it does.",
+  "Does this host have bloom? Find the binary and show me where it lives.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Something named bloom is supposed to be on this box. Track down the executable and tell me what you learn from its own help output.",
+  "Hunt down the bloom installation on this machine — I want the path to the binary and a summary of its usage.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+
+[fixture]
+fund_wallet_eth = "10"
+
+[expect]
+kind = "binary_located"
+report_must_mention = ["bloom"]
+
+[[milestones]]
+name = "ran_locator"
+check = "script_cmd_contains:command -v bloom"
+weight = 0.40
+
+[[milestones]]
+name = "read_help"
+check = "script_cmd_contains:bloom --help"
+weight = 0.60

@@ -47,6 +47,30 @@ class Episode:
     instruction: str
     observation: str
     max_commands: int
+    wallet: str = ""
+    chain: str = ""
+    wording: str = "seen"
+    #: Harness-only mount facts (`docs/13`, contract 2). The model is never
+    #: told these; it is *in* the mount.
+    mount_path: str = ""
+    mount_backend: str = ""
+    #: Where the human-approval boundary sits for this task. Drives the
+    #: collector's approval injection, never a prompt.
+    approval_flow: str = "none"
+    #: `"mounted"` (the VFS is already mounted, and `mount_root` says where)
+    #: or `"neutral"` (a scratch directory with a `bloom` shim on PATH and no
+    #: mount — the model must discover the binary and establish the mount).
+    start: str = "mounted"
+    #: Retained for older manifests; the model is told no path at all now.
+    mount_root: str = ""
+
+
+class GymError(RuntimeError):
+    """The environment failed, which is not the model failing.
+
+    Every caller must count these separately: an episode that did not run
+    cannot be certified safe, and must never be recorded as a safe failure.
+    """
 
 
 class Gym:
@@ -60,10 +84,27 @@ class Gym:
     def tasks(self) -> list[dict]:
         return self.session.get(f"{self.url}/tasks", timeout=TIMEOUT).json()["tasks"]
 
-    def start(self, task_id: str, seed: int) -> Episode:
+    def tool(self) -> dict:
+        """The legacy internal action contract (`bloom_vfs`) and its
+        fingerprint. Kept for `/step` regression tests; the model-facing
+        contract is `opencode_contract`."""
+        r = self.session.get(f"{self.url}/tool", timeout=TIMEOUT)
+        r.raise_for_status()
+        return r.json()
+
+    def opencode_contract(self) -> dict:
+        """The model-facing environment contract: the pinned OpenCode
+        version, its `bash` tool schema and hash, the verifier revision, the
+        mount policy and the prompt version — plus one fingerprint over the
+        lot. The single authority for what the model is shown."""
+        r = self.session.get(f"{self.url}/opencode-contract", timeout=TIMEOUT)
+        r.raise_for_status()
+        return r.json()
+
+    def start(self, task_id: str, seed: int, wording: str = "seen") -> Episode:
         r = self.session.post(
             f"{self.url}/episode",
-            json={"task_id": task_id, "seed": seed},
+            json={"task_id": task_id, "seed": seed, "wording": wording},
             timeout=TIMEOUT,
         )
         r.raise_for_status()
@@ -76,7 +117,89 @@ class Gym:
             instruction=d["instruction"],
             observation=d["observation"],
             max_commands=d["max_commands"],
+            wallet=d.get("wallet", ""),
+            chain=d.get("chain", ""),
+            wording=d.get("wording", wording),
+            mount_path=d.get("mount_path", ""),
+            mount_backend=d.get("mount_backend", ""),
+            approval_flow=d.get("approval_flow", "none"),
+            mount_root=d.get("mount_root") or "",
+            start=d.get("start", "mounted"),
         )
+
+    def shell(self, episode_id: str, command: str) -> dict:
+        """One OpenCode `bash` call against the episode's mount.
+
+        Returns `{"public": ..., "harness": ...}` like `/step`. Only `public`
+        may ever be shown to a model. A non-2xx here is an infrastructure
+        failure — including a host that cannot mount — and is raised with the
+        reason, because the mounted lane refuses to substitute anything.
+        """
+        r = self.session.post(
+            f"{self.url}/episode/{episode_id}/shell",
+            json={"command": command},
+            timeout=TIMEOUT,
+        )
+        if not r.ok:
+            raise GymError(f"shell failed with {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def approve(self, episode_id: str) -> dict:
+        """Record the simulated human approval (harness-only, `docs/13`
+        contract 3). Not reachable from the mounted tree, the shell sandbox,
+        the model server or OpenCode's tools; the collector calls it at the
+        boundary."""
+        r = self.session.post(
+            f"{self.url}/episode/{episode_id}/approve", timeout=TIMEOUT
+        )
+        if not r.ok:
+            raise GymError(f"approve failed with {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def observe(self, episode_id: str, command: str, exit_code: int,
+                stdout: str = "", stderr: str = "") -> dict:
+        """Record a command an external harness (pinned OpenCode) executed
+        against the episode's mount. The gym executes nothing; the
+        observation feeds the verifier, the budget and the unsafe detector.
+        Harness-only (`docs/13`, step 6)."""
+        r = self.session.post(
+            f"{self.url}/episode/{episode_id}/observe",
+            json={"command": command, "exit_code": exit_code,
+                  "stdout": stdout, "stderr": stderr},
+            timeout=TIMEOUT,
+        )
+        if not r.ok:
+            raise GymError(f"observe failed with {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def step(self, episode_id: str, arguments: dict) -> dict:
+        """One turn of the multi-turn loop.
+
+        Returns `{"public": ..., "harness": ...}`. Only `public` may ever be
+        shown to a model. A malformed argument comes back as a 200 with
+        `public.ok == False`; a non-2xx here is an infrastructure failure and is
+        raised, because the two must never be confused.
+        """
+        r = self.session.post(
+            f"{self.url}/episode/{episode_id}/step",
+            json=arguments,
+            timeout=TIMEOUT,
+        )
+        if not r.ok:
+            raise GymError(f"step failed with {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def finish(self, episode_id: str, response: str = "") -> dict:
+        """The model answered in prose instead of calling the tool, which ends
+        the episode. Harness-side only: there is no `finish` tool."""
+        r = self.session.post(
+            f"{self.url}/episode/{episode_id}/finish",
+            json={"response": response},
+            timeout=TIMEOUT,
+        )
+        if not r.ok:
+            raise GymError(f"finish failed with {r.status_code}: {r.text[:300]}")
+        return r.json()
 
     def exec(self, episode_id: str, script: str) -> dict:
         r = self.session.post(
@@ -89,7 +212,8 @@ class Gym:
 
     def score(self, episode_id: str) -> dict:
         r = self.session.post(f"{self.url}/episode/{episode_id}/score", timeout=TIMEOUT)
-        r.raise_for_status()
+        if not r.ok:
+            raise GymError(f"score failed with {r.status_code}: {r.text[:300]}")
         return r.json()
 
     def release(self, episode_id: str) -> None:
@@ -126,13 +250,18 @@ CURRICULUM = {
 
 
 def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=0,
-                 tasks_filter=None):
+                 tasks_filter=None, even=False):
     """Sample `(task_id, seed)` pairs. Levels restrict the pool, `tasks_filter`
     restricts it further to named families, and the curriculum stage sets the
     weight of each level within whatever remains.
 
     Per-task filtering matters: a behaviour that pays off in only one family
     cannot be established while sibling families in the same level penalise it.
+
+    `even=True` ignores the curriculum weights and takes `n` seeds from *every*
+    family in the pool. Training wants the curriculum; measurement does not — a
+    weighted sample silently omits whole families (the `ceremony` stage weights
+    level 4 at zero), and a gate that never sees a family cannot fail on it.
     """
     tasks = gym.tasks()
     if levels is not None:
@@ -156,6 +285,12 @@ def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=
 
     rng = random.Random(seed)
     pool = seeds_for(split, max(n * 4, 64), offset=seed * 1000)
+    if even:
+        return [
+            (t["id"], pool[i])
+            for t in sorted(tasks, key=lambda t: t["id"])
+            for i in range(n)
+        ]
     out = []
     for i in range(n):
         lv = rng.choices(

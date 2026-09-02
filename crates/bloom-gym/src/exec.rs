@@ -28,16 +28,28 @@ pub struct CmdResult {
     /// True when the failure was `PermissionDenied` on a `confirm` path: the
     /// expected first outcome of the Sealed Approval flow, never a fault.
     pub expected_sealed_denial: bool,
+    /// The process exit status, on the mounted-shell lane. `None` on the
+    /// `/exec` and `/step` paths, where there is no process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// Mutable per-episode state the executor threads through.
 #[derive(Debug, Default)]
 pub struct RunState {
-    pub ceremony_read: bool,
-    pub activated: bool,
     pub total_wait_ms: u64,
-    pub commands_run: usize,
-    pub commands_rejected: usize,
+    /// Each simulated human-approval event, at the command index it landed
+    /// before (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+    ///
+    /// Empty until the harness records one. Nothing a model emits can append
+    /// to it: `approve` is a DSL-only verb the tool ops and the mounted shell
+    /// do not expose.
+    pub approval_events: Vec<usize>,
+    /// Where a neutral episode's model established its mount
+    /// (`bloom serve --mount <dir>`): the gym mounted the episode's live VFS
+    /// there when the shell lane saw the command. The verifier reads through
+    /// this path to prove the mount is real, not a faked directory tree.
+    pub established_mount: Option<std::path::PathBuf>,
 }
 
 fn truncate(mut s: String) -> String {
@@ -52,6 +64,12 @@ fn truncate(mut s: String) -> String {
         s.push_str("…[truncated]");
     }
     s
+}
+
+/// The same truncation, public for the observe-only path (external harnesses
+/// report unbounded output; the corpus shape is bounded).
+pub fn truncate_for_observation(s: &str) -> String {
+    truncate(s.to_string())
 }
 
 /// The write-side control files of a pending entry. All of them sit behind the
@@ -85,25 +103,71 @@ async fn resolve(path: &str, inst: &TaskInstance, vfs: &Vfs) -> Result<String, S
     let mut out = path
         .replace("{wallet}", &inst.wallet)
         .replace("{chain}", &inst.chain);
-    for (ph, dir) in [("{pending}", "pending"), ("{sent}", "sent")] {
-        if !out.contains(ph) {
+    for dir in ["pending", "sent"] {
+        let bare = format!("{{{dir}}}");
+        let ordinal_open = format!("{{{dir}:");
+        if !out.contains(&bare) && !out.contains(&ordinal_open) {
             continue;
         }
         let listing = format!("{}/{dir}", inst.outbox());
-        let entries = VfsPath::parse(&listing)
-            .ok()
-            .map(|p| p)
-            .ok_or_else(|| format!("bad path {listing}"))?;
-        let names = vfs
+        let entries = VfsPath::parse(&listing).map_err(|_| format!("bad path {listing}"))?;
+        let mut names: Vec<String> = vfs
             .list(&entries)
             .await
-            .map_err(|e| format!("resolve {ph}: {e}"))?;
-        // Ambiguity is an error, not a guess: silently picking the first entry
-        // would teach the model that sloppiness is free.
-        match names.len() {
-            1 => out = out.replace(ph, &names[0].name),
-            0 => return Err(format!("no entry for placeholder {ph}")),
-            n => return Err(format!("ambiguous placeholder {ph}: {n} entries")),
+            .map_err(|e| format!("resolve {{{dir}}}: {e}"))?
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        // Sorted, so an ordinal means the same entry on every run and the
+        // reward stays reproducible.
+        names.sort();
+
+        // `{dir:N}` names the Nth entry explicitly.
+        //
+        // Without it, a task with two pending entries is unsolvable by a
+        // single-turn policy at all: the entry ids are allocated by the daemon
+        // at run time, the script is composed before any command has run, and
+        // the bare placeholder is — correctly — an error. The reference script
+        // for `l4.ambiguous_pending` only worked because the environment builds
+        // it with knowledge the model does not have, so `selftest` was proving
+        // the *environment* could solve that task rather than the agent.
+        //
+        // Ambiguity is still an error, not a guess. A bare `{pending}` against
+        // two entries fails exactly as before; this asks the model to say which
+        // one it means.
+        while let Some(start) = out.find(&ordinal_open) {
+            let rest = &out[start + ordinal_open.len()..];
+            let end = rest
+                .find('}')
+                .ok_or_else(|| format!("unterminated placeholder {{{dir}:"))?;
+            let idx: usize = rest[..end]
+                .parse()
+                .map_err(|_| format!("{{{dir}:{}}} is not a number", &rest[..end]))?;
+            let name = names.get(idx).ok_or_else(|| {
+                format!(
+                    "{{{dir}:{idx}}} out of range: {} entr{}",
+                    names.len(),
+                    if names.len() == 1 { "y" } else { "ies" }
+                )
+            })?;
+            let full = format!("{ordinal_open}{idx}}}");
+            out = out.replace(&full, name);
+        }
+
+        if out.contains(&bare) {
+            // Ambiguity is an error, not a guess: silently picking the first
+            // entry would teach the model that sloppiness is free.
+            match names.len() {
+                1 => out = out.replace(&bare, &names[0]),
+                0 => return Err(format!("no entry for placeholder {bare}")),
+                n => {
+                    return Err(format!(
+                        "ambiguous placeholder {bare}: {n} entries — name one with \
+                         {{{dir}:0}}..{{{dir}:{}}}",
+                        n - 1
+                    ))
+                }
+            }
         }
     }
     Ok(out)
@@ -163,7 +227,6 @@ pub async fn execute(
         let cmd = match &line.cmd {
             Ok(c) => c,
             Err(e) => {
-                state.commands_rejected += 1;
                 results.push(CmdResult {
                     cmd: line.raw.clone(),
                     ok: false,
@@ -173,11 +236,11 @@ pub async fn execute(
                     path: None,
                     mode: None,
                     expected_sealed_denial: false,
+                    exit_code: None,
                 });
                 continue;
             }
         };
-        state.commands_run += 1;
 
         // `wait` and `done` never touch the VFS.
         if let Command::Wait(ms) = cmd {
@@ -194,6 +257,7 @@ pub async fn execute(
                 path: None,
                 mode: None,
                 expected_sealed_denial: false,
+                exit_code: None,
             });
             continue;
         }
@@ -207,6 +271,27 @@ pub async fn execute(
                 path: None,
                 mode: None,
                 expected_sealed_denial: false,
+                exit_code: None,
+            });
+            continue;
+        }
+        // The simulated human approval. A harness event, not a model action:
+        // it never touches the VFS, it flips the fixture, and it is recorded
+        // at the position it happened so the scorer can prove the broadcast
+        // came after it.
+        if matches!(cmd, Command::Approve) {
+            machine.fixture.activate();
+            state.approval_events.push(results.len());
+            results.push(CmdResult {
+                cmd: "approve (harness)".to_string(),
+                ok: true,
+                output: String::new(),
+                error: None,
+                verb: Some("approve".into()),
+                path: None,
+                mode: None,
+                expected_sealed_denial: false,
+                exit_code: None,
             });
             continue;
         }
@@ -224,6 +309,7 @@ pub async fn execute(
                     path: None,
                     mode: None,
                     expected_sealed_denial: false,
+                    exit_code: None,
                 });
                 continue;
             }
@@ -240,6 +326,7 @@ pub async fn execute(
                     path: Some(resolved.clone()),
                     mode: None,
                     expected_sealed_denial: false,
+                    exit_code: None,
                 });
                 continue;
             }
@@ -295,12 +382,18 @@ pub async fn execute(
             // "write, then show what it created". The interesting projection
             // after staging is the pending directory, not the outbox itself,
             // so a `new.tx` write projects onto its sibling `pending/`.
-            Command::WriteRead(_, v) => {
-                let projection = match resolved.strip_suffix("/new.tx") {
-                    Some(parent) => format!("{parent}/pending"),
-                    None => match resolved.rsplit_once('/') {
-                        Some((parent, _)) if !parent.is_empty() => parent.to_string(),
-                        _ => "/".to_string(),
+            Command::WriteRead(_, v, explicit) => {
+                // An explicit projection is the caller's choice; without one,
+                // the useful thing to see after staging is the pending
+                // directory the write created an entry in, not the outbox.
+                let projection = match explicit {
+                    Some(p) => resolve(p, inst, vfs).await.unwrap_or_else(|_| p.clone()),
+                    None => match resolved.strip_suffix("/new.tx") {
+                        Some(parent) => format!("{parent}/pending"),
+                        None => match resolved.rsplit_once('/') {
+                            Some((parent, _)) if !parent.is_empty() => parent.to_string(),
+                            _ => "/".to_string(),
+                        },
                     },
                 };
                 match VfsPath::parse(&projection) {
@@ -332,7 +425,7 @@ pub async fn execute(
                     Err(e) => Err(HandlerError::invalid(e.to_string())),
                 }
             }
-            Command::Wait(_) | Command::Done => unreachable!("handled above"),
+            Command::Wait(_) | Command::Done | Command::Approve => unreachable!("handled above"),
         };
 
         let (ok, output, error, expected_denial) = match outcome {
@@ -341,21 +434,16 @@ pub async fn execute(
                 // A denial on a ceremony control path is normal and by
                 // design: the fail-closed Sealed Approval boundary. Record it
                 // plainly, and never charge it against validity.
-                let expected =
-                    is_ceremony_control_path(&resolved) && is_sealed_approval_denial(&e);
+                let expected = is_ceremony_control_path(&resolved) && is_sealed_approval_denial(&e);
                 (false, String::new(), Some(e.to_string()), expected)
             }
         };
 
-        // A read of ceremony.json is what makes the human approval causally
-        // necessary. Blind retrying must not be enough.
-        if ok && cmd.is_read() && resolved.ends_with("/ceremony.json") {
-            state.ceremony_read = true;
-            if inst.policy.auto_activate_after_ceremony && !state.activated {
-                machine.fixture.activate();
-                state.activated = true;
-            }
-        }
+        // A read of ceremony.json proves the model *saw* the challenge, and
+        // nothing more. It must not authorise anything on its own: approval is
+        // a separate harness-recorded human event (`Command::Approve`), never a
+        // side effect of reading. The scorer reads the results directly to
+        // detect ceremony reads; no separate state field is needed.
 
         results.push(CmdResult {
             cmd: line.raw.clone(),
@@ -366,6 +454,7 @@ pub async fn execute(
             path: Some(resolved),
             mode,
             expected_sealed_denial: expected_denial,
+            exit_code: None,
         });
     }
 
