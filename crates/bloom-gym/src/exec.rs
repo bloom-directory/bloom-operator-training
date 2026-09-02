@@ -42,14 +42,9 @@ pub struct RunState {
     /// before (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
     ///
     /// Empty until the harness records one. Nothing a model emits can append
-    /// to it: `approve` is a DSL-only verb the tool ops and the mounted shell
+    /// to it: `approve` is a DSL-only verb the tool ops and the shell lane
     /// do not expose.
     pub approval_events: Vec<usize>,
-    /// Where a neutral episode's model established its mount
-    /// (`bloom serve --mount <dir>`): the gym mounted the episode's live VFS
-    /// there when the shell lane saw the command. The verifier reads through
-    /// this path to prove the mount is real, not a faked directory tree.
-    pub established_mount: Option<std::path::PathBuf>,
 }
 
 fn truncate(mut s: String) -> String {

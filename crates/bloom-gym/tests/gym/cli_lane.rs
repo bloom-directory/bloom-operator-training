@@ -108,9 +108,13 @@ async fn shell_reads_and_writes_match_the_vfs() {
         "staging write failed: {:?}",
         out.result.error
     );
-    let listing = shell_episode(&st.pool, &mut ep, &format!("bloom vfs ls {ob_prefix}/pending"))
-        .await
-        .expect("list pending");
+    let listing = shell_episode(
+        &st.pool,
+        &mut ep,
+        &format!("bloom vfs ls {ob_prefix}/pending"),
+    )
+    .await
+    .expect("list pending");
     assert!(
         listing.result.output.trim().len() > 4,
         "no pending entry appeared: {:?}",

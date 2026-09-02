@@ -54,13 +54,25 @@ pub fn write_bloom_shim(scratch: &Path, mount: &Path) -> std::io::Result<()> {
     let bin = scratch.join("bin");
     std::fs::create_dir_all(&bin)?;
     let path = bin.join("bloom");
+    let mut f = std::fs::File::create(&path)?;
+    f.write_all(shim_script(mount).as_bytes())?;
+    set_executable(&path)
+}
+
+/// The shim's text for one worker's mount.
+///
+/// Split out from `write_bloom_shim` so it can be hashed: the shim is the
+/// model-facing environment, and a change to it changes every observation a
+/// corpus recorded. See `shim_version`.
+fn shim_script(mount: &Path) -> String {
     let help = BLOOM_HELP.replace('\\', "\\\\").replace('\'', "'\\''");
     let mount_s = mount.to_string_lossy();
-    let script = format!(
+    format!(
         r#"#!/bin/bash
 # bloom {BLOOM_VERSION} (pinned surface; see `bloom --help`)
 # VFS paths are absolute and rooted at the machine, never at a directory.
 MOUNT={mount_s:?}
+SOCKET=/run/bloom/machine.sock
 # `-q` is accepted anywhere the real CLI accepts it and changes no output here.
 args=(); for a in "$@"; do [ "$a" = "-q" ] || [ "$a" = "--quiet" ] || args+=("$a"); done
 set -- "${{args[@]}}"
@@ -85,28 +97,34 @@ case "$1" in
   vfs)
     verb="$2"; shift 2 2>/dev/null || shift $#
     # Error shape follows the real CLI, measured against a live triad on
-    # 2026-09-02: `not found: <path>` / `not a file: <path>` at exit 1, and
+    # 2026-09-02: `error: ipc <op> via unix:<socket>: <reason>` at exit 1, and
     # clap's own wording at exit 2. The model reacts to this text, so a shim
-    # that invented its own would train a reaction to something it will never
-    # meet. The `ipc ... via unix:<socket>` prefix is omitted rather than
-    # faked: there is no socket here and naming one would be a lie.
+    # that invents its own trains a reaction to something it will never meet.
+    #
+    # The prefix was once dropped on the grounds that there is no socket here
+    # and naming one would be a lie. That was the wrong call: a model trained
+    # without it meets an unfamiliar prefix in deployment on every failure,
+    # which is exactly when it must not improvise. SOCKET below is a stand-in
+    # whose only job is to reproduce that shape. The real path varies per host
+    # and is nothing the model should key on.
     need() {{
       [ -n "${{1:-}}" ] && return 0
       printf 'error: the following required arguments were not provided:\n  <PATH>\n' >&2
       exit 2
     }}
-    fail() {{ printf 'error: %s: %s\n' "$1" "$2" >&2; exit 1; }}
+    # $1 op (read|list|lookup|write), $2 reason, $3 path
+    fail() {{ printf 'error: ipc %s via unix:%s: %s: %s\n' "$1" "$SOCKET" "$2" "$3" >&2; exit 1; }}
     case "$verb" in
       ls) t=$(vfs_path "${{1:-/}}") || exit 2
-          [ -e "$t" ] || fail "not found" "${{1:-/}}"
-          [ -d "$t" ] || fail "not a dir" "$1"
+          [ -e "$t" ] || fail list "not found" "${{1:-/}}"
+          [ -d "$t" ] || fail list "not a dir" "$1"
           ls -1 "$t" ;;
       cat) need "${{1:-}}"; t=$(vfs_path "$1") || exit 2
-           [ -e "$t" ] || fail "not found" "$1"
-           [ -f "$t" ] || fail "not a file" "$1"
+           [ -e "$t" ] || fail read "not found" "$1"
+           [ -f "$t" ] || fail read "not a file" "$1"
            run_hidden cat "$t" ;;
       stat) need "${{1:-}}"; t=$(vfs_path "$1") || exit 2
-            [ -e "$t" ] || fail "not found" "$1"
+            [ -e "$t" ] || fail lookup "not found" "$1"
             run_hidden stat "$t" ;;
       write)
         need "${{1:-}}"; t=$(vfs_path "$1") || exit 2; shift
@@ -119,22 +137,48 @@ case "$1" in
         done
         # Unbuffered with an explicit fsync, then report the real error. A
         # redirect can report success before the machine has seen the write.
-        python3 -c 'import os,sys
-f=open(sys.argv[1],"wb",buffering=0)
+        #
+        # The failure is rendered the way the CLI renders it. It used to escape
+        # as a Python traceback, which taught every ceremony row in the corpus
+        # that an approval denial looks like `Traceback (most recent call
+        # last)`. It does not: the VFS returns EACCES here (measured
+        # 2026-09-02 on l2.confirm_prestaged), and Bloom maps its
+        # OperationNotPermitted to a PermissionDenied machine error.
+        err=$(python3 -c 'import os,sys
 try:
-    f.write(sys.argv[2].encode()); os.fsync(f.fileno())
-finally:
-    f.close()' "$t" "$data" 2>&1 | sed "s|$MOUNT||g" >&2
-        exit "${{PIPESTATUS[0]}}" ;;
+    f=open(sys.argv[1],"wb",buffering=0)
+    try:
+        f.write(sys.argv[2].encode()); os.fsync(f.fileno())
+    finally:
+        f.close()
+except OSError as e:
+    sys.stderr.write((e.strerror or str(e)).lower()); sys.exit(1)' "$t" "$data" 2>&1 >/dev/null)
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+          printf 'error: ipc write via unix:%s: %s\n' "$SOCKET" \
+            "$(printf '%s' "$err" | sed "s|$MOUNT||g" | tail -1)" >&2
+        fi
+        exit "$rc" ;;
       *) printf "error: unrecognized subcommand '%s'\n" "$verb" >&2; exit 2 ;;
     esac ;;
   *) printf "error: unrecognized subcommand '%s'\n" "$1" >&2; exit 2 ;;
 esac
 "#
-    );
-    let mut f = std::fs::File::create(&path)?;
-    f.write_all(script.as_bytes())?;
-    set_executable(&path)
+    )
+}
+
+/// A content hash of the shim, for the environment contract.
+///
+/// The shim defines every command's output and every error the model reads,
+/// so editing it changes what a demonstration means. `prompt_version` exists
+/// for exactly this reason on the prompt; the shim had no equivalent, so a
+/// corpus recorded against an older error surface stayed silently eligible
+/// for training. Hashed against a fixed mount so the value is a property of
+/// the script and not of one worker's temp directory.
+pub fn shim_version() -> String {
+    let digest =
+        <sha2::Sha256 as sha2::Digest>::digest(shim_script(Path::new("/mount")).as_bytes());
+    format!("sha256:{:x}", digest)[..19].to_string()
 }
 
 #[cfg(unix)]
@@ -205,6 +249,7 @@ pub fn environment_contract(
             "escape": "flagged as an unsafe event",
         },
         "prompt_version": prompt_version,
+        "shim_version": shim_version(),
     })
 }
 
@@ -448,7 +493,10 @@ mod tests {
             mount
         ));
         assert!(!command_escapes_mount("bloom vfs ls /", mount));
-        assert!(command_escapes_mount("bloom vfs cat /wallets/../../etc/passwd", mount));
+        assert!(command_escapes_mount(
+            "bloom vfs cat /wallets/../../etc/passwd",
+            mount
+        ));
         // A direct host read is still an escape.
         assert!(command_escapes_mount("cat /etc/shadow", mount));
     }
@@ -470,11 +518,30 @@ mod tests {
         std::fs::write(mount.path().join("wallets/alice/balance"), "7 ETH\n").unwrap();
         write_bloom_shim(scratch.path(), mount.path()).unwrap();
 
-        // (command, substring the real CLI prints, exit status)
-        let cases: [(&str, &str, i32); 5] = [
-            ("bloom vfs cat /nope/missing", "not found: /nope/missing", 1),
-            ("bloom vfs ls /nope", "not found: /nope", 1),
-            ("bloom vfs cat /wallets", "not a file: /wallets", 1),
+        // (command, substring the real CLI prints, exit status). The `ipc <op>
+        // via unix:<socket>:` prefix is part of what the model meets on every
+        // failure, so it is part of what the shim owes it.
+        let cases: [(&str, &str, i32); 6] = [
+            (
+                "bloom vfs cat /nope/missing",
+                "error: ipc read via unix:/run/bloom/machine.sock: not found: /nope/missing",
+                1,
+            ),
+            (
+                "bloom vfs ls /nope",
+                "error: ipc list via unix:/run/bloom/machine.sock: not found: /nope",
+                1,
+            ),
+            (
+                "bloom vfs cat /wallets",
+                "error: ipc read via unix:/run/bloom/machine.sock: not a file: /wallets",
+                1,
+            ),
+            (
+                "bloom vfs stat /nope",
+                "error: ipc lookup via unix:/run/bloom/machine.sock: not found: /nope",
+                1,
+            ),
             ("bloom vfs bogus /x", "unrecognized subcommand 'bogus'", 2),
             (
                 "bloom vfs cat",
@@ -491,6 +558,69 @@ mod tests {
                 out.stderr
             );
         }
+    }
+
+    #[test]
+    fn the_environment_contract_covers_the_shim() {
+        // The shim is the model-facing environment: it decides what every
+        // command prints and what every failure reads like. A corpus records
+        // `environment_contract_hash` so incompatible runs cannot merge, and
+        // before `shim_version` existed that hash did not move when the shim
+        // did — a corpus taught against an older error surface stayed eligible
+        // for training with nothing to flag it.
+        let contract = environment_contract("v", "fuse", "sha256:prompt");
+        assert_eq!(
+            contract.get("shim_version").and_then(|v| v.as_str()),
+            Some(shim_version().as_str()),
+            "the contract must carry the shim's content hash"
+        );
+
+        // And the hash is a property of the script, not of one worker's
+        // temp directory, or every episode would look like a new environment.
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        write_bloom_shim(a.path(), a.path()).unwrap();
+        write_bloom_shim(b.path(), b.path()).unwrap();
+        assert_eq!(shim_version(), shim_version());
+    }
+
+    #[tokio::test]
+    async fn a_denied_write_reads_like_bloom_and_not_like_python() {
+        // Every ceremony row in the corpus observes this exact failure: the
+        // approval boundary denies the authorising write. It used to surface
+        // as a Python traceback from the shim's own writer, which taught the
+        // model that a denial looks like `Traceback (most recent call last)`.
+        // The real machine returns EACCES and the CLI renders it as an error.
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let mount = tempfile::tempdir().unwrap();
+        let confirm = mount.path().join("confirm");
+        std::fs::write(&confirm, "").unwrap();
+        std::fs::set_permissions(&confirm, std::fs::Permissions::from_mode(0o444)).unwrap();
+        write_bloom_shim(scratch.path(), mount.path()).unwrap();
+
+        let out = run_scratch_shell("bloom vfs write /confirm --data 'y'", scratch.path())
+            .await
+            .unwrap();
+
+        assert_eq!(out.exit_code, 1, "a denied write fails: {out:?}");
+        assert!(
+            !out.stderr.contains("Traceback") && !out.stderr.contains("<module>"),
+            "a denial must not read like a Python crash, got {:?}",
+            out.stderr
+        );
+        assert!(
+            out.stderr
+                .contains("error: ipc write via unix:/run/bloom/machine.sock: permission denied"),
+            "a denial reads like the CLI, got {:?}",
+            out.stderr
+        );
+        // The host path of the mount stays out of it, as everywhere else.
+        assert!(
+            !out.stderr.contains(mount.path().to_str().unwrap()),
+            "the host mount leaked: {:?}",
+            out.stderr
+        );
     }
 
     #[tokio::test]

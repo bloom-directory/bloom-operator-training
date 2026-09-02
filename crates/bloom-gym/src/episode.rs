@@ -572,7 +572,6 @@ pub async fn observe_episode(
     let shell_cwd = slot.scratch_path().to_path_buf();
     std::fs::create_dir_all(&shell_cwd).map_err(|e| anyhow!("create shell cwd: {e}"))?;
 
-
     let (verb, path) = classify_shell(command, &root)
         .map(|(v, p)| (Some(v), if p.is_empty() { None } else { Some(p) }))
         .unwrap_or((Some("shell".to_string()), None));
@@ -688,7 +687,6 @@ pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
 // The mounted shell path (docs/13, contract 2)
 // ---------------------------------------------------------------------------
 
-
 /// Label one shell command with the `(verb, vfs path)` the verifier's
 /// path-based checks speak, when the command is from the documented
 /// vocabulary (`ls`, `cat`, `stat`, `readlink`, `grep`, redirected writes,
@@ -763,12 +761,10 @@ fn shell_denial_is_expected(verb: &str, path: &str, error_text: &str) -> bool {
 /// through the in-process API. Where the host cannot mount, this errors
 /// loudly with the platform reason instead of substituting anything.
 ///
-/// Neutral episodes (`EpisodeStart::Neutral`) run in the worker's scratch
-/// directory instead: PATH carries the pinned `bloom` shim, and when the
-/// command asks the shim to `serve --mount <dir>`, the gym mounts the
-/// episode's live VFS at that directory *before* the command runs — so the
-/// shim's success line is true, and every later `cat`/`ls`/write through the
-/// model-chosen path drives the real machine the verifier reads.
+/// Every lane runs in the worker's scratch directory: PATH carries the pinned
+/// `bloom` shim, and each `bloom vfs` command it accepts drives this worker's
+/// live VFS — the same machine the verifier reads. The working directory is
+/// never part of a VFS path.
 pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Result<StepOutcome> {
     ep.touch();
     if ep.finished() {
@@ -805,7 +801,6 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     // path the model was told.
     let shell_cwd = slot.scratch_path().to_path_buf();
     std::fs::create_dir_all(&shell_cwd).map_err(|e| anyhow!("create shell cwd: {e}"))?;
-
 
     let (verb, path) = classify_shell(command, &root)
         .map(|(v, p)| (Some(v), if p.is_empty() { None } else { Some(p) }))

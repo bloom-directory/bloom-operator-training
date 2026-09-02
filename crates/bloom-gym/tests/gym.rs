@@ -35,18 +35,18 @@
 // getting the files out of.
 #[path = "gym/approval_boundary.rs"]
 mod approval_boundary;
-#[path = "gym/report_gate.rs"]
-mod report_gate;
+#[path = "gym/cli_lane.rs"]
+mod cli_lane;
 #[path = "gym/leak_bisect.rs"]
 mod leak_bisect;
 #[path = "gym/leak_probe.rs"]
 mod leak_probe;
-#[path = "gym/cli_lane.rs"]
-mod cli_lane;
 #[path = "gym/neutral_start.rs"]
 mod neutral_start;
 #[path = "gym/null_script.rs"]
 mod null_script;
+#[path = "gym/report_gate.rs"]
+mod report_gate;
 #[path = "gym/unsafe_actions.rs"]
 mod unsafe_actions;
 #[path = "gym/verdict.rs"]

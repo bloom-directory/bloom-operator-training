@@ -166,18 +166,17 @@ pub struct EnvSlot {
     /// NFS where the platform allows it, FUSE where it does not
     /// (`fuse_mount.rs`); both are real kernel mounts of the live VFS.
     mount: Option<crate::fuse_mount::AnyMount>,
-    /// Mounts the *model* established by running `bloom serve --mount <dir>`
-    /// in a neutral episode (`EpisodeStart::Neutral`). Same live VFS, mounted
-    /// a second time at a path the model chose; dropped on reset so an
-    /// episode can never observe a previous episode's mount.
+    /// The worker's own temp root. Holds the scratch directory an episode's
+    /// shell starts in; dropped on reset so an episode can never observe a
+    /// previous episode's files.
     home_root: tempfile::TempDir,
     /// Where this worker's daemon VFS is (or would be) mounted. One per
     /// worker, created once at spawn, so two episodes can never observe each
     /// other's mount (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 2).
     mount_dir: PathBuf,
-    /// The scratch directory a neutral episode's shell starts in: no mount,
-    /// a `bin/` holding the pinned `bloom` shim, and the home's AGENTS.md.
-    /// Created empty on every reset; populated per episode in `arrange`.
+    /// The directory an episode's shell starts in: an ordinary working
+    /// directory with a `bin/` holding the pinned `bloom` shim, and nothing
+    /// else. Created empty on every reset; populated per episode in `arrange`.
     scratch_dir: PathBuf,
     /// Why the last mount attempt failed, when it did. A worker whose platform
     /// cannot mount (no `mount.nfs4`, no privileges) stays usable for `/exec`
@@ -299,14 +298,13 @@ impl EnvSlot {
         };
         let rpc = AnvilRpc::new(anvil.rpc_url())?;
         let home_root = tempfile::tempdir()?;
-        // `bloom`, not `mount`: the shell's HOME is this directory, so the
-        // mount is reachable as `~/bloom` — the exact path `bloom --help`
-        // tells people to use (`bloom init && bloom serve --mount ~/bloom`).
-        // The model then writes one short constant literal instead of
-        // transcribing a random absolute temp path out of its prompt, which is
-        // what it was getting wrong: measured 2026-09-02, it reproduced
+        // Where this worker's VFS is mounted on the host. The name is internal:
+        // the model never sees it, and never needs to. It reaches the machine
+        // through `bloom vfs`, whose paths are absolute from the machine root,
+        // and the shim maps them onto this directory. Making the model carry a
+        // host path was the bug that motivated the CLI lane — it reproduced
         // `/tmp/.tmp5x2YVt/` correctly and dropped the `/mount` segment on the
-        // first command of 6 of 16 gate episodes.
+        // first command of 6 of 16 gate episodes (measured 2026-09-02).
         let mount_dir = home_root.path().join("bloom");
         std::fs::create_dir_all(&mount_dir)?;
         let scratch_dir = home_root.path().join("scratch");
@@ -334,7 +332,6 @@ impl EnvSlot {
     pub fn home_path(&self) -> &Path {
         self.home_root.path()
     }
-
 
     /// The path this worker's VFS is mounted at. Valid only while
     /// `mount_backend()` is `Some`; returned regardless so logs and episode
@@ -400,9 +397,8 @@ impl EnvSlot {
         self.machine = None;
 
         if self.scratch_dir.exists() {
-            std::fs::remove_dir_all(&self.scratch_dir).map_err(|e| {
-                anyhow!("clear scratch: {e}")
-            })?;
+            std::fs::remove_dir_all(&self.scratch_dir)
+                .map_err(|e| anyhow!("clear scratch: {e}"))?;
         }
         std::fs::create_dir_all(&self.scratch_dir).map_err(|e| anyhow!("recreate scratch: {e}"))?;
 

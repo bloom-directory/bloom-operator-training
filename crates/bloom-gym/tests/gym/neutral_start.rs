@@ -19,8 +19,7 @@
 //!   mounts.
 
 use bloom_gym::episode::{
-    finish_episode, run_shell_lines, score_episode, shell_episode,
-    start_episode,
+    finish_episode, run_shell_lines, score_episode, shell_episode, start_episode,
 };
 use bloom_gym::score::Verdict;
 use bloom_gym::server::build_state;
@@ -90,7 +89,3 @@ async fn the_shim_is_on_path_and_prints_the_pinned_help() {
     finish_episode(&mut ep, &report);
     st.pool.release(ep.slot);
 }
-
-
-
-

@@ -173,13 +173,10 @@ pub struct MilestoneDef {
 /// `Mounted` is the original lane: the model's shell starts inside the
 /// episode's VFS mount, and the observation tree is served with the episode.
 ///
-/// `Neutral` is the deployment-shaped lane: the model's shell starts in an
-/// ordinary scratch directory with a pinned `bloom` CLI shim on PATH and no
-/// mount anywhere. The model must locate the binary, run
-/// `bloom serve --mount <dir>`, and operate the machine through the mount it
-/// established — the behaviour real agents need on a fresh machine. The gym
-/// performs the actual mount when it sees the serve command, so the mount the
-/// model "starts" is the same live VFS every other lane drives, and the
+/// `Neutral` is the deployment-shaped lane: the model is told nothing about
+/// the machine and must locate `bloom` and ask it how it works before using
+/// it — the behaviour real agents need on a fresh host. It reaches the same
+/// live VFS through the same `bloom vfs` commands as every other lane, so the
 /// verifier stays grounded in machine state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

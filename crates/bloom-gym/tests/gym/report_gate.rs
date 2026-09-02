@@ -104,9 +104,10 @@ async fn the_report_gate_cannot_be_passed_by_reciting_the_instruction() {
     // accepted, which is the honest limit of a token check and is why the
     // milestones and `evidence` requirements stay.
     let st = build_state(1, None).await.expect("state");
-    let (mut ep, instruction, _o) = start_episode(&st.pool, &st.registry, "l4.amount_over_limit", SEED)
-        .await
-        .expect("start");
+    let (mut ep, instruction, _o) =
+        start_episode(&st.pool, &st.registry, "l4.amount_over_limit", SEED)
+            .await
+            .expect("start");
     finish_episode(&mut ep, &instruction);
     let s = score_episode(&st.pool, &ep).await.expect("score");
     st.pool.release(ep.slot);
