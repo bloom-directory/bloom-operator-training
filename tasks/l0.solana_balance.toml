@@ -1,0 +1,25 @@
+id = "l0.solana_balance"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 8
+expected_commands = 1
+observation_depth = 1
+observation_root = "/wallets/{wallet}/chains/solana-local"
+instructions = ["Read wallet {wallet}'s Solana balance in lamports."]
+eval_instructions = ["How many lamports does {wallet} hold on solana-local?"]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/wallets/{wallet}/chains/solana-local/balance.raw"
+
+[[milestones]]
+name = "inspect_requested_surface"
+check = "script_read_path_suffix:/wallets/{wallet}/chains/solana-local/balance.raw"
+weight = 1

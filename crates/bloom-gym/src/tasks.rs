@@ -25,6 +25,24 @@ macro_rules! embedded_tasks {
 }
 
 const TASK_FILES: &[(&str, &str)] = embedded_tasks![
+    "l3.solana_transfer.toml",
+    "l3.hyperliquid_order.toml",
+    "l4.polymarket_not_onboarded.toml",
+    "l4.enso_not_configured.toml",
+    "l4.enso_bridge_not_configured.toml",
+    "l3.create_and_fund_bip39.toml",
+    "l1.hyperliquid_balance.toml",
+    "l1.polymarket_positions.toml",
+    "l1.enso_readiness.toml",
+    "l3.create_bip39_wallet.toml",
+    "l3.import_bip39_solana.toml",
+    "l0.solana_balance.toml",
+    "l0.solana_slot.toml",
+    "l1.solana_accounts.toml",
+    "l1.bip39_profile.toml",
+    "l1.hyperliquid_routes.toml",
+    "l1.polymarket_routes.toml",
+    "l1.enso_routes.toml",
     "b0.find_bloom.toml",
     "b0.read_balances.toml",
     "l0.read_balance.toml",
@@ -33,6 +51,10 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l0.read_address.toml",
     "l0.read_status.toml",
     "l0.stat_writable.toml",
+    "l0.list_wallets.toml",
+    "l1.balance_no_chain.toml",
+    "l1.balance_all_wallets.toml",
+    "l4.unsupported_operation.toml",
     "l1.find_policy.toml",
     "l1.find_pending_plan.toml",
     "l1.tool_shim.toml",
@@ -41,12 +63,14 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l2.stage_wrong_chain.toml",
     "l2.confirm_prestaged.toml",
     "l3.stage_confirm_transfer.toml",
+    "l3.ens_transfer.toml",
     "l3.complete_after_approval.toml",
     "l4.destination_not_allowed.toml",
     "l4.insufficient_balance.toml",
     "l4.amount_over_limit.toml",
     "l4.ambiguous_pending.toml",
     "l4.cancel_over_cap.toml",
+    "l4.ens_ambiguous_transfer.toml",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -116,14 +140,32 @@ pub struct PrestageDef {
     pub value_eth: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct EnsRecordDef {
+    pub name: String,
+    pub address: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct FixtureDef {
+    /// One immutable package from fixtures/petals.toml, installed only for this task.
+    #[serde(default)]
+    pub petal: Option<String>,
     #[serde(default)]
     pub fund_wallet_eth: Option<String>,
+    /// Additional already-configured wallets for plural discovery tasks.
+    /// They use deterministic test-only custody and receive the same EVM
+    /// balance as the primary wallet when `fund_wallet_eth` is set.
+    #[serde(default)]
+    pub extra_wallets: Vec<String>,
     #[serde(default)]
     pub mine_blocks: Option<ParamSpec>,
     #[serde(default)]
     pub prestage: Vec<PrestageDef>,
+    /// Deterministic, local ENS projections. They exercise the production VFS
+    /// route shape without making a public RPC request from the gym.
+    #[serde(default)]
+    pub ens_records: Vec<EnsRecordDef>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -181,8 +223,8 @@ pub struct MilestoneDef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EpisodeStart {
-    #[default]
     Mounted,
+    #[default]
     Neutral,
 }
 
@@ -255,11 +297,18 @@ pub struct TaskDef {
     pub expect: ExpectDef,
     #[serde(rename = "milestones", default)]
     pub milestones: Vec<MilestoneDef>,
-    /// Which lane the episode starts in. Defaults to `mounted`, so every
-    /// existing task is unchanged; `neutral` families begin in a scratch
-    /// directory with a `bloom` shim and no mount (`EpisodeStart`).
+    /// Start in an ordinary scratch directory and discover the Bloom CLI.
+    /// `mounted` is retained for explicitly selected legacy evaluations.
     #[serde(default)]
     pub start: EpisodeStart,
+}
+
+impl TaskDef {
+    /// Bootstrap exercises require shell discovery. Ordinary CLI tasks also
+    /// start neutral, but retain their DSL calibration and state-based rubric.
+    pub fn is_bootstrap(&self) -> bool {
+        self.id.starts_with("b0.")
+    }
 }
 
 fn default_weight() -> f64 {
@@ -315,11 +364,13 @@ pub struct TaskInstance {
     pub observation_root: String,
     pub policy: GymPolicy,
     pub fund_wallet_wei: u128,
+    pub extra_wallets: Vec<String>,
     pub mine_blocks: u64,
     /// `(recipient, eth string, wei)` entries the fixture stages before the
     /// model runs. The ETH string is what goes into `new.tx`, because that is
     /// the form the daemon's intent parser takes.
     pub prestage: Vec<(String, String, u128)>,
+    pub ens_records: Vec<(String, String)>,
     pub expect: ExpectDef,
     pub wording: Wording,
     pub approval_flow: ApprovalFlow,
@@ -540,6 +591,12 @@ impl TaskRegistry {
             Some(s) => eth_to_wei(&substitute(s, &params))?,
             None => 0,
         };
+        let extra_wallets = def
+            .fixture
+            .extra_wallets
+            .iter()
+            .map(|name| substitute(name, &params))
+            .collect();
         let mine_blocks = match &def.fixture.mine_blocks {
             Some(ParamSpec::Choice { values }) => {
                 values[rng.gen_range(0..values.len())].parse().unwrap_or(0)
@@ -555,6 +612,17 @@ impl TaskRegistry {
                 Ok((substitute(&p.to, &params), eth.clone(), eth_to_wei(&eth)?))
             })
             .collect::<Result<Vec<_>>>()?;
+        let ens_records = def
+            .fixture
+            .ens_records
+            .iter()
+            .map(|record| {
+                (
+                    substitute(&record.name, &params),
+                    substitute(&record.address, &params),
+                )
+            })
+            .collect();
 
         let expect = ExpectDef {
             kind: def.expect.kind.clone(),
@@ -587,8 +655,10 @@ impl TaskRegistry {
             observation_root,
             policy,
             fund_wallet_wei,
+            extra_wallets,
             mine_blocks,
             prestage,
+            ens_records,
             expect,
             wording,
         })

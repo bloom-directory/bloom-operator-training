@@ -12,6 +12,36 @@ from dataclasses import dataclass
 
 import requests
 
+
+def check_dependency_contract(contract: dict) -> None:
+    """Refuse an old binary/server even when its old corpus agrees with it."""
+    import hashlib
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for path in ("crates/bloom-gym/Cargo.toml", "Cargo.lock", "fixtures/petals.toml"):
+        digest.update((root / path).read_bytes())
+    expected = "sha256:" + digest.hexdigest()
+    if contract.get("dependency_hash") != expected:
+        raise GymError(
+            "gym dependency pins differ from this checkout; rebuild bloom-gym, "
+            "restart the environment, and collect fresh trajectories before training"
+        )
+    # The prompt the model is shown is rendered on this side of the wire from
+    # `trainer/prompts/agent.txt`, but the server's `prompt_version` is the
+    # hash of the file it was built from. Measured 2026-09-06: a bullet added
+    # to the prompt after SFT began made the first held-out eval test the
+    # adapter under words it never trained on, and nothing refused it.
+    prompt = hashlib.sha256((root / "trainer/prompts/agent.txt").read_bytes()).hexdigest()
+    version = contract.get("prompt_version", "")
+    if version and not ("sha256:" + prompt).startswith(version):
+        raise GymError(
+            f"trainer/prompts/agent.txt (sha256:{prompt[:12]}) differs from the prompt the "
+            f"gym was built with ({version}); rebuild and restart bloom-gym, or restore the "
+            "prompt, before collecting or evaluating"
+        )
+
 GYM = os.environ.get("GYM_URL", "http://127.0.0.1:8420")
 TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "60"))
 
@@ -50,17 +80,16 @@ class Episode:
     wallet: str = ""
     chain: str = ""
     wording: str = "seen"
-    #: Harness-only mount facts (`docs/13`, contract 2). The model is never
-    #: told these; it is *in* the mount.
+    #: Harness-only transport facts. The model uses the CLI from scratch;
+    #: it is never told the private worker mount path.
     mount_path: str = ""
     mount_backend: str = ""
     #: Where the human-approval boundary sits for this task. Drives the
     #: collector's approval injection, never a prompt.
     approval_flow: str = "none"
-    #: `"mounted"` (the VFS is already mounted, and `mount_root` says where)
-    #: or `"neutral"` (a scratch directory with a `bloom` shim on PATH and no
-    #: mount — the model must discover the binary and establish the mount).
-    start: str = "mounted"
+    #: `"neutral"`: scratch directory with a discoverable `bloom` shim.
+    #: `"mounted"` remains readable for legacy episodes only.
+    start: str = "neutral"
     #: Retained for older manifests; the model is told no path at all now.
     mount_root: str = ""
 
@@ -99,7 +128,9 @@ class Gym:
         lot. The single authority for what the model is shown."""
         r = self.session.get(f"{self.url}/opencode-contract", timeout=TIMEOUT)
         r.raise_for_status()
-        return r.json()
+        result = r.json()
+        check_dependency_contract(result["contract"])
+        return result
 
     def start(self, task_id: str, seed: int, wording: str = "seen") -> Episode:
         r = self.session.post(
@@ -107,7 +138,8 @@ class Gym:
             json={"task_id": task_id, "seed": seed, "wording": wording},
             timeout=TIMEOUT,
         )
-        r.raise_for_status()
+        if not r.ok:
+            raise GymError(f"start {task_id}/{seed}: HTTP {r.status_code}: {r.text[:1000]}")
         d = r.json()
         return Episode(
             episode_id=d["episode_id"],
@@ -124,7 +156,7 @@ class Gym:
             mount_backend=d.get("mount_backend", ""),
             approval_flow=d.get("approval_flow", "none"),
             mount_root=d.get("mount_root") or "",
-            start=d.get("start", "mounted"),
+            start=d.get("start", "neutral"),
         )
 
     def shell(self, episode_id: str, command: str) -> dict:

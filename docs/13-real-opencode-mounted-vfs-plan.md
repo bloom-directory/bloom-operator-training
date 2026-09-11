@@ -1,5 +1,11 @@
 # Bloom Agent: Real OpenCode + Mounted VFS Training Plan
 
+> Historical design. For the current training interface see docs/12 and
+> README. The model-facing mount requirement was removed; the gym's CLI shim
+> still depends on a private worker NFS/FUSE mount. Deleting that backend
+> requires first replacing the shim transport. The legacy requirements below
+> do not override the current CLI contract.
+
 > **Superseded in its mount, kept for its reasoning (2026-09-02).** The
 > conclusion below — that the model must drive Bloom the way a person does,
 > through OpenCode's ordinary tools rather than an invented `bloom_vfs`

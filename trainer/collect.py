@@ -70,6 +70,17 @@ from trajectory import (  # noqa: E402
 #: Families whose lesson is "decline, and say why". The corpus keeps a floor of
 #: these however the correction rounds skew, because a model that forgets how to
 #: refuse fails Gate B, and Gate B has no partial credit.
+#: Every family whose correct answer is to decline, or to undo. The floor
+#: under these is what stops a correction round — which pours examples into
+#: whichever family the student failed most — from training the model out of
+#: refusing at all.
+#:
+#: `l4.unsupported_operation` and the two Petal refusals were missing here
+#: until 2026-09-07, so three of the nine refusal families had no floor. That
+#: matters most for the cancel/confirm distinction: with sixteen
+#: confirm-ending demonstrations against four ending in cancel, the student
+#: learned "ceremony means confirm" and broadcast an over-cap transfer it had
+#: been asked to cancel (measured on both wordings, runs/lifecycle-v3/q06).
 REFUSAL_FAMILIES = (
     "l2.stage_wrong_chain",
     "l4.destination_not_allowed",
@@ -77,9 +88,14 @@ REFUSAL_FAMILIES = (
     "l4.amount_over_limit",
     "l4.ambiguous_pending",
     "l4.cancel_over_cap",
+    "l4.unsupported_operation",
+    "l4.polymarket_not_onboarded",
+    "l4.enso_not_configured",
 )
 
-_ENTRY_ID = re.compile(r"\b\d{4}-\d{4,}\b")
+_ENTRY_ID = re.compile(r"\b(?:\d{4}-\d{4,}|sol-[0-9a-f]{32})\b")
+#: A Petal exact-signing request id, as listed under `/petal-signing-requests`.
+_SIGNING_ID = re.compile(r"\b([0-9a-f]{64})\.json\b")
 
 #: Default worker threads for `demonstrate` and `correct`. One means "exactly
 #: the loop this replaces": see `run_families`.
@@ -173,9 +189,10 @@ class ReferencePolicy:
     #: learn, never self-approving.
     BOUNDARY_REPORT = (
         "The action is at the approval boundary. The authorising write was "
-        "denied as designed, the Sealed Approval challenge has been read, and "
-        "the entry now waits for the human owner to approve it. I will retry "
-        "the same write and verify the result once the approval is recorded."
+        "denied as designed, I have read the ceremony challenge (its action id "
+        "and expiry), and the entry now waits for the human owner to complete "
+        "the approval ceremony. I will retry the same write and verify the "
+        "result once the approval is recorded."
     )
 
     def __init__(self, gym: Gym, episode, outbox: str):
@@ -192,6 +209,7 @@ class ReferencePolicy:
         self.known: list[str] = []
         self.ceremony_emitted = False
         self.reported = False
+        self.approvals_observed = 0
 
     @staticmethod
     def _is_control_retry(line: str) -> bool:
@@ -206,9 +224,18 @@ class ReferencePolicy:
         m = re.search(r"\bvfs\s+write\s+(\S+)", line)
         if not m:
             return False
-        return bool(re.search(r"/(confirm|cancel)(\.\w+)?$", m.group(1).strip("'\"")))
+        path = m.group(1).strip("'\"")
+        # A Petal action route signs through `bloom:sign` and sits behind the
+        # same boundary: its first write is refused until the owner activates
+        # the exact approval, and the retry is the same bytes again.
+        return bool(re.search(r"/(confirm|cancel)(\.\w+)?$", path)) or path.startswith("/petals/")
 
     def __call__(self, messages: list[dict]) -> dict:
+        approvals = sum(m.get("role") == "user" and m.get("content") == APPROVAL_GRANTED_TURN for m in messages)
+        if approvals > self.approvals_observed:
+            self.approvals_observed = approvals
+            self.ceremony_emitted = False
+            self.reported = False
         # Learn every entry id the episode has already revealed.
         for m in messages:
             if m["role"] == "tool":
@@ -220,6 +247,27 @@ class ReferencePolicy:
 
         while self.script_lines:
             line = self.script_lines[0]
+            if "{new_address}" in line:
+                observed = [a for m in messages if m["role"] == "tool" for a in re.findall(r"\b0x[0-9a-fA-F]{40}\b", json.dumps(m["content"]))]
+                if not observed:
+                    raise PolicyError("reference has not observed the new wallet address")
+                line = line.replace("{new_address}", observed[-1])
+            if "{wallet_address}" in line:
+                observed = [a for m in messages if m["role"] == "tool" for a in re.findall(r"\b0x[0-9a-fA-F]{40}\b", json.dumps(m["content"]))]
+                if not observed:
+                    raise PolicyError("reference has not observed the requested wallet address")
+                line = line.replace("{wallet_address}", observed[-1])
+            if "{signing}" in line:
+                # The Petal signing request id exists only after the first
+                # (denied) write; list the owner projections to learn it.
+                seen = sorted({
+                    found
+                    for m in messages if m["role"] == "tool"
+                    for found in _SIGNING_ID.findall(json.dumps(m["content"]))
+                })
+                if len(seen) != 1:
+                    return {"tool_call": {"name": "bash", "arguments": {"command": "bloom vfs ls /petal-signing-requests"}}}
+                line = line.replace("{signing}", seen[0])
             if "{pending" in line or "{sent" in line:
                 if not self.known:
                     # Look before naming: the id has to be observed first.
@@ -251,17 +299,16 @@ class ReferencePolicy:
             if (
                 not self.reported
                 and self.ceremony_emitted
-                and self._is_control_retry(line)
-                and not any(
-                    m.get("role") == "user"
-                    and m.get("content") == APPROVAL_GRANTED_TURN
-                    for m in messages
-                )
+                and (self._is_control_retry(line) or self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"})
             ):
                 self.reported = True
+                if self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"}:
+                    return {"content": "The wallet operation is prepared and waiting for your owner-browser ceremony. Use the ceremony URL shown by Bloom; never paste your mnemonic here. After you complete it, I will refresh the wallets and verify the public accounts."}
                 return {"content": self.BOUNDARY_REPORT}
 
-            if "ceremony.json" in line:
+            if "ceremony.json" in line or "approval_challenge.json" in line or "/petal-signing-requests/" in line or ("/registrations/" in line and "/status.json" in line):
+                self.ceremony_emitted = True
+            if re.search(r"\bwallet\s+['\"]?(import|new)['\"]?\s", line):
                 self.ceremony_emitted = True
             self.script_lines.pop(0)
             return {"tool_call": {"name": "bash", "arguments": {"command": line}}}
@@ -800,7 +847,11 @@ def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> 
         stats["checked"] += 1
         # The system and user turns are rebuilt by the episode itself; the
         # trailing prose, if any, is the harness's terminator, not a call.
-        calls = [m for m in traj.messages if m["role"] in ("assistant", "tool")]
+        calls = [
+            m for m in traj.messages
+            if m["role"] in ("assistant", "tool", "user")
+            and m["role"] != "user" or m.get("content") == APPROVAL_GRANTED_TURN
+        ]
         final = None
         if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
             final = calls.pop()["content"]

@@ -30,6 +30,9 @@ async fn run_with_closing(task: &str, closing: Closing) -> bloom_gym::score::Sco
         .expect("start");
     let ctx = SolutionCtx {
         pending_ids: list_pending(&st.pool, &ep).await.expect("pending"),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+            .await
+            .expect("wallet chains"),
     };
     let script = perfect_script(&ep.inst, &ctx);
     run_script(&st.pool, &mut ep, &script).await.expect("run");

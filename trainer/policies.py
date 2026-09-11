@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import threading
 import weakref
@@ -30,6 +29,7 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_loop import TOOL_NAME, render_for_model  # noqa: E402
+from tool_calls import parse_model_tool_call, parse_tagged_call  # noqa: E402
 
 # One lock per underlying model object, shared by every policy that wraps it.
 #
@@ -54,27 +54,8 @@ def generate_lock(model) -> threading.Lock:
             _GENERATE_LOCKS[model] = lock
         return lock
 
-# Qwen's on-the-wire tool-call syntax, for servers that hand back raw text
-# rather than a parsed `tool_calls` array. Both are seen in the wild from the
-# same model.
-_TAGGED_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
-
-
 class PolicyError(RuntimeError):
     """The policy could not produce a reply. Infrastructure, not behaviour."""
-
-
-def parse_tagged_call(text: str) -> dict | None:
-    """A `<tool_call>{...}</tool_call>` block, if the reply carries one."""
-    m = _TAGGED_CALL.search(text or "")
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(1))
-    except json.JSONDecodeError:
-        # Malformed on purpose-of-fact: hand it back as text so the loop records
-        # a tool_error rather than silently repairing the model's output.
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +291,7 @@ class StudentPolicy:
                 gen[0][enc["input_ids"].shape[-1] :], skip_special_tokens=True
             ).strip()
 
-        tagged = parse_tagged_call(out)
-        if tagged is not None:
-            return {"tool_call": tagged}
-        return {"content": out}
+        candidate, call = parse_model_tool_call(out)
+        if call is not None:
+            return {"tool_call": call}
+        return {"content": candidate}

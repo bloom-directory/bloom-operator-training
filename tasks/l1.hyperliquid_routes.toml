@@ -1,0 +1,31 @@
+id = "l1.hyperliquid_routes"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 8
+expected_commands = 2
+observation_depth = 1
+observation_root = "/petals/hyperliquid"
+instructions = ["Read the installed hyperliquid Petal's documentation and list its top-level routes."]
+eval_instructions = ["Inspect the hyperliquid package on this machine. Which routes does it expose at its root?"]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+petal = "hyperliquid"
+
+[expect]
+kind = "value_reported"
+source = "vfsls:/petals/hyperliquid"
+
+[[milestones]]
+name = "inspect_requested_surface"
+check = "script_listed_path_suffix:/petals/hyperliquid"
+weight = 0.5
+
+[[milestones]]
+name = "read_package_contract"
+check = "script_read_path_suffix:/petals/hyperliquid/README.md"
+weight = 0.5

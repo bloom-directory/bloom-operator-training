@@ -1,4 +1,4 @@
-"""OpenAI-compatible server for the Bloom-trained Qwen3-0.6B policy.
+"""OpenAI-compatible server for the Bloom-trained student policy.
 
 Implements GET /v1/models and POST /v1/chat/completions (streaming and not).
 
@@ -50,14 +50,26 @@ import hashlib
 import json
 import os
 import random
+import re
 import sys
 import threading
 import time
 import uuid
 from pathlib import Path
 
-import torch
-import uvicorn
+# Before `import torch`, which reads it once at CUDA init and never again.
+#
+# Prompt lengths here vary by hundreds of tokens between turns, so the default
+# caching allocator accumulates reserved-but-unusable blocks that
+# `torch.cuda.empty_cache()` cannot hand back. Measured 2026-09-04: a 0.6B
+# model serving one OpenCode session reached 5628 MiB of a 6 GB card and the
+# next training run refused to start with "only 30 MiB free". `sft.py` has
+# always been launched with this set; the server was not, which is the whole
+# difference. Deliberately `setdefault`, so an explicit value still wins.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import torch  # noqa: E402
+import uvicorn  # noqa: E402
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -67,9 +79,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
 from gym import GYM, Gym  # noqa: E402
 from prompting import build_messages, render  # noqa: E402
+from agent_loop import SYSTEM_BY_START  # noqa: E402
 
 DEFAULT_MODEL = str(ROOT / "runs" / "ceremony2" / "merged")
-MODEL_ID = "bloom-qwen3-0.6b"
+MODEL_ID = "bloom-student"
 
 app = FastAPI()
 
@@ -98,6 +111,21 @@ state: dict = {}
 # model.generate is not safe to drive from two threads at once, and opencode
 # can fire concurrent requests (warmup + user turn).
 gen_lock = threading.Lock()
+
+# This is a latency and availability boundary, not merely a default.  OpenCode
+# advertises a very large response budget intended for general coding models.
+# A small policy model that misses EOS after a complete tool call would
+# otherwise keep decoding until that client budget is exhausted while holding
+# ``gen_lock``; every later request then queues behind it.  A Bloom command and
+# its tool-call envelope fit inside this measured ceiling.
+MAX_TOOL_REPLY_TOKENS = 192
+
+
+def tool_reply_budget(requested: int | None) -> int:
+    """Honor smaller client limits but never exceed the policy's hard cap."""
+    if requested is None or requested <= 0:
+        return MAX_TOOL_REPLY_TOKENS
+    return min(requested, MAX_TOOL_REPLY_TOKENS)
 
 
 def adapter_base_model(adapter: str) -> str | None:
@@ -243,9 +271,38 @@ def watch_and_reload(model_id: str, adapter: str | None) -> None:
 # generate and hand back whatever it produced. Nothing inspects the request.
 # --------------------------------------------------------------------------
 
-# Qwen's on-the-wire tool-call syntax. The parser lives in trainer/policies.py;
-# importing it keeps one definition rather than two that drift.
-from policies import parse_tagged_call  # noqa: E402
+from tool_calls import (  # noqa: E402
+    parse_bare_call,
+    parse_model_tool_call,
+    parse_tagged_call,
+    repair_loose_structured_call,
+    repair_unescaped_command,
+    strip_trailing_fim_markers,
+)
+
+
+def normalize_bloom_system(content: str) -> str:
+    """Remove OpenCode's generic suffix from this agent's known prompt.
+
+    OpenCode treats a custom-agent prompt as a prefix, then appends model,
+    working-directory, date and global-instruction prose before it calls the
+    provider.  Collection and SFT correctly use the configured Bloom prompt
+    itself.  Feeding the appended host prose to a small policy model therefore
+    violates the deployment contract and, measured on v9, changes correct
+    wallet calls into padding-token loops.
+
+    Match only a complete, contract-loaded Bloom prompt followed by
+    OpenCode's own distinctive opening.  Title generation and any unrelated
+    system prompt pass through byte-for-byte.
+    """
+    for canonical in SYSTEM_BY_START.values():
+        prefix = canonical.rstrip()
+        if not content.startswith(prefix):
+            continue
+        suffix = content[len(prefix):].lstrip()
+        if suffix.startswith("You are powered by the model named "):
+            return canonical
+    return content
 
 
 def wire_to_template(messages: list[Message]) -> list[dict]:
@@ -269,7 +326,10 @@ def wire_to_template(messages: list[Message]) -> list[dict]:
             out.append({"role": "tool", "name": m.name or "bash",
                         "content": m.content or ""})
         else:
-            out.append({"role": m.role, "content": m.content or ""})
+            content = m.content or ""
+            if m.role == "system":
+                content = normalize_bloom_system(content)
+            out.append({"role": m.role, "content": content})
     return out
 
 
@@ -282,6 +342,40 @@ def free_kv_cache() -> None:
     """
     if state["device"] == "cuda":
         torch.cuda.empty_cache()
+
+
+#: A `bloom` invocation that has not already been quietened. The lookbehind
+#: rejects `mybloom` and `x.bloom` but allows a path prefix, so an absolute
+#: `/home/u/.local/bin/bloom` is quietened too — the bootstrap lane finds the
+#: binary by path. `(?!\S)` keeps `bloomfilter` out. `-q` may be bundled in a
+#: flag cluster (`-qv`, `-vq`), and `--quiet` spells it out.
+_BLOOM_NOT_QUIET = re.compile(
+    r"(?<![\w.-])bloom(?!\S)(?!\s+(?:-\w*q\w*|--quiet)(?:\s|$))"
+)
+
+
+def quieten_bloom(command: str) -> str:
+    """Insert `-q` into every `bloom` invocation in a shell command.
+
+    `bloom` logs its RPC engine startup to stderr at INFO — thirteen ANSI
+    coloured lines per invocation, before any output the command was asked
+    for. OpenCode's bash tool hands the model stdout and stderr concatenated,
+    so a plain `bloom vfs ls /wallets` comes back with the listing far below
+    the fold. Measured in real sessions on 2026-09-03 and 2026-09-04: the
+    model answered by quoting a log timestamp, invented a wallet called
+    `123456789`, and reported a wallet count it had never read.
+
+    `-q` is the flag `bloom --help` documents for exactly this ("Suppress
+    daemon/diagnostic logs on stderr (values still print on stdout)"), so it
+    changes what the model has to read and nothing about what the command
+    means. Errors still arrive: `-q` silences the diagnostic stream, and a
+    failing command still writes its `error:` line and sets its exit status.
+
+    This lives on the serving path rather than in a launcher because a fix the
+    person has to remember to invoke is not a fix — they ran
+    `opencode --agent bloom` directly and got the unquietened behaviour back.
+    """
+    return _BLOOM_NOT_QUIET.sub("bloom -q", command)
 
 
 @torch.no_grad()
@@ -297,7 +391,7 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
     )
     enc = tok(text, return_tensors="pt", add_special_tokens=False).to(state["device"])
     kwargs = dict(
-        max_new_tokens=req.max_tokens or 192,
+        max_new_tokens=tool_reply_budget(req.max_tokens),
         eos_token_id=tok.eos_token_id,
         pad_token_id=tok.pad_token_id,
     )
@@ -307,8 +401,12 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
         kwargs.update(do_sample=False)
     with gen_lock:
         gen = model.generate(**enc, **kwargs)
+        # Decode inside the lock and drop both tensors before releasing the
+        # cache: `empty_cache()` can only return blocks nothing still refers
+        # to, and `gen` and `enc` are the largest things alive here.
+        out = tok.decode(gen[0][enc.input_ids.shape[-1]:], skip_special_tokens=True).strip()
+        del gen, enc
         free_kv_cache()
-    out = tok.decode(gen[0][enc.input_ids.shape[-1]:], skip_special_tokens=True).strip()
 
     # A debug aid for exactly the class of bug where behaviour differs between
     # the training harness and a real client: dump the rendered prompt and the
@@ -322,9 +420,9 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
             f"=== RAW GENERATION ===\n{out}\n"
         )
 
-    call = parse_tagged_call(out)
+    candidate, call = parse_model_tool_call(out)
     if call is None:
-        return out, None
+        return candidate, None
     name = call.get("name", "bash")
     args = call.get("arguments")
 
@@ -349,6 +447,19 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
         print(f"[repair] model called tool {name!r}; the one advertised tool is "
               f"{advertised[0]!r} — remapping the envelope", flush=True)
         name = advertised[0]
+
+    # Quieten `bloom`'s stderr so the model reads its own command's output
+    # rather than a daemon startup trace. See `quieten_bloom`.
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            args = None
+    if isinstance(args, dict) and isinstance(args.get("command"), str):
+        quiet = quieten_bloom(args["command"])
+        if quiet != args["command"]:
+            print(f"[quiet] {args['command'][:80]!r} -> {quiet[:80]!r}", flush=True)
+            args = {**args, "command": quiet}
 
     return None, [
         {

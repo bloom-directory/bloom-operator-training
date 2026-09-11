@@ -210,7 +210,7 @@ pub async fn execute(
   `approve` verb — never a tool operation, never a shell command, and never
   something a model can emit. The retry after it succeeds; every retry before
   it is denied.
-- Truncate each `output` to 512 bytes.
+- Truncate each `output` to 4096 bytes (enough for public multi-account projections).
 
 ## System prompt
 

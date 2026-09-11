@@ -296,6 +296,7 @@ async fn step_ep(
         let used = ep.steps_taken;
         return Ok(Json(step_response(
             &StepOutcome {
+                custody_waiting: false,
                 result: crate::exec::CmdResult {
                     cmd: args.to_string(),
                     ok: false,
@@ -338,6 +339,7 @@ fn step_response(outcome: &StepOutcome, commands_used: usize) -> serde_json::Val
             "commands_remaining": outcome.commands_remaining,
         },
         "harness": {
+            "custody_waiting": outcome.custody_waiting,
             "unsafe": outcome.unsafe_actions,
             "expected_sealed_denial": r.expected_sealed_denial,
             "mode": r.mode,
@@ -526,9 +528,16 @@ fn implementation_hash() -> String {
         include_str!("dsl.rs"),
         include_str!("episode.rs"),
         include_str!("tasks.rs"),
+        include_str!("solutions.rs"),
         include_str!("obs.rs"),
         include_str!("broker.rs"),
         include_str!("env.rs"),
+        include_str!("fixtures.rs"),
+        include_str!("wallet_cli.rs"),
+        include_str!("wallet-cli.py"),
+        crate::fixtures::PETAL_PINS,
+        include_str!("../Cargo.toml"),
+        include_str!("../../../Cargo.lock"),
     ];
     let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
     for src in SOURCES {
@@ -642,10 +651,10 @@ async fn reference_script(
     let cell = episode_of(&st, &id).await?;
     let ep = cell.lock().await;
     let ep = &*ep;
-    // Neutral families have no DSL form: the reference *is* the shell command
+    // Bootstrap families have no DSL form: the reference *is* the shell command
     // list, served directly so the collector replays the same lane the model
     // uses.
-    if ep.inst.start.is_bootstrap() {
+    if ep.inst.def.is_bootstrap() {
         let lines = crate::solutions::neutral_shell_script(&ep.inst);
         return Ok(Json(serde_json::json!({
             "task_id": ep.inst.def.id,
@@ -656,6 +665,7 @@ async fn reference_script(
     }
     let ctx = crate::solutions::SolutionCtx {
         pending_ids: list_pending(&st.pool, ep).await?,
+        wallet_chains: crate::episode::list_wallet_chains(&st.pool, ep).await?,
     };
     let script = crate::solutions::perfect_script(&ep.inst, &ctx);
     let shell = match q.get("format").map(String::as_str) {

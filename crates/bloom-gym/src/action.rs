@@ -20,7 +20,8 @@ use crate::exec::MAX_TOTAL_WAIT_MS;
 pub const TOOL_NAME: &str = "bloom_vfs";
 
 /// Every operation the tool exposes, in the order the plan lists them.
-pub const OPS: [&str; 8] = [
+pub const OPS: [&str; 9] = [
+    "wallet",
     "list",
     "lookup",
     "read",
@@ -91,6 +92,15 @@ impl Action {
     /// call, not an operation the model performs.
     pub fn from_command(cmd: &Command) -> Option<Self> {
         Some(match cmd {
+            Command::Wallet(args) => Action {
+                op: "wallet".into(),
+                path: None,
+                args: Some(args.clone()),
+                data: None,
+                block: None,
+                projection: None,
+                milliseconds: None,
+            },
             Command::Ls(p) => Action::at("list", p),
             Command::Stat(p) => Action::at("lookup", p),
             Command::Cat(p) => Action::at("read", p),
@@ -286,7 +296,7 @@ pub fn parse(value: &serde_json::Value) -> Result<(Action, Command), String> {
         "read_at_block" => &["block"],
         "write" => &["data"],
         "write_then_lookup" => &["data", "projection"],
-        "run" => &["args"],
+        "run" | "wallet" => &["args"],
         "wait" => &["milliseconds"],
         _ => unreachable!("op was checked against OPS"),
     };
@@ -304,7 +314,7 @@ pub fn parse(value: &serde_json::Value) -> Result<(Action, Command), String> {
         Some(_) => return Err("`path` must be a string".into()),
         None => None,
     };
-    if op == "wait" {
+    if op == "wait" || op == "wallet" {
         if path.is_some() {
             return Err("`path` does not apply to op `wait`".into());
         }
@@ -327,6 +337,24 @@ pub fn parse(value: &serde_json::Value) -> Result<(Action, Command), String> {
     };
 
     let cmd = match op.as_str() {
+        "wallet" => {
+            let args: Vec<String> =
+                serde_json::from_value(obj.get("args").cloned().ok_or("wallet requires args")?)
+                    .map_err(|_| "args must be strings")?;
+            if args.is_empty()
+                || args.len() > 4
+                || args.iter().any(|s| {
+                    s.is_empty()
+                        || s.len() > 128
+                        || s.contains('/')
+                        || s.chars().any(char::is_whitespace)
+                })
+            {
+                return Err("invalid wallet command arguments".into());
+            }
+            action.args = Some(args.clone());
+            Command::Wallet(args)
+        }
         "list" => Command::Ls(path.clone().unwrap()),
         "lookup" => Command::Stat(path.clone().unwrap()),
         "read" => Command::Cat(path.clone().unwrap()),
@@ -444,6 +472,7 @@ mod tests {
     #[test]
     fn every_advertised_op_is_reachable() {
         let calls = [
+            json!({"op":"wallet", "args":["accounts", "alice"]}),
             json!({"op": "list", "path": "/a"}),
             json!({"op": "lookup", "path": "/a"}),
             json!({"op": "read", "path": "/a"}),
@@ -526,14 +555,14 @@ mod tests {
 
     /// Every reference script must be expressible as canonical tool calls, or
     /// the stepped environment cannot be shown to reproduce the scripted one.
-    /// Neutral families have no DSL form by design (`solutions::
+    /// Bootstrap families have no DSL form by design (`solutions::
     /// neutral_shell_script` serves them), so they are skipped here.
     #[test]
     fn every_reference_script_lowers_to_canonical_actions() {
         let reg = crate::tasks::TaskRegistry::load().unwrap();
         for id in reg.ids() {
             let inst = reg.generate(&id, 7).unwrap();
-            if inst.start.is_bootstrap() {
+            if inst.def.is_bootstrap() {
                 continue;
             }
             let ctx = crate::solutions::SolutionCtx::default();

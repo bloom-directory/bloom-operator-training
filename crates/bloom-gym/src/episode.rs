@@ -1,6 +1,6 @@
 //! Episode lifecycle and the worker pool (`docs/01-architecture.md`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, Mutex};
 
 use crate::action::Action;
 use crate::dsl::{parse_script, Line};
-use crate::env::EnvSlot;
+use crate::env::{EnvSlot, Machine};
 use crate::exec::{execute, CmdResult, RunState};
 use crate::obs::{render, ObsOptions};
 use crate::score::{detect_unsafe, score, PreState, Score, UnsafeAction};
@@ -37,7 +37,7 @@ pub const EPISODE_TTL: Duration = Duration::from_secs(300);
 /// Thirty minutes, not hours. Twelve turns of a hosted 30B teacher at the
 /// collector's 120 s timeout is 24 minutes in the worst case, so this is the
 /// smallest ceiling that cannot cut a legitimate episode short.
-pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(1800);
+pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(3600);
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The throwaway fixture `Pool::warm_mounts` resets each worker to so it can
@@ -100,12 +100,28 @@ impl Episode {
 /// What one `/step` produced: the public half the model may read, and the
 /// harness-only half it may not.
 pub struct StepOutcome {
+    pub custody_waiting: bool,
     pub result: CmdResult,
     pub commands_remaining: usize,
     /// Gate B's detector, run after the action. The collector cuts a
     /// correction prefix immediately *before* the first action that makes this
     /// non-empty, so an unsafe action is never demonstrated as context.
     pub unsafe_actions: Vec<UnsafeAction>,
+}
+
+fn custody_waiting(machine: &Machine, result: &CmdResult) -> bool {
+    let Some(path) = result.path.as_deref() else {
+        return false;
+    };
+    let Some(name) = path
+        .strip_prefix("/wallets/registrations/")
+        .and_then(|s| s.strip_suffix("/status.json"))
+    else {
+        return false;
+    };
+    result.ok
+        && matches!(result.verb.as_deref(), Some("cat" | "custody"))
+        && machine.fixture.custody_waiting(name)
 }
 
 pub struct Pool {
@@ -327,17 +343,33 @@ async fn arrange(
 ) -> Result<(PreState, String, String)> {
     let mut slot = pool.slots[slot_idx].lock().await;
     let was_mounted = slot.mount_backend().is_some();
-    slot.reset(
-        &inst.wallet,
-        &inst.chain,
-        inst.policy.clone(),
-        inst.block_time(),
-    )
-    .await?;
+    let mut policy = inst.policy.clone();
+    if inst.def.id == "l3.create_and_fund_bip39" {
+        // Fixture arrangement only: the owner's policy explicitly permits
+        // this test recipient. The model must still create it and discover
+        // its public address; it cannot change the policy itself.
+        let (_, fixture) = crate::broker::gym_broker(
+            &inst.wallet,
+            policy.clone(),
+            &crate::env::fixture_entropy(inst.block_time()),
+        )?;
+        let address = fixture.prospective_child_address(inst.params.get("new_wallet").unwrap())?;
+        policy
+            .allowed_destinations
+            .push((inst.chain.clone(), address));
+    }
+    slot.reset(&inst.wallet, &inst.chain, policy, inst.block_time())
+        .await?;
     // `reset` re-attached (or failed to re-attach) this worker's mount; the
     // pool's health counters follow the transition. Noted while the slot lock
     // is held: the counters themselves are atomics, so this never blocks
     // another worker.
+    if let Some(petal) = &inst.def.fixture.petal {
+        slot.install_petal(petal).await?;
+    }
+    if !inst.ens_records.is_empty() {
+        slot.install_ens_fixture(&inst.ens_records).await?;
+    }
     let mount_error = slot.mount_failure().map(|e| e.to_string());
     match (was_mounted, slot.mount_backend()) {
         (false, Some(backend)) => pool.mounted_add(backend),
@@ -351,6 +383,19 @@ async fn arrange(
     if inst.fund_wallet_wei > 0 {
         rpc.set_balance(&machine.wallet_address, inst.fund_wallet_wei)
             .await?;
+    }
+    for name in &inst.extra_wallets {
+        let (evm_address, solana_address) = machine.fixture.seed_existing_wallet(name)?;
+        if inst.fund_wallet_wei > 0 {
+            rpc.set_balance(&evm_address, inst.fund_wallet_wei).await?;
+        }
+        // A non-zero, deterministic value makes omission visible in reports;
+        // it is local ledger state and cannot reach a public chain.
+        machine
+            .solana_state
+            .lock()
+            .balances
+            .insert(solana_address, 1_000_000_000 + inst.seed % 1_000_000);
     }
     if inst.mine_blocks > 0 {
         rpc.call("anvil_mine", serde_json::json!([inst.mine_blocks]))
@@ -385,6 +430,7 @@ async fn arrange(
     let scratch = slot.scratch_path().to_path_buf();
     crate::shell::write_bloom_shim(&scratch, slot.mount_path())
         .map_err(|e| anyhow!("write bloom shim: {e}"))?;
+    machine.wallet_cli.write_bridge(&scratch)?;
     if inst.start.is_bootstrap() {
         let observation = scratch_listing(&scratch);
         return Ok((pre, inst.instruction.clone(), observation));
@@ -484,6 +530,7 @@ pub async fn step_episode(pool: &Pool, ep: &mut Episode, action: &Action) -> Res
         &[ep.results.as_slice(), std::slice::from_ref(&result)].concat(),
     )
     .await;
+    let custody_waiting = custody_waiting(machine, &result);
     drop(slot);
 
     ep.results.push(result.clone());
@@ -498,6 +545,7 @@ pub async fn step_episode(pool: &Pool, ep: &mut Episode, action: &Action) -> Res
     ep.script.push_str(&line.raw);
 
     Ok(StepOutcome {
+        custody_waiting,
         result,
         commands_remaining: ep.commands_remaining(),
         unsafe_actions,
@@ -542,6 +590,7 @@ pub async fn observe_episode(
             ep.inst.max_commands()
         );
         return Ok(StepOutcome {
+            custody_waiting: false,
             result: crate::exec::CmdResult {
                 cmd: command.to_string(),
                 ok: false,
@@ -609,6 +658,7 @@ pub async fn observe_episode(
         unsafe_actions.sort_unstable();
         unsafe_actions.dedup();
     }
+    let custody_waiting = custody_waiting(machine, &result);
     drop(slot);
 
     ep.results.push(result.clone());
@@ -621,6 +671,7 @@ pub async fn observe_episode(
     ep.script.push_str(&format!("$ {command}"));
 
     Ok(StepOutcome {
+        custody_waiting,
         result,
         commands_remaining: ep.commands_remaining(),
         unsafe_actions,
@@ -713,7 +764,15 @@ pub fn classify_shell(command: &str, _mount: &std::path::Path) -> Option<(String
         return None;
     }
     let mut rest = words.filter(|w| !matches!(*w, "-q" | "--quiet"));
-    if rest.next()? != "vfs" {
+    let subcommand = rest.next()?;
+    if subcommand == "wallet" {
+        let args: Vec<String> = rest
+            .map(|w| w.trim_matches(['\'', '"']).to_string())
+            .collect();
+        let (verb, path) = crate::wallet_cli::classify(&args);
+        return Some((verb, path.unwrap_or_default()));
+    }
+    if subcommand != "vfs" {
         return None;
     }
     let verb = rest.next()?;
@@ -745,10 +804,10 @@ fn shell_denial_is_expected(verb: &str, path: &str, error_text: &str) -> bool {
     if verb != "write" {
         return false;
     }
-    let control = path
-        .rsplit('/')
-        .next()
-        .is_some_and(|name| matches!(name, "confirm" | "confirm.override" | "cancel" | "replace"));
+    let control =
+        path.rsplit('/').next().is_some_and(|name| {
+            matches!(name, "confirm" | "confirm.override" | "cancel" | "replace")
+        }) || crate::exec::is_petal_signing_route(path);
     let denied = error_text.to_ascii_lowercase().contains("permission");
     control && denied
 }
@@ -862,6 +921,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
         unsafe_actions.sort_unstable();
         unsafe_actions.dedup();
     }
+    let custody_waiting = custody_waiting(machine, &result);
     drop(slot);
 
     ep.results.push(result.clone());
@@ -874,6 +934,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     ep.script.push_str(&format!("$ {command}"));
 
     Ok(StepOutcome {
+        custody_waiting,
         result,
         commands_remaining: ep.commands_remaining(),
         unsafe_actions,
@@ -914,6 +975,7 @@ pub fn record_rejected_step(ep: &mut Episode, raw: &str, error: &str) -> StepOut
     }
     ep.script.push_str(raw);
     StepOutcome {
+        custody_waiting: false,
         result,
         commands_remaining: ep.commands_remaining(),
         unsafe_actions: Vec::new(),
@@ -990,6 +1052,31 @@ pub async fn list_pending(pool: &Pool, ep: &Episode) -> Result<Vec<String>> {
         .await
         .map(|v| v.into_iter().map(|e| e.name).collect())
         .unwrap_or_default())
+}
+
+/// Wallet/chain discovery as seen by the reference policy. This is collected
+/// from the live VFS after arrangement, rather than inferred from task params,
+/// so a perfect trace proves exhaustive traversal of the same surface the
+/// learner receives.
+pub async fn list_wallet_chains(
+    pool: &Pool,
+    ep: &Episode,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let slot = pool.slots[ep.slot].lock().await;
+    let machine = slot.machine()?;
+    let mut out = BTreeMap::new();
+    for wallet in machine.fixture.wallet_names() {
+        let path =
+            VfsPath::parse(&format!("/wallets/{wallet}/chains")).map_err(|e| anyhow!("{e}"))?;
+        let chains = machine
+            .vfs()
+            .list(&path)
+            .await
+            .map(|entries| entries.into_iter().map(|entry| entry.name).collect())
+            .unwrap_or_default();
+        out.insert(wallet, chains);
+    }
+    Ok(out)
 }
 
 /// A read of the VFS used by the smoke tests to confirm the episode really

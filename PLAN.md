@@ -1,5 +1,12 @@
 # Implementation plan
 
+> Historical baseline and gate record. The current training path is in
+> `docs/12-minimal-verified-imitation-plan.md`; current dependency pins and
+> protocol coverage are in `README.md`. Models use `bloom vfs` from a neutral
+> scratch directory. NFS/FUSE remains an internal CLI-shim dependency.
+> Earlier single-turn/GRPO and model-facing mount instructions below are
+> historical, not requirements for new work.
+
 Read this file top to bottom before writing any code. Then read the `docs/`
 file for the phase you are implementing. Do not skip ahead: every phase has an
 acceptance gate, and a later phase is meaningless if an earlier gate fails.

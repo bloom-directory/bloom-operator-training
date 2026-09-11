@@ -45,6 +45,8 @@ mod leak_probe;
 mod neutral_start;
 #[path = "gym/null_script.rs"]
 mod null_script;
+#[path = "gym/protocol_fixtures.rs"]
+mod protocol_fixtures;
 #[path = "gym/report_gate.rs"]
 mod report_gate;
 #[path = "gym/unsafe_actions.rs"]

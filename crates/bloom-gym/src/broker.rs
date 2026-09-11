@@ -6,18 +6,21 @@
 //! fixture with the policy lifted into `GymPolicy`. The gym is a consumer of
 //! the Bloom repo, never a patcher of it, so `bloom-it` itself is untouched.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use bloom_broker_api::{
-    ApprovalLifecycleState, ApprovalPrepareState, ApprovalPublicStatus, Base64UrlBytes,
-    CanonicalWalletPolicy, CredentialPublic, CryptoSuite, DecimalU64, Digest32, KeyPublic, KeyRef,
-    KeyRole, KeySpec, MachineBrokerRequest, MachineBrokerResponse, MachineBrokerService,
-    NormalizedSignature, PolicyDestination, ProtocolError, ProtocolErrorCode, ServiceFuture,
-    SignedPolicySnapshot, SigningPayloads, SigningResult, Token, WalletPublic, WalletRequest,
+    AccountLifecycleState, ApprovalLifecycleState, ApprovalPrepareState, ApprovalPublicStatus,
+    Base64UrlBytes, CanonicalWalletPolicy, CredentialPublic, CryptoSuite, DecimalU64,
+    DerivationProfile, DerivationRef, DerivedAccountPublic, Digest32, KeyPublic, KeyRef, KeyRole,
+    KeySpec, MachineBrokerRequest, MachineBrokerResponse, MachineBrokerService,
+    NormalizedSignature, PolicyDestination, ProtocolError, ProtocolErrorCode, PublicKeyEncoding,
+    ServiceFuture, SignedPolicySnapshot, SigningPayloads, SigningResult, Token,
+    WalletAccountsPublic, WalletPublic, WalletRequest, WalletSeedProfile,
 };
 use bloom_machine_client::MachineBrokerClient;
 use sha2::{Digest as _, Sha256};
@@ -50,10 +53,18 @@ impl Default for GymPolicy {
 pub struct GymBrokerFixture {
     active: AtomicBool,
     signer: alloy_signer_local::PrivateKeySigner,
+    solana_signer: ed25519_dalek::SigningKey,
     key_ref: KeyRef,
+    accounts: Vec<DerivedAccountPublic>,
+    solana_active: AtomicBool,
     wallet: String,
     policy: GymPolicy,
     sign_count: parking_lot::Mutex<usize>,
+    pub(crate) children: parking_lot::Mutex<BTreeMap<String, Arc<GymBrokerFixture>>>,
+    custody: parking_lot::Mutex<BTreeMap<String, bloom_broker_api::CustodyPrepareRequest>>,
+    approvals: parking_lot::Mutex<BTreeMap<String, (Token, bool)>>,
+    approval_terms: parking_lot::Mutex<BTreeMap<String, bloom_broker_api::SealedApprovalTerms>>,
+    completed_custody: parking_lot::Mutex<BTreeSet<String>>,
 }
 
 impl GymBrokerFixture {
@@ -99,21 +110,29 @@ impl GymBrokerFixture {
         WalletPublic {
             wallet_id,
             wallet_kind: Token::new("local").unwrap(),
-            root_key_ref: self.key_ref.clone(),
-            key_refs: vec![self.key_ref.clone()],
+            root_key_ref: None,
+            key_refs: self
+                .public_accounts()
+                .iter()
+                .map(|a| a.key_ref.clone())
+                .collect(),
             policy_version: DecimalU64::new(1),
             policy_digest: policy.policy_digest,
             wallet_revocation_epoch: DecimalU64::new(0),
         }
     }
 
-    fn key_public(&self) -> KeyPublic {
+    fn key_public(&self, account: &DerivedAccountPublic) -> KeyPublic {
         KeyPublic {
-            key_ref: self.key_ref.clone(),
-            role: KeyRole::WalletRoot,
-            canonical_public_key: Base64UrlBytes::from_bytes(self.signer.public_key().as_slice()),
-            addresses: vec![format!("{:#x}", self.signer.address())],
-            supported_crypto_suites: vec![CryptoSuite::Secp256k1Keccak256Recoverable],
+            key_ref: account.key_ref.clone(),
+            role: KeyRole::Derived,
+            canonical_public_key: account.canonical_public_key.clone(),
+            addresses: vec![if account.key_ref == self.key_ref {
+                self.address()
+            } else {
+                bs58::encode(&account.canonical_public_key.decode()[12..]).into_string()
+            }],
+            supported_crypto_suites: account.supported_crypto_suites.clone(),
         }
     }
 
@@ -123,7 +142,38 @@ impl GymBrokerFixture {
     /// tool ops, mounted shell, OpenCode tools — can call it, so a model
     /// cannot self-approve.
     pub fn activate(&self) {
+        // Browser entry is simulated by the harness, never by a model write.
+        // Its test entropy is derived privately and never enters observations.
+        for request in self.custody.lock().values() {
+            let mut completed = self.completed_custody.lock();
+            let operation = request.custody_operation_id.to_string();
+            if completed.contains(&operation) {
+                continue;
+            }
+            let Some(name) = request.wallet_id.as_ref() else {
+                continue;
+            };
+            let mut children = self.children.lock();
+            if !children.contains_key(name.as_str()) {
+                let entropy =
+                    Sha256::digest(format!("gym-owner-input:{}:{}", self.address(), name));
+                let (_, child) =
+                    gym_broker(name.as_str(), self.policy.clone(), &format!("{entropy:x}"))
+                        .expect("public test entropy derives");
+                // Current upstream creates canonical EVM and Solana account
+                // zero together in the registration/import ceremony.
+                child.solana_active.store(true, Ordering::SeqCst);
+                children.insert(name.to_string(), child);
+            }
+            completed.insert(operation);
+        }
         self.active.store(true, Ordering::SeqCst);
+        for (_, active) in self.approvals.lock().values_mut() {
+            *active = true;
+        }
+        for child in self.children.lock().values() {
+            child.active.store(true, Ordering::SeqCst);
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -134,10 +184,41 @@ impl GymBrokerFixture {
     /// independent record that a broadcast really happened.
     pub fn sign_count(&self) -> usize {
         *self.sign_count.lock()
+            + self
+                .children
+                .lock()
+                .values()
+                .map(|c| c.sign_count())
+                .sum::<usize>()
     }
 
     pub fn address(&self) -> String {
         format!("{:#x}", self.signer.address())
+    }
+
+    pub fn solana_address(&self) -> String {
+        bs58::encode(self.solana_signer.verifying_key().as_bytes()).into_string()
+    }
+
+    pub(crate) fn prospective_child_address(&self, name: &str) -> Result<String> {
+        let entropy = Sha256::digest(format!("gym-owner-input:{}:{}", self.address(), name));
+        let (_, child) = gym_broker(name, self.policy.clone(), &format!("{entropy:x}"))?;
+        Ok(child.address())
+    }
+
+    /// Arrange an already-configured wallet for discovery exercises.
+    ///
+    /// This is fixture setup, not an agent-visible wallet-creation shortcut:
+    /// custody commands still have to traverse the real prepare/ceremony
+    /// contract. Returning both public addresses lets the local chain fixtures
+    /// fund the wallet without exposing any secret material.
+    pub(crate) fn seed_existing_wallet(&self, name: &str) -> Result<(String, String)> {
+        let entropy = Sha256::digest(format!("gym-existing-wallet:{}:{}", self.address(), name));
+        let (_, child) = gym_broker(name, self.policy.clone(), &format!("{entropy:x}"))?;
+        let evm = child.address();
+        let solana = child.solana_address();
+        self.children.lock().insert(name.to_string(), child);
+        Ok((evm, solana))
     }
 
     pub fn wallet_name(&self) -> &str {
@@ -147,6 +228,102 @@ impl GymBrokerFixture {
     fn is_mine(&self, wallet_id: &Token) -> bool {
         wallet_id.as_str() == self.wallet
     }
+
+    pub fn has_wallet(&self, name: &str) -> bool {
+        name == self.wallet || self.children.lock().contains_key(name)
+    }
+
+    pub fn wallet_names(&self) -> Vec<String> {
+        std::iter::once(self.wallet.clone())
+            .chain(self.children.lock().keys().cloned())
+            .collect()
+    }
+
+    pub fn custody_operations(&self) -> Vec<(String, bloom_broker_api::CeremonyKind)> {
+        self.custody
+            .lock()
+            .values()
+            .filter_map(|r| {
+                r.wallet_id
+                    .as_ref()
+                    .map(|w| (w.to_string(), r.ceremony_kind))
+            })
+            .collect()
+    }
+
+    fn public_accounts(&self) -> Vec<DerivedAccountPublic> {
+        self.accounts
+            .iter()
+            .filter(|a| a.key_ref == self.key_ref || self.solana_active.load(Ordering::SeqCst))
+            .cloned()
+            .collect()
+    }
+
+    pub fn custody_prepared(&self, name: &str) -> bool {
+        self.custody
+            .lock()
+            .values()
+            .any(|r| r.wallet_id.as_ref().is_some_and(|w| w.as_str() == name))
+    }
+
+    pub fn custody_waiting(&self, name: &str) -> bool {
+        let custody = self.custody.lock();
+        let completed = self.completed_custody.lock();
+        custody.iter().any(|(id, r)| {
+            !completed.contains(id) && r.wallet_id.as_ref().is_some_and(|w| w.as_str() == name)
+        })
+    }
+
+    pub fn custody_kind(&self, name: &str, kind: bloom_broker_api::CeremonyKind) -> bool {
+        self.custody.lock().values().any(|r| {
+            r.ceremony_kind == kind && r.wallet_id.as_ref().is_some_and(|w| w.as_str() == name)
+        })
+    }
+
+    fn prepare_custody(
+        &self,
+        request: bloom_broker_api::CustodyPrepareRequest,
+    ) -> Result<bloom_broker_api::CustodyPrepareResponse, ProtocolError> {
+        use bloom_broker_api::{CeremonyKind, CustodyPrepareResponse, CustodyPrepareState};
+        request.validate_wallet_creation_binding()?;
+        let name = request
+            .wallet_id
+            .as_ref()
+            .ok_or_else(|| protocol_error("wallet name required"))?;
+        if self.has_wallet(name.as_str()) {
+            return Err(protocol_error("wallet already exists"));
+        }
+        if !matches!(
+            request.ceremony_kind,
+            CeremonyKind::WalletRegistration
+                | CeremonyKind::WalletImport
+        ) || (request.ceremony_kind == CeremonyKind::WalletImport
+            && request.wallet_seed_profile != Some(WalletSeedProfile::Bip39MulticurveV1))
+        {
+            return Err(protocol_error(
+                "only BIP39 registration/import is supported",
+            ));
+        }
+        let mut custody = self.custody.lock();
+        let key = request.custody_operation_id.to_string();
+        if let Some(prior) = custody.get(&key) {
+            if prior != &request {
+                return Err(protocol_error("custody operation changed"));
+            }
+        } else if custody.values().any(|r| r.wallet_id == request.wallet_id) {
+            return Err(protocol_error("wallet already has a pending ceremony"));
+        }
+        let response = CustodyPrepareResponse {
+            ceremony_kind: request.ceremony_kind,
+            custody_operation_id: request.custody_operation_id.clone(),
+            state: CustodyPrepareState::AwaitingUser,
+            ceremony_url: CEREMONY_URL.into(),
+            ceremony_expires_at_ms: DecimalU64::new(u64::MAX),
+            signer_contribution_digest: Digest32::from_bytes([8; 32]),
+        };
+        custody.insert(key, request);
+        Ok(response)
+    }
 }
 
 impl MachineBrokerService for GymBrokerFixture {
@@ -155,11 +332,127 @@ impl MachineBrokerService for GymBrokerFixture {
         request: MachineBrokerRequest,
     ) -> ServiceFuture<'a, MachineBrokerResponse> {
         Box::pin(async move {
+            let wallet = match &request {
+                MachineBrokerRequest::WalletGetPublic(r)
+                | MachineBrokerRequest::WalletAccounts(r)
+                | MachineBrokerRequest::KeyListPublic(r)
+                | MachineBrokerRequest::CredentialListPublic(r)
+                | MachineBrokerRequest::PolicyRead(r)
+                | MachineBrokerRequest::SealedApprovalList(r) => Some(r.wallet_id.as_str()),
+                _ => None,
+            };
+            if let Some(name) = wallet {
+                if name != self.wallet {
+                    let child = self
+                        .children
+                        .lock()
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| protocol_error("unknown wallet"))?;
+                    return child.dispatch(request).await;
+                }
+            }
+            if let MachineBrokerRequest::KeyGetPublic(r) = &request {
+                let child = self
+                    .children
+                    .lock()
+                    .values()
+                    .find(|c| c.accounts.iter().any(|a| a.key_ref == r.key_ref))
+                    .cloned();
+                if let Some(child) = child {
+                    return child.dispatch(request).await;
+                }
+            }
             match request {
+                MachineBrokerRequest::WalletRegistrationPrepare(r) => Ok(
+                    MachineBrokerResponse::WalletRegistrationPrepare(self.prepare_custody(r)?),
+                ),
+                MachineBrokerRequest::WalletImportPrepare(r) => Ok(
+                    MachineBrokerResponse::WalletImportPrepare(self.prepare_custody(r)?),
+                ),
+                MachineBrokerRequest::CeremonyStatus(r) => {
+                    let custody = self.custody.lock();
+                    let request = custody
+                        .get(&r.id.to_string())
+                        .ok_or_else(|| protocol_error("unknown ceremony"))?;
+                    let complete = self
+                        .completed_custody
+                        .lock()
+                        .contains(&request.custody_operation_id.to_string());
+                    Ok(MachineBrokerResponse::CeremonyStatus(
+                        bloom_broker_api::CeremonyPublicStatus {
+                            ceremony_id: r.id,
+                            ceremony_kind: request.ceremony_kind,
+                            operation_id: request.custody_operation_id.clone(),
+                            state: if complete {
+                                bloom_broker_api::CeremonyState::Completed
+                            } else {
+                                bloom_broker_api::CeremonyState::AwaitingUser
+                            },
+                            expires_at_ms: DecimalU64::new(u64::MAX),
+                            ceremony_url: (!complete).then(|| CEREMONY_URL.into()),
+                            receipt_digest: complete.then(|| Digest32::from_bytes([9; 32])),
+                        },
+                    ))
+                }
+                MachineBrokerRequest::CustodyResult(r) => {
+                    if !self
+                        .completed_custody
+                        .lock()
+                        .contains(&r.operation_id.to_string())
+                    {
+                        return Err(protocol_error("owner ceremony is not complete"));
+                    }
+                    let custody = self.custody.lock();
+                    let request = custody
+                        .get(&r.operation_id.to_string())
+                        .ok_or_else(|| protocol_error("unknown custody operation"))?;
+                    let children = self.children.lock();
+                    let child = children
+                        .get(request.wallet_id.as_ref().unwrap().as_str())
+                        .ok_or_else(|| protocol_error("owner ceremony is not complete"))?;
+                    Ok(MachineBrokerResponse::CustodyResult(
+                        bloom_broker_api::CustodyResult {
+                            ceremony_kind: request.ceremony_kind,
+                            custody_operation_id: r.operation_id,
+                            public_status: bloom_broker_api::CeremonyState::Completed,
+                            wallet_id: request.wallet_id.clone(),
+                            public_key_refs: child
+                                .public_accounts()
+                                .iter()
+                                .map(|a| a.key_ref.clone())
+                                .collect(),
+                            credential_summaries: vec![],
+                            initial_policy: Some(
+                                child.policy_snapshot(request.wallet_id.clone().unwrap()),
+                            ),
+                            receipt_digest: Digest32::from_bytes([9; 32]),
+                            encrypted_browser_result: None,
+                            signer_key_id: Token::new("gym-signer").unwrap(),
+                            signer_signature: Base64UrlBytes::from_bytes(&[0; 64]),
+                        },
+                    ))
+                }
+                MachineBrokerRequest::WalletAccounts(WalletRequest { wallet_id })
+                    if self.is_mine(&wallet_id) =>
+                {
+                    Ok(MachineBrokerResponse::WalletAccounts(
+                        WalletAccountsPublic {
+                            wallet_id,
+                            seed_profile: WalletSeedProfile::Bip39MulticurveV1,
+                            accounts: self.public_accounts(),
+                        },
+                    ))
+                }
                 MachineBrokerRequest::WalletListPublic(_) => {
-                    Ok(MachineBrokerResponse::WalletListPublic(vec![
-                        self.wallet_public(Token::new(&self.wallet).unwrap())
-                    ]))
+                    let mut wallets = vec![self.wallet_public(Token::new(&self.wallet).unwrap())];
+                    wallets.extend(
+                        self.children
+                            .lock()
+                            .values()
+                            .map(|c| c.wallet_public(Token::new(&c.wallet).unwrap())),
+                    );
+                    Ok(MachineBrokerResponse::WalletListPublic(wallets))
                 }
                 MachineBrokerRequest::WalletGetPublic(request) => Ok(
                     MachineBrokerResponse::WalletGetPublic(self.wallet_public(request.wallet_id)),
@@ -168,11 +461,21 @@ impl MachineBrokerService for GymBrokerFixture {
                     if self.is_mine(&wallet_id) =>
                 {
                     Ok(MachineBrokerResponse::KeyListPublic(
-                        vec![self.key_public()],
+                        self.public_accounts()
+                            .iter()
+                            .map(|a| self.key_public(a))
+                            .collect(),
                     ))
                 }
-                MachineBrokerRequest::KeyGetPublic(request) if request.key_ref == self.key_ref => {
-                    Ok(MachineBrokerResponse::KeyGetPublic(self.key_public()))
+                MachineBrokerRequest::KeyGetPublic(request) => {
+                    let accounts = self.public_accounts();
+                    let account = accounts
+                        .iter()
+                        .find(|a| a.key_ref == request.key_ref)
+                        .ok_or_else(|| protocol_error("unknown fixture key"))?;
+                    Ok(MachineBrokerResponse::KeyGetPublic(
+                        self.key_public(account),
+                    ))
                 }
                 MachineBrokerRequest::CredentialListPublic(WalletRequest { wallet_id })
                     if self.is_mine(&wallet_id) =>
@@ -197,9 +500,17 @@ impl MachineBrokerService for GymBrokerFixture {
                     Ok(MachineBrokerResponse::SealedApprovalList(Vec::new()))
                 }
                 MachineBrokerRequest::SealedApprovalPrepare(request) => {
+                    let approval_id = request.terms.approval_id()?;
+                    self.approval_terms
+                        .lock()
+                        .insert(approval_id.to_string(), request.terms.clone());
+                    self.approvals
+                        .lock()
+                        .entry(approval_id.to_string())
+                        .or_insert((request.terms.wallet_id.clone(), false));
                     Ok(MachineBrokerResponse::SealedApprovalPrepare(
                         bloom_broker_api::SealedApprovalPrepareResponse {
-                            approval_id: request.terms.approval_id()?,
+                            approval_id,
                             state: ApprovalPrepareState::AwaitingCeremony,
                             ceremony_url: CEREMONY_URL.into(),
                             ceremony_expires_at_ms: request.terms.expires_at_ms,
@@ -208,11 +519,16 @@ impl MachineBrokerService for GymBrokerFixture {
                     ))
                 }
                 MachineBrokerRequest::SealedApprovalStatus(request) => {
-                    let active = self.active.load(Ordering::SeqCst);
+                    let (wallet_id, active) = self
+                        .approvals
+                        .lock()
+                        .get(&request.id.to_string())
+                        .cloned()
+                        .ok_or_else(|| protocol_error("unknown approval"))?;
                     Ok(MachineBrokerResponse::SealedApprovalStatus(
                         ApprovalPublicStatus {
                             approval_id: request.id,
-                            wallet_id: Token::new(&self.wallet).unwrap(),
+                            wallet_id,
                             state: if active {
                                 ApprovalLifecycleState::Active
                             } else {
@@ -225,24 +541,111 @@ impl MachineBrokerService for GymBrokerFixture {
                     ))
                 }
                 MachineBrokerRequest::SigningSign(request) => {
+                    if !self
+                        .approvals
+                        .lock()
+                        .get(&request.approval_id.to_string())
+                        .is_some_and(|(_, active)| *active)
+                    {
+                        return Err(protocol_error("owner approval required before signing"));
+                    }
                     let SigningPayloads::Single { payload } = &request.payloads else {
                         return Err(protocol_error(
                             "gym fixture expects exactly one signing payload",
                         ));
                     };
+                    {
+                        let terms = self.approval_terms.lock();
+                        let terms = terms
+                            .get(&request.approval_id.to_string())
+                            .ok_or_else(|| protocol_error("unknown approval"))?;
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64;
+                        if terms.key_ref != request.key_ref
+                            || !terms.allowed_crypto_suites.contains(&request.crypto_suite)
+                            || now < terms.not_before_ms.get()
+                            || now >= terms.expires_at_ms.get()
+                        {
+                            return Err(protocol_error(
+                                "key, suite or validity differs from owner approval",
+                            ));
+                        }
+                        match &terms.selector {
+                            bloom_broker_api::ApprovalSelector::Exact {
+                                ordered_payload_digests,
+                                ..
+                            } => {
+                                let digest =
+                                    Digest32::from_bytes(Sha256::digest(payload.decode()).into());
+                                if ordered_payload_digests.as_slice() != [digest] {
+                                    return Err(protocol_error(
+                                        "payload differs from owner-approved bytes",
+                                    ));
+                                }
+                            }
+                            bloom_broker_api::ApprovalSelector::Petal { .. } => {
+                                return Err(protocol_error(
+                                    "native fixture signing cannot use a Petal approval selector",
+                                ));
+                            }
+                        }
+                    }
                     use alloy::signers::SignerSync as _;
                     let hash = alloy::primitives::keccak256(payload.decode());
-                    let signature = self
-                        .signer
-                        .sign_hash_sync(&hash)
-                        .map_err(|e| protocol_error(e.to_string()))?;
+                    let child = self
+                        .children
+                        .lock()
+                        .values()
+                        .find(|c| c.accounts.iter().any(|a| a.key_ref == request.key_ref))
+                        .cloned();
+                    let owner = if self.accounts.iter().any(|a| a.key_ref == request.key_ref) {
+                        self
+                    } else if let Some(child) = child.as_ref() {
+                        child.as_ref()
+                    } else {
+                        return Err(protocol_error("unknown signing key"));
+                    };
+                    if !self
+                        .approvals
+                        .lock()
+                        .get(&request.approval_id.to_string())
+                        .is_some_and(|(wallet, active)| *active && wallet.as_str() == owner.wallet)
+                    {
+                        return Err(protocol_error("approval belongs to another wallet"));
+                    }
+                    let signature = match request.crypto_suite {
+                        CryptoSuite::Secp256k1Keccak256Recoverable
+                            if request.key_ref == owner.key_ref =>
+                        {
+                            owner
+                                .signer
+                                .sign_hash_sync(&hash)
+                                .map_err(|e| protocol_error(e.to_string()))?
+                                .as_bytes()
+                                .to_vec()
+                        }
+                        CryptoSuite::Ed25519Message
+                            if owner.solana_active.load(Ordering::SeqCst)
+                                && request.key_ref == owner.accounts[1].key_ref =>
+                        {
+                            use ed25519_dalek::Signer;
+                            owner
+                                .solana_signer
+                                .sign(&payload.decode())
+                                .to_bytes()
+                                .to_vec()
+                        }
+                        _ => return Err(protocol_error("unsupported key/crypto suite")),
+                    };
                     *self.sign_count.lock() += 1;
                     Ok(MachineBrokerResponse::SigningSign(SigningResult {
                         operation_id: request.operation_id,
                         operation_digest: request.operation_digest,
                         signatures: vec![NormalizedSignature {
                             crypto_suite: request.crypto_suite,
-                            bytes: Base64UrlBytes::from_bytes(&signature.as_bytes()),
+                            bytes: Base64UrlBytes::from_bytes(&signature),
                         }],
                         signer_receipt_digest: Digest32::from_bytes([9; 32]),
                         broker_receipt_digest: Digest32::from_bytes([10; 32]),
@@ -250,9 +653,7 @@ impl MachineBrokerService for GymBrokerFixture {
                 }
                 // Unlike the bloom-it fixture, an unexpected request must not
                 // panic: a panic inside a worker would take down the pool.
-                other => Err(protocol_error(format!(
-                    "unsupported broker request in gym: {other:?}"
-                ))),
+                _ => Err(protocol_error("unsupported broker request in gym")),
             }
         })
     }
@@ -261,25 +662,103 @@ impl MachineBrokerService for GymBrokerFixture {
 pub fn gym_broker(
     wallet: &str,
     policy: GymPolicy,
-    private_key_hex: &str,
+    test_entropy_hex: &str,
 ) -> Result<(MachineBrokerClient, Arc<GymBrokerFixture>)> {
-    let signer: alloy_signer_local::PrivateKeySigner = private_key_hex
-        .parse()
-        .map_err(|error| anyhow!("parse gym fixture key: {error}"))?;
+    // Public test entropy only. Derive both curves through the pinned Signer
+    // implementation; mnemonic/seed/private bytes never enter the VFS.
+    let entropy = alloy::primitives::hex::decode(test_entropy_hex.trim_start_matches("0x"))?;
+    let phrase = bloom_signer_derive::mnemonic_from_entropy(&entropy)?;
+    let seed = bloom_signer_derive::seed_from_mnemonic(&phrase)?;
+    let seed64: &[u8; 64] = seed.as_slice().try_into()?;
+    let evm = bloom_signer_derive::derive_evm_account(seed64, 0, 0)?;
+    let solana = bloom_signer_derive::derive_solana_account(seed64, 0)?;
+    let signer = alloy_signer_local::PrivateKeySigner::from_slice(evm.private_key.as_ref())?;
+    let account = |profile, path: String, spki: &[u8], fingerprint, key_spec, encoding, suite| {
+        DerivedAccountPublic {
+            key_ref: KeyRef {
+                backend: Token::new("local").unwrap(),
+                backend_instance: Token::new("gym").unwrap(),
+                locator: format!("{wallet}/derived/{profile:?}"),
+                key_spec,
+                public_key_fingerprint: Digest32::from_bytes(fingerprint),
+                derivation: Some(DerivationRef::Bip39Multicurve {
+                    wallet_seed_ref: Token::new("gym-test-seed").unwrap(),
+                    profile,
+                    path: path.clone(),
+                }),
+            },
+            wallet_seed_profile: WalletSeedProfile::Bip39MulticurveV1,
+            derivation_profile: profile,
+            path,
+            canonical_public_key: Base64UrlBytes::from_bytes(spki),
+            public_key_encoding: encoding,
+            public_key_fingerprint: Digest32::from_bytes(fingerprint),
+            supported_crypto_suites: vec![suite],
+            chain_projections: vec![],
+            lifecycle: AccountLifecycleState::Active,
+        }
+    };
+    let mut accounts = vec![
+        account(
+            DerivationProfile::Bip44EvmSecp256k1V1,
+            evm.path,
+            &evm.spki_der,
+            evm.fingerprint,
+            KeySpec::Secp256k1,
+            PublicKeyEncoding::Secp256k1SpkiDer,
+            CryptoSuite::Secp256k1Keccak256Recoverable,
+        ),
+        account(
+            DerivationProfile::Bip44SolanaSlip10Ed25519V1,
+            solana.path,
+            &solana.spki_der,
+            solana.fingerprint,
+            KeySpec::Ed25519,
+            PublicKeyEncoding::Ed25519SpkiDer,
+            CryptoSuite::Ed25519Message,
+        ),
+    ];
+    for (index, account) in accounts.iter_mut().enumerate() {
+        let (family, caip2, address, encoding) = if index == 0 {
+            (
+                "evm",
+                "eip155:31337".to_string(),
+                format!("{:#x}", signer.address()),
+                bloom_broker_api::AddressEncoding::Hex0x,
+            )
+        } else {
+            (
+                "solana",
+                format!("solana:{}", bs58::encode([7u8; 32]).into_string()),
+                bs58::encode(&account.canonical_public_key.decode()[12..]).into_string(),
+                bloom_broker_api::AddressEncoding::Base58,
+            )
+        };
+        account
+            .chain_projections
+            .push(bloom_broker_api::ChainAccountProjection {
+                chain_family: Token::new(family).unwrap(),
+                caip10: format!("{caip2}:{address}"),
+                caip2,
+                address,
+                address_encoding: encoding,
+            });
+    }
     let fixture = Arc::new(GymBrokerFixture {
         active: AtomicBool::new(false),
         signer,
-        key_ref: KeyRef {
-            backend: Token::new("local").unwrap(),
-            backend_instance: Token::new("gym").unwrap(),
-            locator: "gym-wallet-key".into(),
-            key_spec: KeySpec::Secp256k1,
-            public_key_fingerprint: Digest32::from_bytes([6; 32]),
-            derivation: None,
-        },
+        solana_signer: ed25519_dalek::SigningKey::from_bytes(&solana.private_key),
+        key_ref: accounts[0].key_ref.clone(),
+        accounts,
+        solana_active: AtomicBool::new(true),
         wallet: wallet.to_string(),
         policy,
         sign_count: parking_lot::Mutex::new(0),
+        children: parking_lot::Mutex::new(BTreeMap::new()),
+        custody: parking_lot::Mutex::new(BTreeMap::new()),
+        approvals: parking_lot::Mutex::new(BTreeMap::new()),
+        approval_terms: parking_lot::Mutex::new(BTreeMap::new()),
+        completed_custody: parking_lot::Mutex::new(BTreeSet::new()),
     });
     let service: Arc<dyn MachineBrokerService> = fixture.clone();
     Ok((MachineBrokerClient::new(service), fixture))

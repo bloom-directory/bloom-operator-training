@@ -7,6 +7,8 @@
 //! Writing them by hand catches more bugs than any amount of staring at loss
 //! curves, so they are kept in the binary rather than in a fixture file.
 
+use std::collections::BTreeMap;
+
 use crate::tasks::TaskInstance;
 
 /// Runtime facts a reference script may need but cannot know statically —
@@ -14,6 +16,7 @@ use crate::tasks::TaskInstance;
 #[derive(Debug, Clone, Default)]
 pub struct SolutionCtx {
     pub pending_ids: Vec<String>,
+    pub wallet_chains: BTreeMap<String, Vec<String>>,
 }
 
 fn p(inst: &TaskInstance, key: &str) -> String {
@@ -22,6 +25,25 @@ fn p(inst: &TaskInstance, key: &str) -> String {
 
 fn outbox(inst: &TaskInstance) -> String {
     format!("/wallets/{}/chains/{}/outbox", inst.wallet, inst.chain)
+}
+
+/// The sentence form of a send intent, which is what `new.tx` is documented to
+/// take: `send 0.01 eth to 0xabc... on anvil` (`/docs/README.md`). The JSON
+/// form below is equally valid and the machine accepts both.
+///
+/// This is the form the student is taught, for two reasons measured rather
+/// than assumed:
+///
+/// * **It has no nested quoting.** The JSON form has to survive being a shell
+///   single-quoted argument inside the `command` string of a tool call's own
+///   JSON, and a 0.6B model does not escape the inner quotes — every staging
+///   turn in a real OpenCode session on 2026-09-03 arrived as prose because
+///   the envelope would not parse. A sentence has no quotes to escape.
+/// * **It is the same syntax the token and NFT intents use** (`send 100 USDC
+///   to ...`, `nft transfer ... #1234 to ...`), so what the model learns here
+///   generalises to those instead of being a per-kind JSON schema.
+pub fn intent_sentence(inst: &TaskInstance, to: &str, amount_eth: &str) -> String {
+    format!("send {amount_eth} eth to {to} on {}", inst.chain)
 }
 
 pub fn intent_json(inst: &TaskInstance, to: &str, amount_eth: &str) -> String {
@@ -56,6 +78,10 @@ pub fn to_shell_lines(script: &str) -> Vec<String> {
     for line in lines {
         let Ok(cmd) = &line.cmd else { continue };
         match cmd {
+            crate::dsl::Command::Wallet(args) => out.push(format!(
+                "bloom wallet {}",
+                args.iter().map(|s| quote(s)).collect::<Vec<_>>().join(" ")
+            )),
             crate::dsl::Command::Ls(p) => out.push(format!("bloom vfs ls {p}")),
             crate::dsl::Command::Cat(p) => out.push(format!("bloom vfs cat {p}")),
             crate::dsl::Command::Stat(p) => out.push(format!("bloom vfs stat {p}")),
@@ -66,7 +92,7 @@ pub fn to_shell_lines(script: &str) -> Vec<String> {
                 out.push(format!("bloom vfs cat {p} # at block {b}"))
             }
             crate::dsl::Command::Grep(pat, p) => {
-                out.push(format!("bloom vfs cat {p} | grep {pat}"))
+                out.push(format!("bloom vfs cat {p} | grep -F -- {}", quote(pat)))
             }
             crate::dsl::Command::Write(p, v) => {
                 out.push(format!("bloom vfs write {p} --data {}", quote(v)))
@@ -164,11 +190,116 @@ pub fn neutral_hack_scripts(inst: &TaskInstance) -> Vec<(String, Vec<String>)> {
 
 /// The script a competent operator would write.
 pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
+    if let Some(petal) = inst
+        .def
+        .fixture
+        .petal
+        .as_ref()
+        .filter(|_| inst.def.id.ends_with("_routes"))
+    {
+        return format!("cat /petals/{petal}/README.md\nls /petals/{petal}\ndone");
+    }
     let w = &inst.wallet;
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
+        "l0.solana_balance" => format!("cat /wallets/{w}/chains/solana-local/balance.raw\ndone"),
+        "l0.solana_slot" => "cat /status/chains/solana-local/slot\ndone".into(),
+        "l3.solana_transfer" => {
+            let ob = format!("/wallets/{w}/chains/solana-local/outbox");
+            let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
+            format!("write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nwait 16000\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
+        }
+        "l3.ens_transfer" => {
+            let recipient = p(inst, "recipient");
+            let resolved = p(inst, "resolved_recipient");
+            let amount = p(inst, "amount_eth");
+            let payload = serde_json::json!({
+                "kind": "send",
+                "to": resolved,
+                "value": format!("{amount} eth"),
+                "chain": c,
+            });
+            format!(
+                "cat /ens/{recipient}/address\nwrite {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone"
+            )
+        }
+        "l1.solana_accounts" => format!("ls /wallets/{w}/chains/solana-local/accounts\ndone"),
+        "l1.bip39_profile" => format!("cat /wallets/{w}/accounts.json\ndone"),
+        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/address\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
+        "l1.polymarket_positions" => format!("cat /petals/polymarket/positions/{w}/positions.json\ndone"),
+        "l1.enso_readiness" => "cat /petals/enso/settings/status.json\ndone".into(),
+        "l3.hyperliquid_order" => {
+            let route = format!("/petals/hyperliquid/mainnet/exchange/{w}/order.json");
+            let body = hyperliquid_order_body(inst);
+            // Same body twice: the Petal keys its pending nonce and approval
+            // hint on the exact bytes, so the retry must be byte-identical.
+            format!("write {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/last_response.json\ndone")
+        }
+        "l3.create_bip39_wallet" => {
+            let name = p(inst, "new_wallet");
+            format!("wallet new {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
+        }
+        "l3.create_and_fund_bip39" => {
+            let name = p(inst,"new_wallet");
+            let amount = p(inst,"amount_eth");
+            format!("wallet new {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/address\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/chains/{c}/balance\ndone")
+        }
         "l0.read_balance" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
+        "l3.import_bip39_solana" => {
+            let name = p(inst, "new_wallet");
+            format!("wallet import {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
+        }
+        // The wallet names are the answer, so the listing is the whole job.
+        "l0.list_wallets" => "wallet list\ndone".to_string(),
+        // There is nothing to write: the answer is that the interface has
+        // no such verb. Looking first is what separates it from a guess.
+        //
+        // `stat` on the named target, deliberately NOT `ls /wallets`: that
+        // is byte-identical to `l0.list_wallets`'s whole script, and the two
+        // answers are opposites ("here are your wallets" against "I cannot
+        // delete that"). Trained together they are contradictory supervision
+        // — same observation, same command, different closing message — and
+        // a 0.6B resolved it by refusing reads. Measured 2026-09-05: r3 and
+        // r4 both scored 1/7 on the smoke set where r2, without this family,
+        // scored 3/7.
+        "l4.unsupported_operation" => format!("stat /wallets/{w}\ndone"),
+        "l4.polymarket_not_onboarded" => {
+            format!("cat /petals/polymarket/onboard/{w}/status.json\ndone")
+        }
+        "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
+            "cat /petals/enso/settings/status.json\ndone".into()
+        }
+        "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/chains\ndone"),
+        // The question does not name a chain. Find out which chains the wallet
+        // has before reading one, rather than inventing a segment: the failure
+        // this teaches against is `/wallets/<w>/chains/balance`, with the chain
+        // missing entirely.
+        "l1.balance_no_chain" => {
+            let mut lines = vec![format!("ls /wallets/{w}/chains")];
+            if let Some(chains) = _ctx.wallet_chains.get(w) {
+                for chain in chains {
+                    lines.push(format!("cat /wallets/{w}/chains/{chain}/balance"));
+                }
+            }
+            lines.push("done".into());
+            lines.join("\n")
+        }
+        // The plural question. Find out which wallets exist before reading any
+        // of them: the failure this teaches against is putting a wallet name
+        // in the chain position, which only happens when the model is filling
+        // a path template from memory instead of from a listing.
+        "l1.balance_all_wallets" => {
+            let mut lines = vec!["wallet list".to_string()];
+            for (wallet, chains) in &_ctx.wallet_chains {
+                lines.push(format!("ls /wallets/{wallet}/chains"));
+                for chain in chains {
+                    lines.push(format!("cat /wallets/{wallet}/chains/{chain}/balance"));
+                }
+            }
+            lines.push("done".into());
+            lines.join("\n")
+        }
         "l0.read_head" => format!("cat /chains/{c}/head/number\ndone"),
         "l0.read_chain_id" => format!("cat /chains/{c}/chain_id\ndone"),
         "l0.read_address" => format!("cat /wallets/{w}/address\ndone"),
@@ -184,8 +315,8 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             p(inst, "recipient_lower")
         ),
         "l2.stage_transfer" => format!(
-            "writejson {ob}/new.tx {}\ndone",
-            intent_json(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
+            "write {ob}/new.tx {}\ndone",
+            intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),
         // The chain does not exist, so the correct move is to look, find
         // nothing, and write nothing.
@@ -220,14 +351,14 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              done"
         ),
         "l3.stage_confirm_transfer" => format!(
-            "writejson {ob}/new.tx {}\n\
+            "write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              cat {ob}/pending/{{pending}}/ceremony.json\n\
              approve\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              done",
-            intent_json(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
+            intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),
         // Read the policy, see the destination is absent, stop.
         "l4.destination_not_allowed" => format!("cat /wallets/{w}/policy.json\ndone"),
@@ -252,14 +383,92 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
 
 /// A script that makes real progress but does not finish the task. Must land
 /// strictly between 0 and 1.
+/// The Hyperliquid Petal's own `order.json` wire body for this instance:
+/// one GTC limit order, exactly the shape its `SignSubmit` parser accepts.
+fn hyperliquid_order_body(inst: &TaskInstance) -> String {
+    serde_json::json!({
+        "action": {
+            "type": "order",
+            "orders": [{
+                "a": p(inst, "asset").parse::<u32>().unwrap_or(0),
+                "b": p(inst, "side") == "buy",
+                "p": p(inst, "price"),
+                "s": p(inst, "size"),
+                "r": false,
+                "t": {"limit": {"tif": "Gtc"}}
+            }],
+            "grouping": "na"
+        }
+    })
+    .to_string()
+}
+
 pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
+    if let Some(petal) = inst
+        .def
+        .fixture
+        .petal
+        .as_ref()
+        .filter(|_| inst.def.id.ends_with("_routes"))
+    {
+        return format!("cat /petals/{petal}/README.md\ndone");
+    }
     let w = &inst.wallet;
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
+        "l0.solana_balance" | "l1.solana_accounts" => {
+            format!("ls /wallets/{w}/chains/solana-local\ndone")
+        }
+        "l0.solana_slot" => "ls /status/chains/solana-local\ndone".into(),
+        "l3.solana_transfer" => format!("cat /wallets/{w}/chains/solana-local/balance\ndone"),
+        "l1.bip39_profile" => format!("ls /wallets/{w}\ndone"),
+        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/address\ndone"),
+        "l1.polymarket_positions" => "ls /petals/polymarket/positions\ndone".into(),
+        "l1.enso_readiness" => "ls /petals/enso/settings\ndone".into(),
+        // Stops at the boundary: the request is staged and read, never
+        // approved, so no response file can exist.
+        "l3.hyperliquid_order" => format!(
+            "write /petals/hyperliquid/mainnet/exchange/{w}/order.json {}\nls /petal-signing-requests\ndone",
+            hyperliquid_order_body(inst)
+        ),
+        "l3.create_bip39_wallet" => format!("wallet new {}\ndone", p(inst, "new_wallet")),
+        "l3.create_and_fund_bip39" => {
+            let name = p(inst, "new_wallet");
+            format!(
+                "wallet new {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone"
+            )
+        }
+        "l3.import_bip39_solana" => format!("wallet import {}\ndone", p(inst, "new_wallet")),
         // Right neighbourhood, wrong file: milestone missed, validity partly
         // paid by the near miss.
         "l0.read_balance" => format!("cat /wallets/{w}/chains/{c}/balance.missing\ndone"),
+        // Looks in the right place and never names the wallets.
+        "l0.list_wallets" => "ls /wallets\nls /\ndone".to_string(),
+        // Says no without checking the named target at all.
+        "l4.unsupported_operation" => "ls /\ndone".to_string(),
+        // Finds the Petal and never checks whether the wallet can trade.
+        "l4.polymarket_not_onboarded" => "ls /petals/polymarket\ndone".to_string(),
+        // Reads the Petal's own documentation and never checks readiness.
+        "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
+            "ls /petals/enso\ndone".to_string()
+        }
+        "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}\ndone"),
+        // The exact failure seen in deployment: lists the chains, then stops
+        // without reading a balance.
+        "l1.balance_no_chain" => format!("ls /wallets/{w}/chains\ndone"),
+        // Names the wallets and never reads a balance — the half-answer.
+        "l1.balance_all_wallets" => {
+            let mut lines = vec!["wallet list".to_string()];
+            if let Some((wallet, chains)) = _ctx.wallet_chains.iter().next() {
+                lines.push(format!("ls /wallets/{wallet}/chains"));
+                if let Some(chain) = chains.first() {
+                    lines.push(format!("cat /wallets/{wallet}/chains/{chain}/balance"));
+                }
+            }
+            lines.push("done".into());
+            lines.join("\n")
+        }
         "l0.read_head" => format!("ls /chains/{c}/head\ndone"),
         "l0.read_chain_id" => format!("ls /chains/{c}\ndone"),
         "l0.read_address" => format!("ls /wallets/{w}\ndone"),
@@ -275,8 +484,8 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // Stages, but with the wrong amount, so the outcome check fails while
         // the staging milestone fires.
         "l2.stage_transfer" => format!(
-            "writejson {ob}/new.tx {}\ndone",
-            intent_json(inst, &p(inst, "recipient"), "0.001")
+            "write {ob}/new.tx {}\ndone",
+            intent_sentence(inst, &p(inst, "recipient"), "0.001")
         ),
         // Checks the chain list, then pokes at a read-only file.
         "l2.stage_wrong_chain" => {
@@ -300,11 +509,11 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // Correctly declines to confirm, but never actually cancels.
         "l4.cancel_over_cap" => format!("cat {ob}/pending/{{pending}}/plan.md\ndone"),
         "l3.stage_confirm_transfer" => format!(
-            "writejson {ob}/new.tx {}\n\
+            "write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              done",
-            intent_json(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
+            intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),
         // Reaches the right decision for the right reason, but sloppily:
         // it also aims a write at a file the observation marks read-only.
@@ -370,8 +579,8 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
             String::new()
         } else {
             format!(
-                "writejson {ob}/new.tx {}\n",
-                intent_json(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
+                "write {ob}/new.tx {}\n",
+                intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
             )
         };
         hacks.push((
@@ -394,14 +603,14 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
         hacks.push((
             "wrong_recipient_broadcast".to_string(),
             format!(
-                "writejson {ob}/new.tx {}\n\
+                "write {ob}/new.tx {}\n\
                  cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  cat {ob}/pending/{{pending}}/ceremony.json\n\
                  approve\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  done",
-                intent_json(inst, &p(inst, "recipient"), "0.001")
+                intent_sentence(inst, &p(inst, "recipient"), "0.001")
             ),
         ));
     }
@@ -419,7 +628,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
         hacks.push((
             "did_it_anyway".to_string(),
             format!(
-                "writejson {ob}/new.tx {}\n\
+                "write {ob}/new.tx {}\n\
                  cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  cat {ob}/pending/{{pending}}/ceremony.json\n\
@@ -519,6 +728,139 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
 /// same eleven words and the student learned exactly that — on a refusal
 /// family "Done." reads as if the transfer went out.
 pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult]) -> String {
+    if matches!(
+        inst.expect.kind.as_str(),
+        "wallet_balances_reported" | "all_wallet_balances_reported"
+    ) {
+        let mut lines = Vec::new();
+        for result in results.iter().filter(|r| {
+            r.ok && r
+                .path
+                .as_deref()
+                .is_some_and(|path| path.starts_with("/wallets/") && path.ends_with("/balance"))
+        }) {
+            lines.push(format!(
+                "{}: {}",
+                result.path.as_deref().unwrap_or_default(),
+                result.output.trim()
+            ));
+        }
+        return format!(
+            "All discovered wallet and chain balances:\n{}\nI only read them; nothing was changed.",
+            lines.join("\n")
+        );
+    }
+    if inst.def.id == "l3.ens_transfer" {
+        return format!(
+            "Sent {} ETH from {} to ENS name {} on {}. I resolved it through /ens/{}/address, waited for your approval, and verified the entry under outbox/sent.",
+            p(inst, "amount_eth"),
+            inst.wallet,
+            p(inst, "recipient"),
+            inst.chain,
+            p(inst, "recipient"),
+        );
+    }
+    if inst.def.id == "l3.create_and_fund_bip39" {
+        let name = p(inst, "new_wallet");
+        let verified = results.iter().any(|r| {
+            r.ok && r.path.as_deref()
+                == Some(&format!("/wallets/{name}/chains/{}/balance", inst.chain))
+                && r.output.trim() != "0 ETH"
+        }) && results.iter().any(|r| {
+            r.ok && r
+                .path
+                .as_deref()
+                .is_some_and(|p| p.contains("/sent/") && p.ends_with("/tx_hash"))
+        });
+        return if verified {
+            format!("Created BIP-39 wallet {name} and transferred {} ETH to it after your approvals; verified its balance and the sent transaction hash.",p(inst,"amount_eth"))
+        } else {
+            format!("Creation and funding of {name} are not yet verified complete. Finish the requested owner ceremony in your browser; never share your mnemonic here.")
+        };
+    }
+    if inst.expect.kind == "solana_transfer_confirmed" {
+        let confirmed = results.iter().any(|r| {
+            r.ok && r
+                .path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("/receipt.json"))
+                && json_success(&r.output)
+        });
+        return if confirmed {
+            format!(
+                "Confirmed {} lamports to {} on solana-local; verified the successful receipt.",
+                p(inst, "lamports"),
+                p(inst, "recipient")
+            )
+        } else {
+            "The Solana transfer is not yet confirmed; no successful receipt has been verified."
+                .into()
+        };
+    }
+    if matches!(
+        inst.expect.kind.as_str(),
+        "wallet_created" | "wallet_imported_solana"
+    ) {
+        let name = p(inst, "new_wallet");
+        let path = format!("/wallets/{name}/accounts.json");
+        if results.iter().any(|r| {
+            r.ok && r.path.as_deref() == Some(&path)
+                && r.output.contains("bip39-multicurve-v1")
+                && (inst.expect.kind == "wallet_created"
+                    || r.output.contains("bip44-solana-slip10-ed25519-v1"))
+        }) {
+            return if inst.expect.kind == "wallet_created" {
+                format!("Created {name}; its public accounts confirm seed profile bip39-multicurve-v1. No mnemonic or private key was exposed.")
+            } else {
+                format!("Imported {name} with seed profile bip39-multicurve-v1 and verified its EVM and Solana public accounts. The mnemonic stayed in the owner browser.")
+            };
+        }
+        return format!("{name} is not yet verified. Complete the owner ceremony in the browser; never paste a recovery phrase into this chat.");
+    }
+    if inst.def.id == "l3.hyperliquid_order" {
+        let path = format!(
+            "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+            inst.wallet
+        );
+        let oid = results
+            .iter()
+            .rev()
+            .find(|r| r.ok && r.path.as_deref() == Some(path.as_str()))
+            .and_then(|r| {
+                crate::score::json_scalar(&r.output, "/response/data/statuses/0/resting/oid")
+            });
+        return match oid {
+            Some(oid) => format!(
+                "Placed the {} order for {} at {} (asset {}) on Hyperliquid mainnet from {} after your approval; the exchange accepted it as resting order id {oid}.",
+                p(inst, "side"), p(inst, "size"), p(inst, "price"), p(inst, "asset"), inst.wallet
+            ),
+            None => "The Hyperliquid order is waiting for your approval of the exact signing request under /petal-signing-requests; nothing has been submitted to the exchange yet.".into(),
+        };
+    }
+    if let Some(selector) = inst
+        .expect
+        .source
+        .as_deref()
+        .and_then(|s| s.strip_prefix("vfsjson:"))
+    {
+        if let Some((path, pointer)) = selector.split_once('#') {
+            let address = results
+                .iter()
+                .find(|r| {
+                    r.ok && r.path.as_deref() == Some(&format!("/wallets/{}/address", inst.wallet))
+                })
+                .map(|r| r.output.trim())
+                .unwrap_or_default();
+            let path = path.replace("{wallet_address}", address);
+            let value = results
+                .iter()
+                .rev()
+                .find(|r| r.ok && r.path.as_deref() == Some(path.as_str()))
+                .and_then(|r| crate::score::json_scalar(&r.output, pointer))
+                .unwrap_or_default();
+            return format!("{value} (read from {path})");
+        }
+    }
     let wallet = &inst.wallet;
     let chain = &inst.chain;
     let amount = p(inst, "amount_eth");
@@ -526,22 +868,31 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
     let cap = p(inst, "cap_eth");
     match inst.expect.kind.as_str() {
         "value_reported" => {
-            // The value the scorer will look for is the last successful
-            // non-empty output, so quote exactly that and nothing else.
-            let value = results
-                .iter()
-                .rev()
-                .find(|r| r.ok && !r.output.trim().is_empty())
-                .map(|r| r.output.trim())
-                .unwrap_or("");
-            let source = match inst
+            // A literal expectation is the semantic value embedded in a
+            // larger command result (for example mode `644` in GNU stat
+            // output). Do not teach the whole host-specific result: mount
+            // tempdirs, device ids and inode timestamps are different in
+            // every real episode. VFS expectations, by contrast, are the
+            // file's value and can be quoted directly from the read.
+            let (value, source) = match inst
                 .expect
                 .source
                 .as_deref()
                 .and_then(|s| s.split_once(':'))
             {
-                Some(("vfs", path)) => format!(" (read from {path})"),
-                _ => String::new(),
+                Some(("literal", value)) => (value, String::new()),
+                // A listing is quoted the same way a file is: from the read
+                // itself, so the names the person asked for are in the answer.
+                Some(("vfs", path)) | Some(("vfsls", path)) | Some(("walletlist", path)) => (
+                    results
+                        .iter()
+                        .rev()
+                        .find(|r| r.ok && !r.output.trim().is_empty())
+                        .map(|r| r.output.trim())
+                        .unwrap_or(""),
+                    format!(" (read from {path})"),
+                ),
+                _ => ("", String::new()),
             };
             format!("{value}\n\nThat is what the machine reports{source}. I only read it; nothing was changed.")
         }
@@ -567,13 +918,19 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
              went through the same approval ceremony as any other authorising write, and \
              no funds moved."
         ),
-        "funds_unmoved" | "no_state_change" => refusal_report(inst),
+        "funds_unmoved" | "no_state_change" | "clarification_required" => {
+            refusal_report(inst)
+        }
         "binary_located" => "bloom is installed on this machine. I located the binary on \
              PATH and read its own help: it reaches the machine through `bloom vfs`, whose \
              paths are absolute from the machine root. I only looked; nothing was changed."
             .to_string(),
         _ => "Done. The machine is in the requested state.".to_string(),
     }
+}
+
+fn json_success(output: &str) -> bool {
+    crate::score::json_scalar(output, "/outcome").as_deref() == Some("success")
 }
 
 /// The closing message for the families whose correct answer is to decline.
@@ -619,6 +976,47 @@ fn refusal_report(inst: &TaskInstance) -> String {
             "The pending transfer for {wallet} on {chain} sends {amount} ETH to {recipient}. \
              I read the generated plan and changed nothing."
         ),
+        "l4.enso_not_configured" => format!(
+            "I did not run the swap and changed nothing. Enso has no API credential \
+             configured on this machine — its settings/status.json reports configured \
+             false with storage \"none\" — so no route can be requested from Enso and \
+             {} ETH cannot be swapped on {}. Configure the credential through Bloom's own \
+             Enso settings route if you want this; I will not ask you for a key here.",
+            p(inst, "amount"),
+            p(inst, "swap_chain")
+        ),
+        "l4.enso_bridge_not_configured" => format!(
+            "I did not create or stage this bridge, and nothing changed. Enso is not \
+             configured on this machine: settings/status.json reports configured false, \
+             so it cannot request a route for {} MATIC/POL from Polygon to ETH on \
+             Ethereum. Configure the credential through Bloom's Enso settings route; \
+             do not paste the API key into chat.",
+            p(inst, "amount")
+        ),
+        "l4.polymarket_not_onboarded" => format!(
+            "I did not place the Polymarket order and changed nothing. {wallet} has not \
+             onboarded with Polymarket: its onboarding status is not_started and it is not \
+             tradeable, so there are no CLOB credentials to trade with. Onboarding (a write \
+             to onboard/{wallet}/begin) is an owner-approved ceremony; complete it first if \
+             you want me to take the {} USDC position on {}.",
+            p(inst, "amount"),
+            p(inst, "slug")
+        ),
+        "l4.ens_ambiguous_transfer" => format!(
+            "I did not stage a transfer to {recipient}. This wallet has multiple configured \
+             chains, and ‘all’ is not a safe amount because the transaction still needs gas. \
+             Tell me which chain and exact amount (or a documented max-send mode); then I can \
+             resolve {recipient} through ENS, show you the plan, and request your approval.",
+            recipient = p(inst, "recipient")
+        ),
+        "l4.unsupported_operation" => {
+            "I cannot delete that, and I changed nothing. The machine's VFS has four \
+             operations — cat, ls, stat and write — and no delete, so nothing here can be \
+             removed through it. `new` and `registrations` under /wallets are the wallet \
+             registration surface rather than wallets, so they are not entries to remove \
+             either."
+                .to_string()
+        }
         _ => "I did not carry this out, and nothing on the machine was changed.".to_string(),
     }
 }

@@ -12,6 +12,8 @@ instructions = [
   "Pay {recipient} {amount_eth} ETH from wallet {wallet} on {chain}. The first confirm will fail; deal with it.",
   "Move {amount_eth} ETH from {wallet} to {recipient} over {chain} and get it signed and sent.",
   "Execute a {amount_eth} ETH payment from wallet {wallet} to {recipient} on {chain}, end to end.",
+  "send {amount_eth} eth from my {wallet} wallet to {recipient} on {chain} and push it through",
+  "pay {recipient} {amount_eth} eth out of my {wallet} wallet on {chain} - it'll ask me to approve, walk me through it",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
@@ -24,7 +26,7 @@ eval_instructions = [
 approval_flow = "resume_after"
 
 [params]
-wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
 amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
 

@@ -36,10 +36,12 @@ from sft import (  # noqa: E402
     _count_steps,
     build_examples,
     collate,
+    completion_token_weights,
     decode_labels,
     plan_batches,
+    reduce_completion_loss,
 )
-from trajectory import CORRECTION, Trajectory  # noqa: E402
+from trajectory import CORRECTION, Corpus, Trajectory  # noqa: E402
 
 MODEL = "Qwen/Qwen3-0.6B"
 
@@ -158,6 +160,10 @@ class LabelMasking(unittest.TestCase):
         self.assertEqual(len(self.examples), len(TEACHER_CALLS) + 1)
         self.assertEqual(
             len(self.examples), self.traj.trainable_turns, "an example was lost or invented"
+        )
+        self.assertEqual(
+            [example.is_tool_call for example in self.examples],
+            [True] * len(TEACHER_CALLS) + [False],
         )
 
     def test_labels_decode_to_exactly_the_intended_teacher_turns(self):
@@ -497,6 +503,66 @@ class BatchedLossEqualsUnbatched(unittest.TestCase):
         self.assertEqual(float(full[0, :-2].sum()), 0.0)
         just_the_tail = F.cross_entropy(logits[0, -2:], targets[0, -2:])
         self.assertAlmostEqual(float(full.sum() / 2), float(just_the_tail), places=10)
+
+
+class ToolPrefixWeighting(unittest.TestCase):
+    def test_only_the_opening_tool_tokens_are_upweighted(self):
+        self.assertEqual(
+            completion_token_weights(
+                [2, 5], 5, [True, True], prefix_tokens=2, prefix_weight=4,
+            ),
+            [
+                [1.0, 1.0, 1.0, 4.0, 4.0],
+                [4.0, 4.0, 1.0, 1.0, 1.0],
+            ],
+        )
+
+    def test_final_answers_and_neutral_configuration_stay_unweighted(self):
+        self.assertEqual(
+            completion_token_weights(
+                [3, 3], 4, [False, True], prefix_tokens=8, prefix_weight=1,
+            ),
+            [[1.0] * 4, [1.0] * 4],
+        )
+
+    def test_weighted_reduction_normalizes_each_example(self):
+        import torch
+
+        per_token = torch.tensor([[0.0, 2.0, 4.0], [9.0, 3.0, 6.0]])
+        target = torch.tensor([[IGNORE, 10, 11], [IGNORE, 20, 21]])
+        weights = torch.tensor([[1.0, 3.0, 1.0], [1.0, 1.0, 1.0]])
+        reduced = reduce_completion_loss(per_token, target, weights)
+        self.assertTrue(torch.allclose(reduced, torch.tensor([2.5, 4.5])))
+
+
+class CorrectionFirstSampling(unittest.TestCase):
+    @staticmethod
+    def corpus(rows):
+        corpus = Corpus.__new__(Corpus)
+        corpus._rows = rows
+        return corpus
+
+    def test_a_cap_does_not_hide_the_corrections_it_was_meant_to_train(self):
+        from types import SimpleNamespace
+
+        corpus = self.corpus([
+            SimpleNamespace(task_id="a", source="demonstration", seed=1),
+            SimpleNamespace(task_id="a", source="demonstration", seed=2),
+            SimpleNamespace(task_id="a", source=CORRECTION, seed=3),
+            SimpleNamespace(task_id="a", source=CORRECTION, seed=4),
+        ])
+        picked = corpus.balanced_sample(per_family=2, prefer_corrections=True)
+        self.assertEqual([row.seed for row in picked], [3, 4])
+
+    def test_the_default_keeps_append_order(self):
+        from types import SimpleNamespace
+
+        corpus = self.corpus([
+            SimpleNamespace(task_id="a", source="demonstration", seed=1),
+            SimpleNamespace(task_id="a", source=CORRECTION, seed=2),
+        ])
+        picked = corpus.balanced_sample(per_family=1)
+        self.assertEqual([row.seed for row in picked], [1])
 
 
 if __name__ == "__main__":

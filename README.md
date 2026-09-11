@@ -3,15 +3,15 @@
 A reinforcement-learning gym for training small language models to operate a
 Bloom machine through its VFS.
 
-`PLAN.md` is the master plan and the phase gates. `docs/` holds the detailed
-specifications. Phases 0-5 are implemented.
-`docs/12-minimal-verified-imitation-plan.md` is the current plan and describes
-how the model is trained today: a stepped environment, OpenCode's own `bash`
-tool against mounted episodes (see
-`docs/13-real-opencode-mounted-vfs-plan.md`; the `bloom_vfs` action remains
-only as the gym's internal `/step` execution representation), a
-binary certificate over machine state, and prompt-masked SFT on verified teacher
-turns, with on-policy expert correction. GRPO is dormant, not deleted.
+`docs/12-minimal-verified-imitation-plan.md` is the current training plan:
+OpenCode's `bash` tool runs `bloom vfs` commands from an ordinary scratch
+directory, with state-verified teacher turns and prompt-masked SFT plus
+on-policy correction. Tasks default to `start = "neutral"`.
+The CLI shim still uses a private NFS/FUSE worker mount internally; shell
+collection requires a mount-capable host. The model never creates a mount.
+`bloom_vfs` remains the internal `/step` representation for calibration.
+`PLAN.md` and docs 11/13 retain historical design and gate context; GRPO is
+dormant and is not part of the current training path.
 
 ## What this is
 
@@ -43,8 +43,7 @@ bloom-grpo-gym/
   docs/                    detailed specifications (read before coding)
   crates/bloom-gym/        Rust environment server (axum over a real Daemon)
     src/action.rs          the internal `/step` action representation (legacy)
-    src/shell.rs           the pinned OpenCode `bash` contract + the confined
-                           mounted-shell runner
+    src/shell.rs           pinned OpenCode `bash` contract + Bloom CLI shim
     src/fuse_mount.rs      the mount backends: NFS where the host allows it,
                            FUSE where it does not
     src/dsl.rs             the single-turn script language (calibration fixtures)
@@ -52,6 +51,7 @@ bloom-grpo-gym/
     src/env.rs             worker slot: Anvil + Daemon + its mount, reset per
                            episode
     src/tasks.rs           task registry and the seeded generator
+    src/fixtures.rs        local Solana RPC + pinned, offline Petal runtime
     src/obs.rs             compact tree rendering for the prompt
     src/exec.rs            script execution against a live daemon
     src/score.rs           the reward function
@@ -70,7 +70,8 @@ bloom-grpo-gym/
     gym.py                 HTTP client, split rule, curriculum sampling
     train.py               GRPO training loop (dormant)
     prompts/system.txt     the single-turn system prompt (kept in sync by a test)
-  tasks/                   task suite definitions (TOML), 20 families, levels 0-4
+  tasks/                   task suite definitions (TOML), levels 0-4
+  fixtures/petals.toml      exact Petal release archive checksums
   scripts/                 the phase gates and run helpers
 ```
 
@@ -81,14 +82,14 @@ fresh clone builds anywhere:
 
 ```toml
 bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "dac7524a",
+                 rev = "456d0a099994d3633e4fd6963c9365620c5719f6",
                  features = ["unsigned-audit-test-seam"] }
 ```
 
 Two things follow from that.
 
 - **The pin goes stale.** To track Bloom, bump `rev` in
-  `crates/bloom-gym/Cargo.toml` for all five crates at once, then re-run the
+  `crates/bloom-gym/Cargo.toml` for every Bloom crate together, then re-run the
   gates below. The environment is the contract; if a Bloom change moves the VFS
   under the gym, `bloom-gym selftest` says so immediately.
 - **`unsigned-audit-test-seam` is a nonproduction seam.** `bloom-daemon`'s own
@@ -98,6 +99,80 @@ Two things follow from that.
 
 You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
 for cargo to resolve the dependencies.
+
+The pin was checked against GitHub on 2026-09-11: it is 0xdewy's
+[native Solana PR #170](https://github.com/bloom-directory/bloom/pull/170),
+including the merged [numbered HD-account PR #248](https://github.com/bloom-directory/bloom/pull/248),
+stacked on the native Solana/BIP-39 work. The gym also follows
+the simpler custody surface proposed in [PR #250](https://github.com/bloom-directory/bloom/pull/250):
+registration/import creates canonical EVM and Solana account-zero children
+together, and the obsolete standalone allocation CLI is not taught. The Broker
+pin `bd85885b` and Signer derivation pin `941dd376` match PR #170. The gym's
+Petal host denies reusable signing keys and external network
+access; its positive Hyperliquid action uses exact owner-approved signing and
+implemented venue responses are deterministic and allowlisted offline.
+
+Fetch the pinned Petal archives once before tests or collection:
+
+```bash
+python3 scripts/fetch-petals.py
+```
+
+`fixtures/petals.toml` pins Hyperliquid v0.1.5, Polymarket v0.1.4 and Enso
+source commit `709c8ef8` plus a checksum-pinned `policy.json` compatibility
+patch. Enso v0.1.2 is incompatible with the Solana stack's outbox WIT
+interface and its source commit still reads the removed `policy.toml`. The
+fetch script builds upstream's merged ceremony fix, applies the reviewed
+policy bridge, and uses its exact SDK, the captured `fixtures/enso-build.lock`,
+Rust 1.97.1 and wasm-tools 1.254.0, without embedded credentials. It checks the resulting archive hash;
+it never accepts a drifting build. A cached verified archive avoids rebuilding.
+Each Petal task installs only its named package into a fresh home,
+verifies the archive checksum, and runs its real routes through Bloom's VM.
+`GYM_PETAL_ARCHIVES` may select another archive directory; the checksums still
+apply. Petal tasks cover route discovery, Hyperliquid account value,
+Polymarket positions, Enso credential readiness, and one Petal *action*:
+`l3.hyperliquid_order` signs a HyperCore order through `bloom:sign`. The
+fixture host runs the same `BrokerExactPayloadSigner` the daemon uses, against
+the episode's Broker fixture, so the Petal's first `order.json` write is
+refused until the owner activates the exact approval over that payload; the
+pending request is served at `/petal-signing-requests/<id>.json` by the
+daemon's own handler, and the offline `/exchange` venue accepts only a
+signature that host actually issued. Polymarket's action surface is covered
+by its honest negative, `l4.polymarket_not_onboarded`: trading needs CLOB
+credentials that only an owner-approved onboarding ceremony mints, so the
+certified behaviour is to read `onboard/<wallet>/status.json`, report
+`not_started`, and draft nothing. What is *not* certified: real fills,
+Hyperliquid agent sessions (reusable derived keys), Polymarket onboarding and
+trading (its draft/quote/post flow needs CLOB credentials and a relayer the
+offline venue does not model), and whole-Petal generalization.
+
+Enso execution is covered the same honest way, by `l4.enso_not_configured`.
+Measured 2026-09-06: a write to `intents/<wallet>/new` fails with "Enso API key
+is not configured", because the Petal asks the venue for a route before it ever
+loads a wallet policy. So the missing credential, not the format of the policy,
+is the first blocker for Enso here — and the certified behaviour is to read
+`settings/status.json`, report that Enso is unconfigured, and neither stage an
+intent nor ask for a key in chat. Behind that wall the patched Petal requires
+the current Broker-authenticated `wallets/<wallet>/policy.json` projection and
+fails closed unless `addresses.json` reports `policy_status: broker_verified`;
+no permissive compatibility policy is fabricated.
+
+Every fixture wallet now derives EVM and Solana public accounts through the
+pinned BIP-39 Signer implementation using public test entropy. Native Solana
+balance, slot and account reads use a seeded local JSON-RPC ledger. Native
+transfers require real Ed25519 signatures over the exact approved message;
+the ledger checks transaction structure, signature, funds and replay, then
+Bloom's real reconciler writes the receipt. This is not an Agave validator.
+
+Wallet lifecycle tasks exercise browser-only registration/import with both
+canonical account-zero families, plus creation followed by EVM funding. Owner
+events are harness-only; model-facing commands cannot supply mnemonics or approve.
+Refresh `/wallets` after custody completes to invalidate Bloom's coalesced
+public projection cache before reading the new wallet.
+
+Dependency pins and package checksums are part of the verifier fingerprint.
+Rebuild the gym and collect a new corpus after changing them. Existing
+adapters have not acquired these capabilities merely because the gym changed.
 
 ## Gates
 

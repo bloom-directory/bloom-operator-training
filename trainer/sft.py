@@ -43,11 +43,18 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+# Long corrected trajectories vary by thousands of tokens. Without expandable
+# CUDA segments, PyTorch can reserve hundreds of MiB in blocks the next deep
+# turn cannot reuse; the measured 6,773-token turn then OOMs with 439 MiB
+# reserved but unallocated. This must be set before ``torch`` is first imported.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -114,14 +121,31 @@ def select_dtype(requested: str = "auto"):
         if requested not in named:
             raise SystemExit(f"unknown --dtype {requested}; pick one of {sorted(named)}")
         if requested == "bfloat16" and torch.cuda.is_available() \
-                and not torch.cuda.is_bf16_supported():
+                and not _native_bf16():
             raise SystemExit("this GPU has no bf16; pick float32 or float16")
         return named[requested]
     return (
         torch.bfloat16
-        if torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+        if torch.cuda.is_available() and _native_bf16()
         else torch.float32
     )
+
+
+def _native_bf16() -> bool:
+    """bf16 the hardware runs, not bf16 torch can emulate.
+
+    `is_bf16_supported()` answers True on a Turing card (measured 2026-09-06,
+    torch 2.4.1, sm_75) because it counts emulation. Emulated bf16 trains,
+    but SDPA has no memory-efficient kernel for it below Ampere, so attention
+    falls back to the O(n^2) math path and a 6k-token ceremony turn OOMs a
+    6 GB card in the backward pass. fp32 keeps the efficient kernel.
+    """
+    import torch
+
+    try:
+        return torch.cuda.is_bf16_supported(including_emulation=False)
+    except TypeError:  # older torch: no emulation to exclude
+        return torch.cuda.is_bf16_supported()
 
 
 def check_vram(need_mib: int) -> None:
@@ -139,7 +163,8 @@ def check_vram(need_mib: int) -> None:
         )
 
 
-def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True):
+def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
+                resume_adapter: str | None = None):
     """Wrap a base model in the project's LoRA configuration and make it
     trainable on a small card.
 
@@ -151,20 +176,36 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True):
     default here stays on, and `train` reports peak VRAM either way so the
     5,000 MiB budget in `docs/09` is checked rather than assumed.
     """
-    from peft import LoraConfig, get_peft_model
+    from peft import LoraConfig, PeftModel, get_peft_model
 
-    model = get_peft_model(
-        model,
-        LoraConfig(
-            r=lora_r,
-            lora_alpha=2 * lora_r,
-            lora_dropout=0.05,
-            bias="none",
-            task_type="CAUSAL_LM",
-            target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                            "gate_proj", "up_proj", "down_proj"],
-        ),
-    )
+    if resume_adapter:
+        # Continue an existing adapter rather than starting a fresh one.
+        #
+        # A 0.6B needs roughly two passes over this corpus before it produces
+        # the right command shapes: measured 2026-09-05, one epoch ends at
+        # loss 0.189 and answers read questions with refusal templates, while
+        # the same data to 0.0017 does not. Restarting from the base model to
+        # get that second pass costs the first pass again — nearly four hours
+        # — which is too slow to iterate against a smoke test. Resuming pays
+        # only for the epoch actually being added.
+        #
+        # `is_trainable` is the whole point: without it PEFT loads the adapter
+        # in inference mode, every LoRA weight arrives frozen, and the run
+        # burns an epoch changing nothing.
+        model = PeftModel.from_pretrained(model, resume_adapter, is_trainable=True)
+    else:
+        model = get_peft_model(
+            model,
+            LoraConfig(
+                r=lora_r,
+                lora_alpha=2 * lora_r,
+                lora_dropout=0.05,
+                bias="none",
+                task_type="CAUSAL_LM",
+                target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                                "gate_proj", "up_proj", "down_proj"],
+            ),
+        )
     model.print_trainable_parameters()
     if gradient_checkpointing:
         model.gradient_checkpointing_enable()
@@ -180,6 +221,7 @@ class Example:
     turn: int
     input_ids: list[int]
     labels: list[int]
+    is_tool_call: bool = False
 
     @property
     def n_label_tokens(self) -> int:
@@ -225,6 +267,7 @@ def build_examples(tok, tools, trajectory, *, strict: bool = True) -> list[Examp
                 turn=i,
                 input_ids=f_ids,
                 labels=labels,
+                is_tool_call="tool_call" in message,
             )
         )
     return out
@@ -236,9 +279,13 @@ def decode_labels(tok, example: Example) -> str:
 
 
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
-                         floor_families=(), refusal_floor=0, log=print) -> list[Example]:
+                         floor_families=(), refusal_floor=0,
+                         prefer_corrections=False, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
-        per_family=per_family, floor_families=floor_families, refusal_floor=refusal_floor
+        per_family=per_family,
+        floor_families=floor_families,
+        refusal_floor=refusal_floor,
+        prefer_corrections=prefer_corrections,
     )
     examples: list[Example] = []
     for traj in rows:
@@ -379,6 +426,44 @@ def _count_steps(batches: list[list[int]], grad_accum: int) -> int:
     return steps
 
 
+def completion_token_weights(
+    completions: list[int],
+    keep: int,
+    tool_calls: list[bool],
+    *,
+    prefix_tokens: int,
+    prefix_weight: float,
+) -> list[list[float]]:
+    """Weight the framing prefix of tool-call completions.
+
+    Autoregressive tool use has an asymmetry ordinary mean-token loss misses:
+    getting the first frame token wrong destroys the rest of the call, while a
+    mistake near the end usually does not. A measured Qwen2.5 run learned the
+    command JSON but emitted ``<lemma`` instead of ``<tool_call>``, then
+    collapsed. Keep the default neutral, and let a run deliberately emphasize
+    only the opening tokens of tool calls. Normalizing by the weight sum in the
+    loss preserves one-example/one-vote batching.
+    """
+    weight = max(1.0, float(prefix_weight))
+    n_prefix = max(0, int(prefix_tokens))
+    rows: list[list[float]] = []
+    for n_completion, is_tool_call in zip(completions, tool_calls):
+        row = [1.0] * keep
+        if is_tool_call and n_prefix and weight > 1.0:
+            start = keep - n_completion
+            for i in range(start, min(keep, start + n_prefix)):
+                row[i] = weight
+        rows.append(row)
+    return rows
+
+
+def reduce_completion_loss(per_token, target, token_weights):
+    """Return one normalized weighted loss per example."""
+    valid = target.ne(IGNORE)
+    denominators = (token_weights * valid).sum(dim=1).clamp(min=1.0)
+    return (per_token * token_weights * valid).sum(dim=1) / denominators
+
+
 def train(args, examples, tok, log=print) -> dict:
     import torch
 
@@ -391,11 +476,35 @@ def train(args, examples, tok, log=print) -> dict:
         args.model, dtype=dtype, attn_implementation="sdpa"
     )
     checkpointing = getattr(args, "gradient_checkpointing", True)
-    model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing)
+    model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing,
+                        resume_adapter=getattr(args, "resume_adapter", None))
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = model.to(device).train()
 
     trainable = [p for p in model.parameters() if p.requires_grad]
+    # fp16 is a *base weight* choice, never an optimizer one.
+    #
+    # Keeping the LoRA parameters in fp16 too, and stepping plain AdamW on
+    # them, is arithmetic that silently fails: Adam's epsilon underflows,
+    # every update below fp16's resolution is rounded away, and gradients
+    # arrive unscaled from a half-precision backward. Measured 2026-09-06 on
+    # Qwen2.5-Coder-1.5B: the loss curve looked healthy the whole way down
+    # (0.87 -> 0.36) and the saved adapter — clean fp32 tensors, no NaN, max
+    # magnitude 0.033 — turned a coherent base model into token soup, scoring
+    # 0.0 on all 84 evaluation episodes. The reported loss was honest and
+    # useless: it is computed from fp32 logits under teacher forcing, so it
+    # never sees the error that compounds across an autoregressive decode.
+    #
+    # So: master weights in fp32, the forward under autocast, and a
+    # GradScaler between them. That is what makes `--dtype float16` a real
+    # escape hatch rather than a trap, and it is the only way a 1.5B fits the
+    # 6 GB card at all (fp32 base weights alone are 6 GB).
+    amp = dtype == torch.float16 and device == "cuda"
+    if amp:
+        for p in trainable:
+            p.data = p.data.float()
+        log("[sft] fp16 base with fp32 LoRA master weights, autocast + GradScaler")
+    scaler = torch.amp.GradScaler("cuda", enabled=amp)
     opt = torch.optim.AdamW(trainable, lr=args.lr)
     pad_id = tok.pad_token_id if tok.pad_token_id is not None else 0
 
@@ -433,6 +542,16 @@ def train(args, examples, tok, log=print) -> dict:
         f"gradient checkpointing {'on' if checkpointing else 'OFF'}"
     )
 
+    # Persist the latest *completed* epoch, not only the end of the requested
+    # run. A host-level kill after two good epochs used to discard the entire
+    # adapter because this directory was first written after the final batch.
+    # PEFT's adapter is small; one save per epoch is cheap and turns that loss
+    # into, at worst, one epoch of recomputation. The stable `adapter` path also
+    # remains the path every gate and launcher already consumes.
+    out_dir = Path(args.out)
+    adapter_dir = out_dir / "adapter"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     step, t0, losses = 0, time.time(), []
     for epoch in range(args.epochs):
         batches = epoch_batches[epoch]
@@ -458,11 +577,12 @@ def train(args, examples, tok, log=print) -> dict:
 
             # Ask for logits only where the loss is. See the module docstring:
             # this is what keeps a multi-turn prompt affordable on a small card.
-            out = model(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                logits_to_keep=keep + 1,
-            )
+            with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
+                out = model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    logits_to_keep=keep + 1,
+                )
             logits = out.logits[:, :-1, :].float()
             # Per-row mean, then summed — not a single mean over the batch.
             # A batch-wide mean weights a 60-token ceremony turn sixty times a
@@ -475,19 +595,31 @@ def train(args, examples, tok, log=print) -> dict:
                 ignore_index=IGNORE,
                 reduction="none",
             ).view(len(idxs), keep)
-            counts = torch.tensor(
-                [float(c) for c in completions], device=device
-            ).clamp(min=1.0)
-            per_row = per_token.sum(dim=1) / counts
+            token_weights = torch.tensor(
+                completion_token_weights(
+                    completions,
+                    keep,
+                    [examples[i].is_tool_call for i in idxs],
+                    prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
+                    prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
+                ),
+                device=device,
+            )
+            per_row = reduce_completion_loss(per_token, target, token_weights)
             loss = per_row.sum()
-            (loss / args.grad_accum).backward()
+            scaler.scale(loss / args.grad_accum).backward()
             run_loss += float(per_row.sum().item())
             n += len(idxs)
             since_step += len(idxs)
 
             if since_step >= args.grad_accum or b + 1 == len(batches):
+                # Unscale before clipping: the norm has to be measured on the
+                # real gradient, not the scaled one, or the clip is a no-op at
+                # one scale and a throttle at another.
+                scaler.unscale_(opt)
                 torch.nn.utils.clip_grad_norm_(trainable, 1.0)
-                opt.step()
+                scaler.step(opt)
+                scaler.update()
                 if step + 1 < total_steps:
                     sched.step()
                 opt.zero_grad(set_to_none=True)
@@ -500,19 +632,24 @@ def train(args, examples, tok, log=print) -> dict:
         mean = run_loss / max(1, n)
         losses.append(mean)
         log(f"[sft] epoch {epoch}: mean loss {mean:.4f}")
+        model.save_pretrained(str(adapter_dir))
+        tok.save_pretrained(str(adapter_dir))
+        log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
 
-    out_dir = Path(args.out)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(str(out_dir / "adapter"))
-    tok.save_pretrained(str(out_dir / "adapter"))
     peak = (
         torch.cuda.max_memory_allocated() / 2**20 if torch.cuda.is_available() else 0.0
     )
-    log(f"[sft] saved {out_dir / 'adapter'} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
+    log(f"[sft] saved {adapter_dir} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
     return {
         "adapter": str(out_dir / "adapter"),
         "examples": len(examples),
         "epochs": args.epochs,
+        "learning_rate": args.lr,
+        "lora_rank": args.lora_r,
+        "resume_adapter": getattr(args, "resume_adapter", None),
+        "dtype": str(dtype).removeprefix("torch."),
+        "gradient_accumulation": args.grad_accum,
+        "seed": args.seed,
         "max_len": max_len,
         # Recorded because they change what a run costs and how it batched, and
         # a manifest that cannot explain a moved peak or a moved wall time is a
@@ -521,6 +658,13 @@ def train(args, examples, tok, log=print) -> dict:
         "gradient_checkpointing": checkpointing,
         "micro_batches_per_epoch": len(epoch_batches[0]),
         "widest_planned_batch_tokens": widest,
+        "tool_prefix_tokens": getattr(args, "tool_prefix_tokens", 0),
+        "tool_prefix_weight": getattr(args, "tool_prefix_weight", 1.0),
+        "tool_calls_only": getattr(args, "tool_calls_only", False),
+        "prefer_corrections": getattr(args, "prefer_corrections", False),
+        "learning_rate": args.lr,
+        "lora_rank": args.lora_r,
+        "resume_adapter": getattr(args, "resume_adapter", None),
         "epoch_loss": losses,
         "peak_vram_mib": round(peak),
         "train_seconds": round(time.time() - t0, 1),
@@ -560,6 +704,8 @@ def load_contract(gym_url: str | None) -> dict:
             f"to come from the environment, not a copy: {out.stderr[:300]}"
         )
     oc = json.loads(out.stdout)
+    from gym import check_dependency_contract
+    check_dependency_contract(oc["contract"])
     return {
         "tools": [oc["contract"]["tool_contract"]],
         "tool_schema_hash": oc["contract"]["tool_contract_hash"],
@@ -569,8 +715,6 @@ def load_contract(gym_url: str | None) -> dict:
 
 
 def main() -> int:
-    import os
-
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--corpus", default="runs/imitation/corpus.jsonl")
     ap.add_argument("--out", default="runs/imitation/sft")
@@ -579,6 +723,20 @@ def main() -> int:
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--lora-r", type=int, default=16)
+    ap.add_argument("--tool-prefix-tokens", type=int, default=0,
+                    help="number of opening tool-call completion tokens to "
+                         "upweight; 0 keeps ordinary mean-token SFT")
+    ap.add_argument("--tool-prefix-weight", type=float, default=1.0,
+                    help="loss multiplier for --tool-prefix-tokens; values "
+                         "below 1 are treated as the neutral weight 1")
+    ap.add_argument("--tool-calls-only", action="store_true",
+                    help="train only tool-call completions; useful for a bounded "
+                         "repair pass after final-answer behavior is already learned")
+    ap.add_argument("--resume-adapter", default=None,
+                    help="continue this adapter instead of starting a fresh "
+                         "one. Adds epochs to an existing run at the cost of "
+                         "only the epochs being added; --lora-r is taken from "
+                         "the adapter's own config and ignored here")
     ap.add_argument("--dtype", default="auto",
                     choices=["auto", "float32", "float16", "bfloat16"],
                     help="auto picks bf16 on Ampere+ and fp32 otherwise; float16 is "
@@ -603,12 +761,19 @@ def main() -> int:
     ap.add_argument("--refusal-floor", type=int, default=0,
                     help="minimum trajectories from each refusal family, for when "
                          "--per-family is deliberately capped low")
+    ap.add_argument("--prefer-corrections", action="store_true",
+                    help="within each family, select certified correction traces "
+                         "before demonstrations when --per-family is capped")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--gym-url", default=os.environ.get("GYM_URL"))
     ap.add_argument("--need-vram-mib", type=int, default=2500)
     ap.add_argument("--inspect", action="store_true",
                     help="print what every example trains on, and stop")
-    ap.add_argument("--manifest", default=None)
+    ap.add_argument(
+        "--manifest",
+        default=None,
+        help="result manifest path; defaults to <out>/train.json",
+    )
     args = ap.parse_args()
 
     import torch
@@ -651,7 +816,13 @@ def main() -> int:
     examples = load_corpus_examples(
         tok, tools, corpus, per_family=args.per_family,
         floor_families=REFUSAL_FAMILIES, refusal_floor=args.refusal_floor,
+        prefer_corrections=args.prefer_corrections,
     )
+    if args.tool_calls_only:
+        examples = [example for example in examples if example.is_tool_call]
+        if not examples:
+            raise SystemExit("--tool-calls-only selected no examples")
+        print(f"[sft] bounded repair pass: {len(examples)} tool-call completions")
 
     if args.inspect:
         for e in examples:
@@ -672,9 +843,9 @@ def main() -> int:
         environment_contract_hash=contract["environment_contract_hash"],
     )
     print(json.dumps(result, indent=2))
-    if args.manifest:
-        Path(args.manifest).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.manifest).write_text(json.dumps(result, indent=2))
+    manifest = Path(args.manifest) if args.manifest else Path(args.out) / "train.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(json.dumps(result, indent=2))
     return 0
 
 

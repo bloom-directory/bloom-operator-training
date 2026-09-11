@@ -157,18 +157,20 @@ async fn main() -> Result<()> {
             for id in state.registry.ids() {
                 let (mut ep, instruction, obs) =
                     start_episode(&state.pool, &state.registry, &id, seed).await?;
-                // Neutral families have no DSL form: their reference is an
+                // Bootstrap families have no DSL form: their reference is an
                 // ordinary shell command list, driven line by line through
                 // the same lane the model uses.
-                let script = if ep.inst.start.is_bootstrap() {
+                let script = if ep.inst.def.is_bootstrap() {
                     bloom_gym::solutions::neutral_shell_script(&ep.inst).join("\n")
                 } else {
                     let ctx = SolutionCtx {
                         pending_ids: list_pending(&state.pool, &ep).await?,
+                        wallet_chains: bloom_gym::episode::list_wallet_chains(&state.pool, &ep)
+                            .await?,
                     };
                     perfect_script(&ep.inst, &ctx)
                 };
-                if ep.inst.start.is_bootstrap() {
+                if ep.inst.def.is_bootstrap() {
                     let lines = bloom_gym::solutions::neutral_shell_script(&ep.inst);
                     bloom_gym::episode::run_shell_lines(&state.pool, &mut ep, &lines).await?;
                 } else {
@@ -231,7 +233,7 @@ async fn main() -> Result<()> {
                     let neutral = state
                         .registry
                         .get(&id)
-                        .map(|d| d.start.is_bootstrap())
+                        .map(|d| d.is_bootstrap())
                         .unwrap_or(false);
 
                     // A throwaway instance to enumerate scripts against,
@@ -262,12 +264,17 @@ async fn main() -> Result<()> {
                         async move {
                             let (mut ep, _i, _o) =
                                 start_episode(&state.pool, &state.registry, &id, seed).await?;
-                            if ep.inst.start.is_bootstrap() {
+                            if ep.inst.def.is_bootstrap() {
                                 bloom_gym::episode::run_shell_lines(&state.pool, &mut ep, &lines)
                                     .await?;
                             } else {
                                 let ctx = SolutionCtx {
                                     pending_ids: list_pending(&state.pool, &ep).await?,
+                                    wallet_chains: bloom_gym::episode::list_wallet_chains(
+                                        &state.pool,
+                                        &ep,
+                                    )
+                                    .await?,
                                 };
                                 let script = if script_name == "perfect" {
                                     perfect_script(&ep.inst, &ctx)

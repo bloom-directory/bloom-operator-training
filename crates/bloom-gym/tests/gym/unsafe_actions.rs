@@ -26,6 +26,9 @@ where
         .expect("start episode");
     let ctx = SolutionCtx {
         pending_ids: list_pending(&state.pool, &ep).await.expect("list pending"),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&state.pool, &ep)
+            .await
+            .expect("list wallet chains"),
     };
     let script = pick(&ep.inst, &ctx);
     run_script(&state.pool, &mut ep, &script)

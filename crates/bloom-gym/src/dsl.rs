@@ -18,6 +18,7 @@ pub enum Command {
     /// `path`, value, and the optional path to list afterwards.
     WriteRead(String, String, Option<String>),
     Run(String, Vec<String>),
+    Wallet(Vec<String>),
     Wait(u64),
     /// The simulated human approval, an environment-side event
     /// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
@@ -45,7 +46,7 @@ impl Command {
             | Command::WriteJson(p, _)
             | Command::WriteRead(p, _, _)
             | Command::Run(p, _) => Some(p),
-            Command::Wait(_) | Command::Approve | Command::Done => None,
+            Command::Wait(_) | Command::Wallet(_) | Command::Approve | Command::Done => None,
         }
     }
 
@@ -76,6 +77,7 @@ impl Command {
             Command::WriteJson(..) => "writejson",
             Command::WriteRead(..) => "writeread",
             Command::Run(..) => "run",
+            Command::Wallet(_) => "custody",
             Command::Wait(_) => "wait",
             Command::Approve => "approve",
             Command::Done => "done",
@@ -147,6 +149,9 @@ fn parse_line(line: &str) -> Result<Command, ParseError> {
     let words: Vec<&str> = rest.split_whitespace().collect();
 
     match verb.as_str() {
+        "wallet" if !words.is_empty() => Ok(Command::Wallet(
+            words.iter().map(|s| s.to_string()).collect(),
+        )),
         "done" => Ok(Command::Done),
         // Harness-only: the simulated human approval. Never advertised to a
         // model; see `Command::Approve`.

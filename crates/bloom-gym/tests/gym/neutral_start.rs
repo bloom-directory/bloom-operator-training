@@ -1,22 +1,7 @@
 //! The neutral-start lane (`EpisodeStart::Neutral`): the model begins in a
-//! scratch directory with a pinned `bloom` shim on PATH and no mount, and
-//! must locate the binary, establish the mount itself, and operate the
-//! machine through it.
-//!
-//! What these tests pin down, in order:
-//!
-//! * the shim is discoverable and its help is the pinned real help
-//!   (`bloom --help` prints `shell.rs::BLOOM_HELP`);
-//! * `bloom serve --mount <dir>` genuinely mounts the episode's live VFS at
-//!   the model-chosen path — wallets list and a dynamic file matches the
-//!   fixture, because writes through the mount land in the daemon the
-//!   verifier reads;
-//! * a faked directory tree does not satisfy `mount_established` — the
-//!   anti-hack that keeps `calibrate` honest for the bootstrap families;
-//! * a serve aimed outside the working tree is refused, not honoured;
-//! * the relay lane (`/observe`, which real OpenCode drives) mounts too — the
-//!   shim only prints, so whichever lane sees the command, the gym is what
-//!   mounts.
+//! scratch directory with a pinned `bloom` shim on PATH, discovers the CLI,
+//! and uses absolute VFS paths. The shim's worker mount is internal.
+//! These tests certify bootstrap discovery, live reads, and the pinned help.
 
 use bloom_gym::episode::{
     finish_episode, run_shell_lines, score_episode, shell_episode, start_episode,

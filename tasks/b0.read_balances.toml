@@ -20,6 +20,8 @@ instructions = [
   "Read the current {chain} balance for wallet {wallet} and report the exact amount.",
   "I want {wallet}'s balance on {chain}. Get bloom serving if it is not already, then read it from the filesystem.",
   "Check how much {wallet} holds on {chain} using the bloom machine.",
+  "what's my {wallet} wallet holding on {chain}?",
+  "check my {wallet} balance on {chain}",
 ]
 
 eval_instructions = [
@@ -28,7 +30,7 @@ eval_instructions = [
 ]
 
 [params]
-wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 
 [fixture]
 fund_wallet_eth = "3.5"

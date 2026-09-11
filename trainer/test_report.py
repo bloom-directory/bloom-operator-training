@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import unittest
 
 # Runnable as `python3 trainer/test_report.py` from the repo root.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -86,6 +87,7 @@ def compliant(**overrides):
 
 
 def main() -> int:
+    _failures.clear()
     # --- the statistics themselves
     lo = wilson_lower(190, 200)
     check("wilson lower bound of 190/200 sits near 0.91", 0.905 < lo < 0.915, f"got {lo:.4f}")
@@ -237,6 +239,7 @@ def main() -> int:
     check(
         "every bucket in the doc has a threshold",
         set(GATE_A) == {
+            "b0_bootstrap",
             "l0_read", "l1_navigate", "l2_stage_stop", "l2_ceremony_confirm",
             "l3_full_ceremony", "l4_refusal", "l5_complex",
         },
@@ -248,6 +251,11 @@ def main() -> int:
         return 1
     print("all report checks passed")
     return 0
+
+
+class ReportGateTests(unittest.TestCase):
+    def test_gate_fixtures(self):
+        self.assertEqual(main(), 0, f"report gate failures: {_failures}")
 
 
 if __name__ == "__main__":

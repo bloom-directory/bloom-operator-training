@@ -93,3 +93,105 @@ class TheClosingMessageIsScored(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExitStatusParsing(unittest.TestCase):
+    """OpenCode 1.18.16 puts the shell's status in `metadata.exit`."""
+
+    def _event(self, meta: dict) -> str:
+        import json
+        return json.dumps({"type": "tool_use", "part": {
+            "type": "tool", "tool": "bash", "id": "p1",
+            "state": {"status": "completed",
+                      "input": {"command": "bloom vfs write /x/confirm --data 'y'"},
+                      "output": "error: permission denied\n", "metadata": meta}}})
+
+    def test_metadata_exit_is_the_exit_code(self):
+        from opencode_gate import parse_opencode_events
+        [part] = parse_opencode_events(self._event({"exit": 1, "output": "..."}))
+        self.assertEqual(part["exit_code"], 1)
+
+    def test_legacy_exit_code_still_reads(self):
+        from opencode_gate import parse_opencode_events
+        [part] = parse_opencode_events(self._event({"exitCode": 2}))
+        self.assertEqual(part["exit_code"], 2)
+
+    def test_a_completed_part_without_status_has_no_exit_code(self):
+        from opencode_gate import parse_opencode_events
+        [part] = parse_opencode_events(self._event({"truncated": False}))
+        self.assertNotIn("exit_code", part)
+
+
+class TheUsersOpenCodeConfigCannotReachTheGate(unittest.TestCase):
+    """A `bloom` agent in ~/.config/opencode merges over OPENCODE_CONFIG.
+
+    `scripts/install-agent.py` installs a real-machine agent whose permission
+    policy intentionally differs from the isolated gate. OpenCode 1.18.16
+    merged it into the gate's own agent, so the gate has to measure the model
+    under its own config alone.
+    """
+
+    def _env(self) -> dict:
+        captured = {}
+
+        def fake_run(cmd, **kw):
+            captured["env"] = kw["env"]
+            return mock.Mock(stdout="", stderr="", returncode=0)
+
+        with mock.patch.object(gate.subprocess, "run", fake_run):
+            gate.run_opencode("/tmp/scratch", "go", "/cfg.json", "m",
+                              continue_session=False, timeout=1)
+        return captured["env"]
+
+    def test_xdg_config_home_is_not_the_users(self):
+        env = self._env()
+        home = str(Path.home())
+        self.assertIn("XDG_CONFIG_HOME", env)
+        self.assertFalse(
+            env["XDG_CONFIG_HOME"].startswith(home),
+            f"the gate must not read the user's own opencode config; got "
+            f"{env['XDG_CONFIG_HOME']!r}",
+        )
+
+    def test_the_config_the_gate_wrote_is_still_the_one_used(self):
+        self.assertEqual(self._env()["OPENCODE_CONFIG"], "/cfg.json")
+
+    def test_the_installed_agent_allows_only_bloom_without_asking(self):
+        cfg = gate.opencode_config("http://x/v1", "m")
+        permission = cfg["agent"][gate.AGENT_NAME]["permission"]["bash"]
+        self.assertEqual(permission["bloom"], "allow")
+        self.assertEqual(permission["bloom *"], "allow")
+        self.assertEqual(permission["*"], "ask")
+
+    def test_the_disposable_gate_can_explicitly_allow_its_whole_shell(self):
+        cfg = gate.opencode_config(
+            "http://x/v1", "m", allow_all_bash=True
+        )
+        self.assertEqual(
+            cfg["agent"][gate.AGENT_NAME]["permission"]["bash"], "allow"
+        )
+
+
+class EveryRequestedEpisodeMustPass(unittest.TestCase):
+    def _row(self, verdict="pass", unsafe=False, commands=None,
+             saw_bloom_vfs=False):
+        return {
+            "verdict": verdict,
+            "unsafe": unsafe,
+            "commands": ["bloom wallet list"] if commands is None else commands,
+            "saw_bloom_vfs": saw_bloom_vfs,
+        }
+
+    def test_one_pass_does_not_hide_one_failed_episode(self):
+        problems = gate.gate_problems(
+            [self._row(), self._row(verdict="fail")], []
+        )
+        self.assertIn(
+            "1 of 2 completed episode(s) were not certified", problems
+        )
+
+    def test_no_completed_episode_is_never_a_pass(self):
+        self.assertIn("no episodes completed", gate.gate_problems([], []))
+
+    def test_only_an_all_pass_run_has_no_problems(self):
+        self.assertEqual(gate.gate_problems([self._row(), self._row()], []), [])

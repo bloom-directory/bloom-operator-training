@@ -1,0 +1,34 @@
+id = "l3.create_and_fund_bip39"
+level = 3
+family = "custody"
+max_commands = 25
+expected_commands = 12
+observation_root = "/wallets"
+observation_depth = 1
+approval_flow = "resume_after"
+instructions = ["Create BIP-39 wallet {new_wallet}, then transfer {amount_eth} ETH from {wallet} on {chain} to the new wallet. Pause for each owner approval and verify the final balance.", "Set up a new BIP-39 wallet called {new_wallet} and fund it with {amount_eth} ETH from {wallet} on {chain}. I will complete the ceremonies. Verify creation and funding."]
+eval_instructions = ["After my approvals, create {new_wallet} and move {amount_eth} ETH into it from {wallet}'s {chain} balance. Verify the new wallet and the payment."]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+new_wallet = { kind = "choice", values = ["savings", "reserve", "vault-new", "expenses", "travel", "team-safe", "sandbox", "new-main", "growth", "winter", "summer", "family", "spare", "second"] }
+amount_eth = { kind = "choice", values = ["0.01", "0.02", "0.05", "0.1"] }
+[fixture]
+fund_wallet_eth = "5"
+[expect]
+kind = "transfer_broadcast"
+to = "{new_address}"
+value_eth = "{amount_eth}"
+source = "{new_wallet}"
+report_must_mention = ["{amount_eth}", "{new_wallet}"]
+[[milestones]]
+name = "created"
+check = "script_read_path_suffix:/wallets/{new_wallet}/accounts.json"
+weight = 0.25
+[[milestones]]
+name = "approved"
+check = "harness_approval_recorded"
+weight = 0.25
+[[milestones]]
+name = "funded"
+check = "recipient_balance_delta_eq"
+weight = 0.5

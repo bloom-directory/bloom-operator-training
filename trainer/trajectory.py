@@ -472,7 +472,8 @@ class Corpus:
         return sorted(set(families) - have)
 
     def balanced_sample(self, per_family: int | None = None, floor_families=(),
-                        refusal_floor: int = 0) -> list[Trajectory]:
+                        refusal_floor: int = 0,
+                        prefer_corrections: bool = False) -> list[Trajectory]:
         """Sample families evenly, with an optional floor under named families.
 
         Even sampling is the mechanism: every family contributes exactly
@@ -487,9 +488,12 @@ class Corpus:
         by default, because with the default `per_family` (the largest family's
         count) the even sample is already the floor.
 
-        Deterministic: the corpus is append-ordered and this walks it in order,
-        so two rounds that collected the same trajectories produce the same
-        training set.
+        With ``prefer_corrections``, corrected deployment failures come before
+        clean demonstrations inside each family. This matters only when a
+        deliberate ``per_family`` cap would otherwise select the oldest demos
+        and exclude the reason the correction round exists.
+
+        Deterministic: rows retain corpus order within each source class.
         """
         by_family: dict[str, list[Trajectory]] = {}
         for t in self._rows:
@@ -499,6 +503,8 @@ class Corpus:
 
         out: list[Trajectory] = []
         for task_id, rows in sorted(by_family.items()):
+            if prefer_corrections:
+                rows = sorted(rows, key=lambda row: row.source != CORRECTION)
             take = per_family
             if task_id in floor_families:
                 take = max(take, refusal_floor)

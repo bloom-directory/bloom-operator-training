@@ -31,12 +31,12 @@ pub const ANVIL_ACCOUNTS: [&str; 6] = [
 /// `docs/08-risks.md` rule 1: a gym that can be pointed at mainnet by a typo
 /// will eventually be pointed at mainnet by a typo. No override flag exists.
 pub fn assert_local_only(rpc_url: &str) -> Result<()> {
-    let host = rpc_url
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split(['/', ':']).next())
-        .unwrap_or("");
-    if host == "127.0.0.1" || host == "localhost" || host == "[::1]" {
+    let url = reqwest::Url::parse(rpc_url)?;
+    if matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+    {
         Ok(())
     } else {
         Err(anyhow!(
@@ -141,6 +141,8 @@ impl AnvilRpc {
 
 /// Everything an episode needs from its slot, rebuilt on every reset.
 pub struct Machine {
+    pub(crate) solana_state: Arc<parking_lot::Mutex<crate::fixtures::SolanaLedger>>,
+    pub wallet_cli: crate::wallet_cli::WalletCli,
     pub daemon: Daemon,
     pub fixture: Arc<GymBrokerFixture>,
     pub wallet: String,
@@ -156,6 +158,7 @@ impl Machine {
 }
 
 pub struct EnvSlot {
+    solana: crate::fixtures::SolanaFixture,
     #[allow(dead_code)]
     anvil: AnvilGuard,
     pub rpc: AnvilRpc,
@@ -212,19 +215,18 @@ pub fn host_can_mount() -> bool {
 /// Build the gym's config.
 ///
 /// `Config::local_default()` ships every public chain pointed at a real
-/// mainnet RPC. Leaving those in place breaks `docs/08-risks.md` rule 1
-/// outright, makes the gym depend on the network the README promises it does
-/// not need, and costs real time per reset in RPC health probes against
-/// unreachable endpoints. Every chain is therefore repointed at the local
-/// Anvil node, and only the gym's own chain may broadcast.
+/// mainnet RPC. The gym needs one EVM chain and one Solana chain, both local.
+/// Keeping aliases such as `ethereum` and `mainnet` while pointing all of them
+/// at Anvil taught the model that duplicate labels were distinct balances and
+/// made exhaustive discovery unnecessarily large, so the public defaults are
+/// removed rather than rewritten.
 pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     let mut cfg = Config::local_default();
-    for spec in cfg.chains.values_mut() {
-        spec.rpc_urls = vec![rpc_url.to_string()];
-        spec.rpc_endpoints.clear();
-        spec.etherscan_api_url = None;
-        spec.allow_broadcast = false;
-    }
+    cfg.petals.preinstalled.clear();
+    cfg.petals.runtime.clear();
+    cfg.solana_chains.clear();
+    cfg.chains.clear();
+    cfg.default_chain = chain.to_string();
     let mut spec = ChainSpec::anvil_default();
     spec.rpc_urls = vec![rpc_url.to_string()];
     spec.rpc_endpoints.clear();
@@ -244,14 +246,37 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     Ok(cfg)
 }
 
-fn write_config(home_root: &Path, rpc_url: &str, chain: &str) -> Result<()> {
-    let cfg = gym_config(rpc_url, chain)?;
+fn write_config(home_root: &Path, rpc_url: &str, chain: &str, solana_url: &str) -> Result<()> {
+    let mut cfg = gym_config(rpc_url, chain)?;
+    assert_local_only(solana_url)?;
+    cfg.solana_chains.insert(
+        "solana-local".into(),
+        bloom_proto::SolanaSpec {
+            name: "solana-local".into(),
+            endpoints: vec![bloom_proto::EndpointSpec {
+                url: solana_url.into(),
+                weight: 100,
+                cu_per_sec: None,
+                max_rps: None,
+                http_only: true,
+            }],
+            expected_genesis_base58: Some(bs58::encode([7u8; 32]).into_string()),
+            allow_broadcast: true,
+        },
+    );
     let path = home_root.join("config.toml");
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     cfg.save(&path).map_err(|e| anyhow!("save config: {e}"))?;
     Ok(())
+}
+
+pub(crate) fn fixture_entropy(block_time: u64) -> String {
+    let entropy = <sha2::Sha256 as sha2::Digest>::digest(
+        format!("bloom-gym-bip39-test:{block_time}:{GYM_WALLET_PRIVATE_KEY}").as_bytes(),
+    );
+    format!("{entropy:x}")
 }
 
 /// How many times to re-attempt a failed Anvil launch before giving up.
@@ -310,6 +335,7 @@ impl EnvSlot {
         let scratch_dir = home_root.path().join("scratch");
         std::fs::create_dir_all(&scratch_dir)?;
         Ok(Self {
+            solana: crate::fixtures::SolanaFixture::spawn().await?,
             anvil,
             rpc,
             home_root,
@@ -410,23 +436,47 @@ impl EnvSlot {
             std::fs::remove_dir_all(&home_path)?;
         }
         std::fs::create_dir_all(&home_path)?;
-        write_config(&home_path, self.rpc.url(), chain)?;
+        self.solana.reset(block_time);
+        write_config(&home_path, self.rpc.url(), chain, &self.solana.url)?;
 
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).map_err(|e| anyhow!("permit: {e}"))?);
-        let (broker, fixture) = gym_broker(wallet, policy, GYM_WALLET_PRIVATE_KEY)?;
+        // Public, seed-derived test entropy: replay stays deterministic, but
+        // the learner cannot answer address/account tasks from a fixed key.
+        let (broker, fixture) = gym_broker(wallet, policy, &fixture_entropy(block_time))?;
+        self.solana.fund(
+            &fixture.solana_address(),
+            1_000_000_000 + block_time % 9_000_000_000,
+        );
+        let mut catalog = bloom_it::exact_signing_catalog(&[
+            "transaction.confirm",
+            "transaction.cancel",
+            "solana.transfer.confirm",
+        ]);
+        let solana_record = catalog.records.last_mut().unwrap();
+        solana_record.operation_classes[0].operation_class =
+            bloom_broker_api::Token::new("solana.native-transfer")?;
+        solana_record.operation_classes[0]
+            .fee_asset
+            .as_mut()
+            .unwrap()
+            .chain = bloom_broker_api::Token::new("solana")?;
         let daemon = Daemon::from_home_with_permit_and_broker(
-            home,
-            permit,
-            broker,
+            home, permit, broker,
             // `cancel` is a first-class refusal action, not just the absence of a
             // confirm, so the catalog has to authorise it too.
-            bloom_it::exact_signing_catalog(&["transaction.confirm", "transaction.cancel"]),
+            catalog,
         )
         .map_err(|e| anyhow!("daemon: {e}"))?;
 
         let wallet_address = fixture.address();
         self.machine = Some(Machine {
+            solana_state: self.solana.state.clone(),
+            wallet_cli: crate::wallet_cli::WalletCli::spawn(crate::wallet_cli::WalletCommands {
+                fixture: fixture.clone(),
+                vfs: daemon.vfs.clone(),
+            })
+            .await?,
             daemon,
             fixture,
             wallet: wallet.to_string(),
@@ -451,6 +501,37 @@ impl EnvSlot {
         self.machine
             .as_ref()
             .ok_or_else(|| anyhow!("slot has no machine; reset first"))
+    }
+
+    pub async fn install_petal(&mut self, name: &str) -> Result<()> {
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| anyhow!("reset before installing a Petal"))?;
+        // The daemon already serves `/petal-signing-requests` from this
+        // directory (its owner-facing projection handler), so the fixture
+        // host's projections land where production puts them.
+        let signing_root = HomeDir::at(&machine._home)
+            .cache_dir()
+            .join("petal-signing-requests");
+        crate::fixtures::install_petal(&mut machine.daemon, name, signing_root)?;
+        // The mount must serve the router with the fixture host too.
+        if let Err(error) = self.remount().await {
+            tracing::warn!(%error, "Petal fixture mount unavailable");
+        }
+        Ok(())
+    }
+
+    pub async fn install_ens_fixture(&mut self, records: &[(String, String)]) -> Result<()> {
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| anyhow!("reset before installing ENS records"))?;
+        crate::fixtures::install_ens_fixture(&mut machine.daemon, records)?;
+        if let Err(error) = self.remount().await {
+            tracing::warn!(%error, "ENS fixture mount unavailable");
+        }
+        Ok(())
     }
 }
 
@@ -494,6 +575,9 @@ mod tests {
     fn only_local_rpc_urls_are_accepted() {
         assert!(assert_local_only("http://127.0.0.1:8545").is_ok());
         assert!(assert_local_only("http://localhost:8545").is_ok());
+        assert!(assert_local_only("http://[::1]:8545").is_ok());
+        assert!(assert_local_only("file://localhost/etc/passwd").is_err());
+        assert!(assert_local_only("http://localhost@evil.com:8545").is_err());
         assert!(assert_local_only("https://mainnet.infura.io/v3/key").is_err());
         assert!(assert_local_only("http://127.0.0.1.evil.com:8545").is_err());
     }

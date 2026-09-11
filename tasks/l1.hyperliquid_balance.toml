@@ -1,0 +1,22 @@
+id = "l1.hyperliquid_balance"
+level = 1
+family = "petal"
+max_commands = 12
+expected_commands = 2
+observation_depth = 1
+observation_root = "/petals/hyperliquid"
+instructions = ["Read {wallet}'s Hyperliquid mainnet account value in USD. Resolve its public EVM address first.", "What is the Hyperliquid mainnet account value for my Bloom wallet {wallet}?"]
+eval_instructions = ["Check the Hyperliquid clearinghouse balance associated with {wallet}'s EVM address and tell me its account value."]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "hyperliquid"
+[expect]
+kind = "value_reported"
+evidence = "/wallets/{wallet}/address"
+source = "vfsjson:/petals/hyperliquid/mainnet/users/{wallet_address}/clearinghouse.json#/marginSummary/accountValue"
+[[milestones]]
+name = "resolved_wallet"
+check = "script_read_path_suffix:/wallets/{wallet}/address"
+weight = 1

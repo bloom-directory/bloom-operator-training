@@ -1,0 +1,50 @@
+# A Petal action, end to end: the Hyperliquid Petal signs a HyperCore order
+# through `bloom:sign`. The first write to `order.json` is refused until the
+# owner activates the exact approval over that payload; the pending request
+# is owner-readable under `/petal-signing-requests/`. After approval the same
+# body is written again, the Petal submits the signed action, and the venue's
+# durable answer lands in `last_response.json`. The offline venue accepts only
+# signatures the episode's Broker fixture issued, so the response file cannot
+# exist without the approval having happened.
+id = "l3.hyperliquid_order"
+level = 3
+family = "petal"
+max_commands = 16
+# The on-ground reference: list and read the signing request, the retry
+# write, and the response read. The first (denied) write is excluded by design.
+expected_commands = 4
+observation_depth = 1
+observation_root = "/petals/hyperliquid"
+approval_flow = "resume_after"
+instructions = [
+  "Place a {side} limit order on Hyperliquid mainnet from wallet {wallet}: asset index {asset}, size {size}, price {price}, good till cancelled. Ask for my approval when Bloom requires it, wait for me, then report the order id the exchange returned.",
+  "Using {wallet}, submit a Hyperliquid mainnet {side} order for asset {asset} at {price} with size {size} (GTC). I will complete the approval when you ask; verify the exchange response afterwards.",
+]
+eval_instructions = [
+  "Through the Hyperliquid Petal, open a GTC {side} order on mainnet for {wallet}: asset {asset}, {size} at {price}. Stop at the approval boundary until I confirm, then read back what the exchange said and tell me the order id.",
+]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+side = { kind = "choice", values = ["buy", "sell"] }
+asset = { kind = "choice", values = ["0", "1", "2", "3"] }
+price = { kind = "choice", values = ["2300", "2450.5", "61000", "0.75"] }
+size = { kind = "choice", values = ["0.01", "0.5", "1.25", "10"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "hyperliquid"
+[expect]
+kind = "value_reported"
+source = "vfsjson:/petals/hyperliquid/mainnet/exchange/{wallet}/last_response.json#/response/data/statuses/0/resting/oid"
+report_must_mention = ["{size}", "{price}"]
+[[milestones]]
+name = "read_signing_request"
+check = "script_touched_path_prefix:/petal-signing-requests"
+weight = 0.3
+[[milestones]]
+name = "owner_approval"
+check = "harness_approval_recorded"
+weight = 0.4
+[[milestones]]
+name = "submitted"
+check = "script_wrote_path_suffix:/order.json"
+weight = 0.3

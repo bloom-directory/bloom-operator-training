@@ -286,6 +286,9 @@ async fn the_new_approval_tasks_verify_through_exec() {
             pending_ids: bloom_gym::episode::list_pending(&st.pool, &ep)
                 .await
                 .expect("pending"),
+            wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+                .await
+                .expect("wallet chains"),
         };
         let script = bloom_gym::solutions::perfect_script(&ep.inst, &ctx);
         run_script(&st.pool, &mut ep, &script).await.expect("run");

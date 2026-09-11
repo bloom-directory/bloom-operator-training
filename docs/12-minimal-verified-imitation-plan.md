@@ -1,5 +1,11 @@
 # Bloom VFS Agent: Minimal Verified-Imitation Plan
 
+> Current execution contract (2026-09-05): OpenCode `bash` runs `bloom vfs`
+> from a neutral scratch directory. The shim uses a private worker mount;
+> the model does not create or address it. README documents the current
+> upstream PR pins and bounded Solana/BIP-39/Petal fixture coverage. Those
+> pins enter the verifier fingerprint; changing them requires fresh data.
+
 ## Status
 
 **Superseded as the model-facing interface** by
@@ -730,4 +736,3 @@ adding it.
 - Bias from success-only expert sampling: <https://arxiv.org/abs/2504.13145>
 - Qwen3-Coder-30B-A3B-Instruct:
   <https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct>
-

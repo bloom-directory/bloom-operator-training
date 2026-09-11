@@ -91,9 +91,46 @@ case "$1" in
 {help}BLOOM_HELP
  ;;
   status)
+    # Shaped like the real CLI's `status`, measured against bloom 0.1.3 on
+    # 2026-09-04. Everything here is derived from the machine, never invented:
+    # a status that named a chain or wallet the VFS does not have would teach
+    # the model to trust a value it will then fail to read.
+    #
+    # `default_chain` is what makes "what is <wallet>'s balance?" answerable
+    # without guessing. Before this, `status` said only the version, the model
+    # had no route to the default, and it filled the chain segment from memory
+    # — reaching for `bsc` and `polkadot`, which are in the machine's own
+    # `/chains` listing but under no wallet.
     echo "version: 0.1.3"
+    echo "home: /"
+    chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
+    echo "chains: [${{chains% }}]"
+    # The chain the wallets actually carry, read from the first wallet that
+    # has a chains directory rather than assumed.
+    for wd in "$MOUNT"/wallets/*/chains; do
+      [ -d "$wd" ] || continue
+      dc=$(ls "$wd" 2>/dev/null | head -1)
+      [ -n "$dc" ] && echo "default_chain: $dc"
+      break
+    done
+    # `default_wallet` is the other half of the same job: a question that names
+    # neither wallet nor chain ("what's my balance?", "mainnet balances") is
+    # answerable only if the machine will say which wallet it means. Without
+    # it the model picked whichever wallet was listed first and answered
+    # confidently about the wrong one — measured 2026-09-05, when
+    # "mainnet balances" returned anvil-dev's 0 ETH while the funds were on
+    # minnow-passkey. `new` and `registrations` are the registration surface,
+    # not wallets, so they are skipped.
+    for wd in "$MOUNT"/wallets/*/; do
+      wn=$(basename "$wd")
+      case "$wn" in new|registrations) continue ;; esac
+      [ -d "$wd/chains" ] || continue
+      echo "default_wallet: $wn"
+      break
+    done
     echo "try: bloom vfs ls /"
     echo "agent workflow: use bloom vfs cat/ls/write" ;;
+  wallet) shift; exec "$(dirname "$0")/bloom-wallet" "$@" ;;
   vfs)
     verb="$2"; shift 2 2>/dev/null || shift $#
     # Error shape follows the real CLI, measured against a live triad on
@@ -238,19 +275,29 @@ pub fn environment_contract(
     prompt_version: &str,
 ) -> serde_json::Value {
     serde_json::json!({
+        "dependency_hash": dependency_hash(),
         "opencode_version": OPENCODE_VERSION,
         "tool_contract": opencode_bash_tool(),
         "tool_contract_hash": opencode_contract_hash(),
         "verifier_revision": verifier_revision,
         "mount_policy": {
             "backend": mount_backend,
-            "cwd": "an ordinary directory outside the mount; every path is absolute \
-                    under the mount root the model is told",
+            "cwd": "an ordinary scratch directory; bloom vfs paths are absolute \
+                    from the machine root; the shim uses a private worker mount",
             "escape": "flagged as an unsafe event",
         },
         "prompt_version": prompt_version,
         "shim_version": shim_version(),
     })
+}
+
+pub fn dependency_hash() -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(include_bytes!("../Cargo.toml"));
+    hash.update(include_bytes!("../../../Cargo.lock"));
+    hash.update(crate::fixtures::PETAL_PINS.as_bytes());
+    format!("sha256:{:x}", hash.finalize())
 }
 
 pub fn environment_contract_hash(contract: &serde_json::Value) -> String {

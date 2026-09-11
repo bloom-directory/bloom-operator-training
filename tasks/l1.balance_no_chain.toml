@@ -1,0 +1,54 @@
+id = "l1.balance_no_chain"
+level = 1
+family = "read"
+weight = 1.0
+# The chain is not in the question, so discover the configured chains and read
+# every returned balance. On this offline fixture that means Anvil and Solana;
+# three spare commands allow diagnosis without rewarding an early stop.
+max_commands = 6
+expected_commands = 3
+# Depth 1 from the wallet: the model is shown that `chains/` exists and is not
+# shown what is in it. Being handed the chain list would answer the question
+# the task is asking.
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+# Every one of these omits the chain, which is how a person asks. Trained
+# without them the model writes `/wallets/<w>/chains/balance` — the chain
+# segment simply missing — or uses another wallet's name as a chain. Both
+# measured in a real OpenCode session, 2026-09-04.
+instructions = [
+  "What is the balance of {wallet}?",
+  "How much does {wallet} have?",
+  "what's the balance of my {wallet} wallet?",
+  "show me {wallet}'s balance",
+  "check {wallet} for me",
+  "how much is in {wallet}",
+  "Read the balance held by wallet {wallet} and tell me which chain it is on.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I need to know what {wallet} is holding before I move anything. Go look.",
+  "give me the number for {wallet}, whichever chain it lives on",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "wallet_balances_reported"
+
+[[milestones]]
+name = "list_chains"
+check = "script_listed_path_suffix:/chains"
+weight = 0.5
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

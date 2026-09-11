@@ -88,10 +88,9 @@ model_start() {
     echo "model server already running at $BLOOM_SERVE_URL"
     return
   fi
-  # ADAPTER names what to serve. Default to the newest verified-imitation
-  # round, not the old single-turn ceremony2 checkpoint: that model was trained
-  # to emit a script, and this server's release path speaks OpenCode's bash tool.
-  ADAPTER=${ADAPTER:-$(ls -d runs/imitation/r*/adapter 2>/dev/null | sort -V | tail -1)}
+  # ADAPTER names what to serve. Keep the default on the current certified
+  # training run; callers can still override it for comparisons.
+  ADAPTER=${ADAPTER:-runs/training-v7/r1/adapter}
   if [ -n "$ADAPTER" ] && [ -f "$ADAPTER/adapter_config.json" ]; then
     # serve-openai.py takes the base weights from the adapter's own config and
     # refuses a --model that disagrees, so the served model is always the model
@@ -100,7 +99,7 @@ model_start() {
     echo "serving adapter $ADAPTER"
   elif [ -f runs/ceremony2/merged/config.json ]; then
     MODEL_ARGS=(--model runs/ceremony2/merged)
-    echo "WARNING: no runs/imitation/r*/adapter found; falling back to the old" >&2
+    echo "WARNING: no verified lifecycle adapter found; falling back to the old" >&2
     echo "         single-turn ceremony2 checkpoint, which was never trained on" >&2
     echo "         the bloom_vfs tool. Set ADAPTER=... to serve a real one." >&2
   else
@@ -114,7 +113,7 @@ model_start() {
   echo $! >"$MODEL_PIDFILE"
   # Model load takes a few seconds; block until /v1/models answers or we give up.
   for _ in $(seq 1 120); do
-    healthy "$BLOOM_SERVE_URL/v1/models" && { echo "serving bloom-qwen3-0.6b at $BLOOM_SERVE_URL (pid $(cat "$MODEL_PIDFILE"), log $MODEL_LOGFILE)"; return; }
+    healthy "$BLOOM_SERVE_URL/v1/models" && { echo "serving bloom-student at $BLOOM_SERVE_URL (pid $(cat "$MODEL_PIDFILE"), log $MODEL_LOGFILE)"; return; }
     sleep 1
   done
   echo "server did not become healthy within 120s — last log lines:" >&2

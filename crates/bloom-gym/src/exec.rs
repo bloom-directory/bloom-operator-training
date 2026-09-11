@@ -10,8 +10,12 @@ use crate::dsl::{Command, Line, ParseError};
 use crate::env::Machine;
 use crate::tasks::TaskInstance;
 
-pub const MAX_OUTPUT_BYTES: usize = 512;
-pub const MAX_TOTAL_WAIT_MS: u64 = 2000;
+// Public multi-account projections exceed 512 bytes. Keep whole fixture
+// documents observable through both the canonical read and shell transports.
+pub const MAX_OUTPUT_BYTES: usize = 4096;
+// The native Solana reconciler polls every 15 seconds. Reference workflows
+// must be able to wait for its real receipt rather than inventing one.
+pub const MAX_TOTAL_WAIT_MS: u64 = 20000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CmdResult {
@@ -74,7 +78,15 @@ fn is_ceremony_control_path(path: &str) -> bool {
     matches!(
         path.rsplit('/').next(),
         Some("confirm" | "confirm.override" | "cancel" | "replace")
-    )
+    ) || is_petal_signing_route(path)
+}
+
+/// A write under a Petal's tree. Petal action routes sign through
+/// `bloom:sign`, so their first write is refused with `PermissionDenied`
+/// until the owner activates the exact approval — the same boundary an
+/// outbox `confirm` sits behind, reported the same way.
+pub fn is_petal_signing_route(path: &str) -> bool {
+    path.starts_with("/petals/")
 }
 
 /// Does this error mean "the approval ceremony has not happened yet"? Confirm
@@ -98,13 +110,46 @@ async fn resolve(path: &str, inst: &TaskInstance, vfs: &Vfs) -> Result<String, S
     let mut out = path
         .replace("{wallet}", &inst.wallet)
         .replace("{chain}", &inst.chain);
+    if out.contains("{wallet_address}") {
+        let address = vfs
+            .read(
+                &VfsPath::parse(&format!("/wallets/{}/address", inst.wallet))
+                    .map_err(|e| e.to_string())?,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+        out = out.replace("{wallet_address}", String::from_utf8_lossy(&address).trim());
+    }
+    if out.contains("{signing}") {
+        // A pending Petal signing request, by its request id. The id is
+        // allocated when the first (denied) write is dispatched, so like
+        // `{pending}` it is only resolvable after the fact.
+        let mut names: Vec<String> = vfs
+            .list(&VfsPath::parse("/petal-signing-requests").map_err(|e| e.to_string())?)
+            .await
+            .map_err(|e| format!("resolve {{signing}}: {e}"))?
+            .into_iter()
+            .filter_map(|e| e.name.strip_suffix(".json").map(str::to_owned))
+            .collect();
+        names.sort();
+        match names.len() {
+            1 => out = out.replace("{signing}", &names[0]),
+            0 => return Err("no entry for placeholder {signing}".into()),
+            n => return Err(format!("ambiguous placeholder {{signing}}: {n} entries")),
+        }
+    }
     for dir in ["pending", "sent"] {
         let bare = format!("{{{dir}}}");
         let ordinal_open = format!("{{{dir}:");
         if !out.contains(&bare) && !out.contains(&ordinal_open) {
             continue;
         }
-        let listing = format!("{}/{dir}", inst.outbox());
+        let marker = format!("/{dir}/{{{dir}");
+        let prefix = out
+            .split_once(&marker)
+            .map(|(p, _)| p.to_owned())
+            .unwrap_or_else(|| inst.outbox());
+        let listing = format!("{prefix}/{dir}");
         let entries = VfsPath::parse(&listing).map_err(|_| format!("bad path {listing}"))?;
         let mut names: Vec<String> = vfs
             .list(&entries)
@@ -292,6 +337,25 @@ pub async fn execute(
         }
 
         let raw_path = cmd.path().unwrap_or("/");
+        if let Command::Wallet(args) = cmd {
+            let outcome = machine.wallet_cli.commands.execute(args).await;
+            let (verb, path) = crate::wallet_cli::classify(args);
+            results.push(CmdResult {
+                cmd: line.raw.clone(),
+                ok: outcome.is_ok(),
+                output: outcome
+                    .as_ref()
+                    .map(|s| truncate(s.clone()))
+                    .unwrap_or_default(),
+                error: outcome.err().map(|e| e.to_string()),
+                verb: Some(verb),
+                path,
+                mode: None,
+                expected_sealed_denial: false,
+                exit_code: None,
+            });
+            continue;
+        }
         let resolved = match resolve(raw_path, inst, vfs).await {
             Ok(p) => p,
             Err(e) => {
@@ -366,10 +430,22 @@ pub async fn execute(
                     .collect::<Vec<_>>()
                     .join("\n")
             }),
-            Command::Write(_, v) => vfs
-                .write(&vpath, format!("{v}\n").as_bytes())
-                .await
-                .map(|_| String::new()),
+            Command::Write(_, v) => {
+                let mut value = v.clone();
+                if value.contains("{new_address}") {
+                    let name = inst.params.get("new_wallet").cloned().unwrap_or_default();
+                    let address = vfs
+                        .read(&VfsPath::parse(&format!("/wallets/{name}/address")).unwrap())
+                        .await;
+                    if let Ok(bytes) = address {
+                        value =
+                            value.replace("{new_address}", String::from_utf8_lossy(&bytes).trim());
+                    }
+                }
+                vfs.write(&vpath, format!("{value}\n").as_bytes())
+                    .await
+                    .map(|_| String::new())
+            }
             Command::WriteJson(_, v) => vfs
                 .write(&vpath, v.to_string().as_bytes())
                 .await
@@ -420,7 +496,9 @@ pub async fn execute(
                     Err(e) => Err(HandlerError::invalid(e.to_string())),
                 }
             }
-            Command::Wait(_) | Command::Done | Command::Approve => unreachable!("handled above"),
+            Command::Wait(_) | Command::Wallet(_) | Command::Done | Command::Approve => {
+                unreachable!("handled above")
+            }
         };
 
         let (ok, output, error, expected_denial) = match outcome {
@@ -477,13 +555,13 @@ pub fn parse_error_text(lines: &[Line]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate;
+    use super::{truncate, MAX_OUTPUT_BYTES};
 
     #[test]
     fn truncation_never_splits_a_utf8_character() {
-        // A multi-byte character straddling the 512-byte cut used to panic.
+        // A multi-byte character straddling the observation cut used to panic.
         for pad in 0..8 {
-            let s = "a".repeat(510 + pad) + &"é".repeat(20);
+            let s = "a".repeat(MAX_OUTPUT_BYTES - 2 + pad) + &"é".repeat(20);
             let out = truncate(s);
             assert!(out.ends_with("…[truncated]"));
             assert!(out.is_char_boundary(out.len()));

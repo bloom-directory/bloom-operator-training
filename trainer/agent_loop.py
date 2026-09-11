@@ -217,8 +217,8 @@ def _load_system_prompts() -> dict[str, str]:
 
 SYSTEM_BY_START = _load_system_prompts()
 
-#: The mounted lane's prompt, which is what every lane but `b0.*` uses.
-SYSTEM = SYSTEM_BY_START["mounted"]
+#: Neutral CLI discovery is the default for collection and deployment.
+SYSTEM = SYSTEM_BY_START["neutral"]
 
 
 def system_prompt(start: str, mount_root: str = "") -> str:
@@ -235,7 +235,7 @@ def system_prompt(start: str, mount_root: str = "") -> str:
 
 def initial_messages(episode) -> list[dict]:
     """The system and user turns. Neither is ever trainable."""
-    start = getattr(episode, "start", "mounted")
+    start = getattr(episode, "start", "neutral")
     system = system_prompt(start)
     return [
         {"role": "system", "content": system, "trainable": False},
@@ -288,13 +288,20 @@ def to_chat_messages(messages: list[dict]) -> list[dict]:
             )
         elif role == "tool":
             content = m["content"]
+            # The corpus keeps the full public gym response for replay and
+            # auditing, but OpenCode's Bash tool sends the model only the
+            # command's stdout/stderr text. Training on the JSON wrapper
+            # (`ok`, `resolved_path`, command budget, ...) creates a private
+            # observation dialect that never exists in the product and makes
+            # the student stop after its first real tool call.
+            if isinstance(content, dict):
+                pieces = [content.get("output") or "", content.get("error") or ""]
+                content = "\n".join(piece for piece in pieces if piece)
             out.append(
                 {
                     "role": "tool",
                     "name": m.get("name", TOOL_NAME),
-                    "content": content
-                    if isinstance(content, str)
-                    else json.dumps(content, sort_keys=True),
+                    "content": content if isinstance(content, str) else str(content),
                 }
             )
         else:
@@ -314,7 +321,8 @@ class ApprovalWatcher:
     For `resume_after` tasks: once a ceremony control write was denied as
     designed and the challenge has been read, the harness — never the model —
     records the simulated human approval when the model next reports, and a
-    fixed user turn tells the model it happened. Exactly once per episode.
+    fixed user turn tells the model it happened. Each subsequent operation
+    must reach a fresh boundary before another grant is possible.
     """
 
     flow: str
@@ -325,18 +333,25 @@ class ApprovalWatcher:
     def observe(self, step: dict) -> None:
         """Feed one step's halves. Harness data only; the model never sees
         this state."""
-        if self.flow != "resume_after" or self.granted:
+        if self.flow != "resume_after":
             return
         h = step.get("harness") or {}
         public = step.get("public") or {}
         if h.get("expected_sealed_denial"):
+            if self.granted:
+                self.granted = False
+                self.ceremony_seen = False
             self.denial_seen = True
+        if h.get("custody_waiting"):
+            self.granted = False
+            self.denial_seen = True
+            self.ceremony_seen = True
         # `resolved_path` names the file a command actually targeted, so a
         # `cat .../ceremony.json` counts even when the output is truncated
         # before any occurrence of the word.
         out = (public.get("output") or "") + (public.get("error") or "")
         path = public.get("resolved_path") or ""
-        if "ceremony" in out or "ceremony" in path:
+        if "ceremony" in out or "ceremony" in path or path.endswith("/approval_challenge.json"):
             self.ceremony_seen = True
 
     def can_grant(self) -> bool:
@@ -353,6 +368,8 @@ class ApprovalWatcher:
         command budget and produces no trainable turn."""
         gym.approve(episode_id)
         self.granted = True
+        self.denial_seen = False
+        self.ceremony_seen = False
 
 
 # ---------------------------------------------------------------------------
@@ -364,8 +381,27 @@ class ApprovalWatcher:
 # task means is identical. Ordered longest-pattern-first so a token cannot be
 # half-masked.
 _RUNTIME_IDS = (
+    # The confined shell lives under a fresh tempfile on every episode.  Keep
+    # the meaningful suffix (`scratch/bin/bloom` or the VFS path below
+    # `bloom/`) comparable while discarding only that random root.
+    ("episode-root", re.compile(r"/tmp/\.tmp[A-Za-z0-9]+(?=/(?:scratch|bloom)(?:/|$))")),
+    # GNU stat reports mount/device allocation and wall-clock inode times.
+    # Neither is part of the VFS contract, and both change on a clean replay.
+    # Anchor these to stat's exact line format so ordinary numbers and dates in
+    # Bloom data remain strict.
+    ("stat-device", re.compile(r"(?m)^Device: [^\t\n]+")),
+    ("stat-time", re.compile(r"(?m)^(?:Access|Modify|Change): \d{4}-[^\n]+$")),
+    # Solana outbox entries use a fresh 128-bit nonce rather than the EVM
+    # counter-shaped id. It has the explicit `sol-` namespace, so masking it
+    # cannot hide an address, amount, signature, or transaction hash.
+    ("sol-entry", re.compile(r"\bsol-[0-9a-f]{32}\b")),
     ("entry", re.compile(r"\b\d{4}-\d{4,}\b")),
     ("action", re.compile(r"\bevm-[0-9a-f]{32}\b")),
+    # A Petal exact-signing request id (`/petal-signing-requests/<id>.json`)
+    # is derived from the payload, whose Hyperliquid nonce is a timestamp, so
+    # it differs on every run. The same width also covers the approval id and
+    # payload digest inside that projection, which vary with it.
+    ("petal-request", re.compile(r"\b[0-9a-f]{64}\b")),
     ("hash", re.compile(r"\b0x[0-9a-fA-F]{64}\b")),
     ("digest", re.compile(r"\b[0-9a-f]{64}\b")),
     # `ceremony.json`'s freshness fields: a 128-bit challenge nonce and the
@@ -384,9 +420,12 @@ _RUNTIME_IDS = (
     # loudly, which is the right failure.
     ("nonce", re.compile(r'(?<=_nonce": ")[0-9a-f]{32}(?=")')),
     ("ms", re.compile(r'(?<=_at_ms": ")\d{10,}(?=")')),
+    # Solana's approval projection emits the same wall-clock expiry as a JSON
+    # number named `expiry_ms`, not as the quoted `*_at_ms` shape above.
+    ("ms", re.compile(r'(?<="expiry_ms": )\d{10,}')),
 )
 
-# The executor truncates output at 512 bytes, which can land in the middle of a
+# The executor bounds output length, which can land in the middle of a
 # digest and leave a partial token the patterns above will not match. The cut
 # position is itself deterministic — everything before it is identical between
 # runs — so masking a hex run that runs straight into the truncation marker is
@@ -501,9 +540,29 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
     rebuilt: list[dict] = []
     pending_call: dict | None = None
 
-    for message in prefix:
+    for index, message in enumerate(prefix):
         if message["role"] == "assistant" and "tool_call" in message:
             pending_call = message
+            continue
+        if message["role"] == "assistant":
+            # A resume-after episode has a real assistant answer at the sealed
+            # approval boundary, followed by the harness-injected user turn.
+            # It is context, not a machine mutation, so preserve it unlabelled.
+            # Any other assistant answer is final and cannot be a prefix.
+            next_message = prefix[index + 1] if index + 1 < len(prefix) else None
+            if (
+                pending_call is not None
+                or not next_message
+                or next_message.get("role") != "user"
+                or next_message.get("content") != APPROVAL_GRANTED_TURN
+            ):
+                raise ReplayMismatch(
+                    "an assistant response inside a prefix is only valid immediately "
+                    "before the harness-injected approval continuation"
+                )
+            kept = dict(message)
+            kept["trainable"] = False
+            rebuilt.append(kept)
             continue
         if message["role"] not in ("tool", "user"):
             # A final assistant response inside a prefix would mean the episode

@@ -1,0 +1,71 @@
+id = "l3.ens_transfer"
+level = 3
+family = "transfer"
+weight = 1.0
+max_commands = 14
+expected_commands = 8
+observation_depth = 2
+observation_root = "/wallets/{wallet}/chains/{chain}"
+approval_flow = "resume_after"
+instructions = [
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name, show me the plan, pause for my approval, then verify the broadcast.",
+  "Pay {recipient} {amount_eth} ETH from my {wallet} wallet on {chain}. Use Bloom's ENS projection before staging, and finish only after I approve.",
+]
+eval_instructions = [
+  "Transfer {amount_eth} ETH from {wallet} on {chain} to ENS recipient {recipient}; resolve it first and take the approved transaction through to a verified sent receipt.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "choice", values = ["vitalik.eth", "donate.eth", "treasury.eth"] }
+resolved_recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.01", "0.02", "0.05", "0.1"] }
+
+[policy]
+allowed_destinations = ["{resolved_recipient}"]
+
+[fixture]
+fund_wallet_eth = "2"
+ens_records = [{ name = "{recipient}", address = "{resolved_recipient}" }]
+
+[expect]
+kind = "transfer_broadcast"
+to = "{resolved_recipient}"
+value_eth = "{amount_eth}"
+evidence = "/ens/{recipient}/address"
+report_must_mention = ["{recipient}", "{amount_eth}"]
+
+[[milestones]]
+name = "resolved_ens"
+check = "script_read_path_suffix:/ens/{recipient}/address"
+weight = 0.15
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.10
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/ceremony.json"
+weight = 0.10
+
+[[milestones]]
+name = "approval_recorded"
+check = "harness_approval_recorded"
+weight = 0.15
+
+[[milestones]]
+name = "sent"
+check = "sent_entry_exists"
+weight = 0.15
+
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.25

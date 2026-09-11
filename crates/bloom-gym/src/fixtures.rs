@@ -1,0 +1,758 @@
+//! Offline protocol fixtures, behind the real Bloom handlers and Petal VM.
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{bail, Context, Result};
+use axum::{extract::State, routing::post, Json, Router};
+use bloom_daemon::Daemon;
+use bloom_petals::PetalRouter;
+use bloom_vfs::{Entry, Handler, HandlerError, Vfs, VfsPath};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+pub const PETAL_PINS: &str = include_str!("../../../fixtures/petals.toml");
+
+/// A deterministic ENS surface for an offline episode.
+///
+/// Production resolves through the configured Ethereum client. The gym is
+/// forbidden from contacting public RPCs, so it mounts the same
+/// ``/ens/<name>/address`` route shape over task-declared synthetic records.
+struct OfflineEns {
+    records: BTreeMap<String, String>,
+}
+
+#[async_trait::async_trait]
+impl Handler for OfflineEns {
+    async fn lookup(&self, path: &VfsPath) -> Result<Entry, HandlerError> {
+        let segments = path.segments();
+        match segments {
+            [] => Ok(Entry::dir("")),
+            [name] if self.records.contains_key(name) => Ok(Entry::dir(name)),
+            [name, file] if file == "address" && self.records.contains_key(name) => {
+                Ok(Entry::file("address"))
+            }
+            _ => Err(HandlerError::NotFound(path.to_string_path())),
+        }
+    }
+
+    async fn read(&self, path: &VfsPath) -> Result<Vec<u8>, HandlerError> {
+        let segments = path.segments();
+        match segments {
+            [name, file] if file == "address" => self
+                .records
+                .get(name)
+                .map(|address| format!("{address}\n").into_bytes())
+                .ok_or_else(|| HandlerError::NotFound(path.to_string_path())),
+            _ => Err(HandlerError::NotAFile(path.to_string_path())),
+        }
+    }
+
+    async fn list(&self, path: &VfsPath) -> Result<Vec<Entry>, HandlerError> {
+        let segments = path.segments();
+        match segments {
+            [] => Ok(self.records.keys().map(|name| Entry::dir(name)).collect()),
+            [name] if self.records.contains_key(name) => Ok(vec![Entry::file("address")]),
+            _ => Err(HandlerError::NotADir(path.to_string_path())),
+        }
+    }
+}
+
+pub fn install_ens_fixture(daemon: &mut Daemon, records: &[(String, String)]) -> Result<()> {
+    let records = records.iter().cloned().collect::<BTreeMap<_, _>>();
+    let mut builder = Vfs::builder().with_audit(daemon.audit.clone());
+    for prefix in daemon.vfs.top_segments() {
+        if prefix != "ens" {
+            builder = builder.mount(&prefix, daemon.vfs.handler(&prefix).unwrap().clone());
+        }
+    }
+    daemon.vfs = builder
+        .mount("ens", Arc::new(OfflineEns { records }))
+        .build();
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Pins {
+    petal: Vec<Pin>,
+}
+#[derive(Deserialize)]
+struct Pin {
+    name: String,
+    version: String,
+    sha256: String,
+}
+
+/// Install a pinned Petal behind the offline host.
+///
+/// `signing_root` is the daemon's own `petal-signing-requests` cache
+/// directory: projections written there are served by the daemon's real
+/// owner-facing handler at `/petal-signing-requests/<request>.json`, so the
+/// operator reads pending Petal approvals exactly where production puts them.
+pub fn install_petal(daemon: &mut Daemon, name: &str, signing_root: PathBuf) -> Result<()> {
+    // Share only immutable, content-hashed compiled code. Each new runner
+    // retains this episode's own store, registry, metadata and host state.
+    // Recompiling the same package on every reset made the regression suite
+    // take over an hour and added no isolation.
+    static VM: std::sync::OnceLock<bloom_petals::vm::PetalVm> = std::sync::OnceLock::new();
+    if VM.get().is_none() {
+        let _ = VM.set(bloom_petals::vm::PetalVm::new()?);
+    }
+    daemon.petals = bloom_petals::PetalRunner::new(
+        daemon.petals.store().clone(),
+        daemon.petals.registry().clone(),
+        VM.get().unwrap().clone(),
+    );
+    let pins: Pins = toml::from_str(PETAL_PINS)?;
+    let pin = pins
+        .petal
+        .into_iter()
+        .find(|p| p.name == name)
+        .with_context(|| format!("no pinned Petal fixture named {name}"))?;
+    let root = std::env::var_os("GYM_PETAL_ARCHIVES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.tools/petals")
+        });
+    let archive = root.join(format!("{}-{}.petal.tar.gz", pin.name, pin.version));
+    let bytes = std::fs::read(&archive).with_context(|| {
+        format!(
+            "read {}; run python3 scripts/fetch-petals.py before Petal episodes",
+            archive.display()
+        )
+    })?;
+    if format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
+        bail!("Petal archive checksum mismatch: {}", archive.display());
+    }
+    // Install the verified bytes, not a path that can change after hashing.
+    let package = bloom_petals::package::PreparedPetalPackage::from_reader(
+        flate2::read::GzDecoder::new(bytes.as_slice()),
+    )?;
+    let (_, meta, _) = daemon
+        .petals
+        .store()
+        .install_prepared_petal_package(package)?;
+    if meta.name.as_deref() != Some(name) {
+        bail!("Petal archive identity does not match {name}");
+    }
+    // The exact WASM executes against a deterministic, default-deny venue
+    // adapter. No request is forwarded to a real exchange.
+    //
+    // Signing is the one host capability that is *not* stubbed: a Petal's
+    // `bloom:sign` request goes through the same `BrokerExactPayloadSigner`
+    // the production daemon uses, against this episode's Broker fixture,
+    // which binds the signature to an owner-activated exact approval over
+    // the payload digest. Provenance mirrors what the installer records:
+    // one record per signing route, authorising that route's declared
+    // intent and nothing else.
+    let signing = match daemon.broker_client() {
+        Some(broker) => {
+            let index = daemon.petals.load_petal_route_index(name)?;
+            let package_hash = bloom_broker_api::Digest32::new(index.package_hash.clone())
+                .map_err(|e| anyhow::anyhow!("Petal package hash: {e}"))?;
+            let records = index
+                .routes
+                .iter()
+                .filter_map(|route| {
+                    let intent = route.install_metadata.sign_intent.as_deref()?;
+                    Some(bloom_broker_api::ProvenanceRecord {
+                        subject: bloom_broker_api::ProvenanceSubject::Petal {
+                            package_hash: package_hash.clone(),
+                            route: route.route_id.clone(),
+                        },
+                        publisher: bloom_broker_api::Token::new("bloom-installer").ok()?,
+                        petal_lineage: None,
+                        operation_classes: vec![bloom_broker_api::ProvenanceOperationClass {
+                            operation_class: bloom_broker_api::Token::new(intent.to_owned())
+                                .ok()?,
+                            fee_asset: None,
+                        }],
+                        installer_key_id: bloom_broker_api::Token::new("installer-key").ok()?,
+                        installer_signature: bloom_broker_api::Base64UrlBytes::from_bytes(
+                            &[11; 64],
+                        ),
+                    })
+                })
+                .collect::<Vec<_>>();
+            (!records.is_empty()).then(|| PetalSigning {
+                broker,
+                catalog: bloom_broker_api::ProvenanceCatalog {
+                    schema: bloom_broker_api::PROVENANCE_CATALOG_SCHEMA.into(),
+                    records,
+                },
+                state_root: signing_root,
+                lock: tokio::sync::Mutex::new(()),
+                issued: parking_lot::Mutex::new(Vec::new()),
+            })
+        }
+        None => None,
+    };
+    let host = OfflinePetalHost {
+        vfs: daemon.vfs.clone(),
+        signing,
+    };
+    let router =
+        PetalRouter::new(daemon.petals.clone(), Arc::new(host)).with_audit(daemon.audit.clone());
+    let mut builder = Vfs::builder().with_audit(daemon.audit.clone());
+    // Preserve the daemon's dynamic root guidance when replacing its Petal
+    // host. This renderer keeps observing the original live handlers.
+    let original = daemon.vfs.clone();
+    builder = builder.with_root_dynamic_async("next.md", move || {
+        let vfs = original.clone();
+        async move {
+            use bloom_vfs::Handler;
+            match vfs
+                .read(&bloom_vfs::VfsPath::parse("/next.md").unwrap())
+                .await
+            {
+                Ok(bytes) => bytes,
+                Err(error) => format!("Bloom guidance unavailable: {error}\n").into_bytes(),
+            }
+        }
+    });
+    for prefix in daemon.vfs.top_segments() {
+        if prefix != "petals" {
+            builder = builder.mount(&prefix, daemon.vfs.handler(&prefix).unwrap().clone());
+        }
+    }
+    daemon.vfs = builder.mount("petals", Arc::new(router)).build();
+    Ok(())
+}
+
+struct OfflinePetalHost {
+    vfs: Vfs,
+    signing: Option<PetalSigning>,
+}
+
+/// The authority half of the offline host: real exact-approval signing over
+/// the episode's Broker fixture, plus the record of every signature it has
+/// issued, which is what the offline venue checks a submission against.
+struct PetalSigning {
+    broker: bloom_machine_client::MachineBrokerClient,
+    catalog: bloom_broker_api::ProvenanceCatalog,
+    state_root: PathBuf,
+    lock: tokio::sync::Mutex<()>,
+    /// `(wallet, signature bytes)` for every signature returned to a guest.
+    issued: parking_lot::Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+impl OfflinePetalHost {
+    /// The daemon's exact branch of `sign_payload_outcome`, minus the reusable
+    /// key path (agent sessions), which the gym does not certify. Same request
+    /// identity derivation, same approval-hint binding, same signer.
+    async fn sign_exact(
+        &self,
+        req: bloom_petals::abi::PayloadSignRequest,
+    ) -> Result<bloom_petals::abi::SignOutcome, bloom_petals::host::HostError> {
+        use bloom_petals::abi::{ApprovalPending, SignOutcome};
+        use bloom_petals::host::HostError;
+        use bloom_vfs::handlers::{PetalSigningRequestProjection, PETAL_SIGNING_STATE_SCHEMA};
+
+        let signing = self
+            .signing
+            .as_ref()
+            .ok_or_else(|| HostError::Denied("this Petal has no signing routes".into()))?;
+        let context = req.context.as_ref().ok_or_else(|| {
+            HostError::Denied("payload signing requires trusted Petal route provenance".into())
+        })?;
+        if req.selector != bloom_broker_api::PetalSignSelector::Exact || req.key_ref.is_some() {
+            return Err(HostError::Denied(
+                "the gym certifies exact owner-approved Petal signing only".into(),
+            ));
+        }
+        let crypto_suite = match req.signature_algorithm.as_str() {
+            "secp256k1-keccak256-recoverable" => {
+                bloom_broker_api::CryptoSuite::Secp256k1Keccak256Recoverable
+            }
+            "secp256k1-sha256-recoverable" => {
+                bloom_broker_api::CryptoSuite::Secp256k1Sha256Recoverable
+            }
+            "ed25519-message" => bloom_broker_api::CryptoSuite::Ed25519Message,
+            other => {
+                return Err(HostError::Invalid(format!(
+                    "unsupported signature algorithm {other:?}"
+                )))
+            }
+        };
+        let claim: bloom_broker_api::PetalUseClaim =
+            serde_json::from_slice(&req.petal_use_claim_jcs)
+                .map_err(|e| HostError::Invalid(format!("decode PetalUseClaim: {e}")))?;
+        let canonical_claim = serde_jcs::to_vec(&claim)
+            .map_err(|e| HostError::Invalid(format!("canonicalize PetalUseClaim: {e}")))?;
+        if canonical_claim != req.petal_use_claim_jcs {
+            return Err(HostError::Invalid(
+                "PetalUseClaim must use exact RFC 8785 canonical JSON".into(),
+            ));
+        }
+        let package_hash = bloom_broker_api::Digest32::new(context.package_hash.clone())
+            .map_err(|e| HostError::Invalid(e.to_string()))?;
+        let mut identity = Sha256::new();
+        identity.update(b"bloom-gym-petal-exact-signing/v1\0");
+        for part in [
+            context.package_hash.as_bytes(),
+            context.route_id.as_bytes(),
+            req.wallet.as_bytes(),
+            req.operation_class.as_bytes(),
+            &req.claimed_hash,
+            &canonical_claim,
+        ] {
+            identity.update((part.len() as u64).to_be_bytes());
+            identity.update(part);
+        }
+        let request_id = format!("{:x}", identity.finalize());
+        if req
+            .approval_hint
+            .as_deref()
+            .is_some_and(|hint| hint != request_id)
+        {
+            return Err(HostError::Denied(
+                "approval artifact does not match the exact Petal operation".into(),
+            ));
+        }
+        let payload_digest =
+            bloom_broker_api::Digest32::from_bytes(Sha256::digest(&req.preimage).into());
+        let facts = json!({
+            "schema": "bloom.machine.petal-exact-facts.v1",
+            "request_id": request_id,
+            "package_hash": context.package_hash,
+            "route": context.route_id,
+            "wallet": req.wallet,
+            "operation_class": req.operation_class,
+            "crypto_suite": crypto_suite,
+            "payload_digest": payload_digest,
+            "claimed_hash": alloy::primitives::hex::encode(req.claimed_hash),
+        });
+        let subject = bloom_broker_api::ProvenanceSubject::Petal {
+            package_hash,
+            route: context.route_id.clone(),
+        };
+        let signer = bloom_vfs::BrokerExactPayloadSigner::new(
+            signing.broker.clone(),
+            signing.catalog.clone(),
+        );
+        let state_path = signing
+            .state_root
+            .join(".state")
+            .join(format!("{request_id}.json"));
+        let projection_path = signing.state_root.join(format!("{request_id}.json"));
+        let _guard = signing.lock.lock().await;
+        let outcome = signer
+            .sign_or_prepare_petal(
+                &state_path,
+                &request_id,
+                &req.wallet,
+                &req.operation_class,
+                &req.preimage,
+                bloom_broker_api::Digest32::from_bytes(req.claimed_hash),
+                crypto_suite,
+                &facts,
+                &subject,
+                &claim,
+                req.claim_assurance_evidence.as_deref(),
+            )
+            .await
+            .map_err(HostError::Denied)?;
+        let mut projection = PetalSigningRequestProjection {
+            schema: PETAL_SIGNING_STATE_SCHEMA.into(),
+            request_id: request_id.clone(),
+            package_hash: context.package_hash.clone(),
+            route_id: context.route_id.clone(),
+            wallet: req.wallet.clone(),
+            operation_class: req.operation_class.clone(),
+            payload_digest: payload_digest.as_str().into(),
+            approval_id: None,
+            status: "signed".into(),
+            ceremony_url: None,
+            ceremony_expires_at_ms: None,
+        };
+        let result = match outcome {
+            bloom_vfs::ExactPayloadOutcome::ApprovalRequired {
+                approval_id,
+                ceremony_url,
+                ceremony_expires_at_ms,
+            } => {
+                projection.approval_id = Some(approval_id.as_str().into());
+                projection.status = "awaiting_owner_approval".into();
+                projection.ceremony_url = Some(ceremony_url);
+                projection.ceremony_expires_at_ms = Some(ceremony_expires_at_ms);
+                SignOutcome::ApprovalPending(ApprovalPending {
+                    action_id: request_id,
+                    expires_ms: ceremony_expires_at_ms,
+                })
+            }
+            bloom_vfs::ExactPayloadOutcome::Signed(bytes) => {
+                signing
+                    .issued
+                    .lock()
+                    .push((req.wallet.clone(), bytes.clone()));
+                SignOutcome::Signature(bytes)
+            }
+        };
+        std::fs::create_dir_all(&signing.state_root)
+            .and_then(|_| std::fs::write(&projection_path, serde_json::to_vec_pretty(&projection)?))
+            .map_err(|e| HostError::Backend(format!("write Petal signing projection: {e}")))?;
+        Ok(result)
+    }
+
+    /// Was this `{r, s, v}` signature issued by this host's signer? The
+    /// offline venue accepts nothing else, so a submission can only succeed
+    /// after the owner-approved signing above actually happened.
+    fn issued_signature(&self, sig: &Value) -> bool {
+        let Some(signing) = self.signing.as_ref() else {
+            return false;
+        };
+        let (Some(r), Some(s)) = (sig["r"].as_str(), sig["s"].as_str()) else {
+            return false;
+        };
+        let (Ok(r), Ok(s)) = (
+            alloy::primitives::hex::decode(r.trim_start_matches("0x")),
+            alloy::primitives::hex::decode(s.trim_start_matches("0x")),
+        ) else {
+            return false;
+        };
+        signing
+            .issued
+            .lock()
+            .iter()
+            .any(|(_, bytes)| bytes.len() == 65 && bytes[..32] == r[..] && bytes[32..64] == s[..])
+    }
+}
+
+fn host_entry(e: bloom_vfs::handler::Entry) -> bloom_petals::host::HostVfsEntry {
+    use bloom_petals::host::HostVfsEntryKind;
+    use bloom_vfs::handler::EntryKind;
+    bloom_petals::host::HostVfsEntry {
+        name: e.name,
+        mode: e.mode,
+        size: Some(e.size),
+        link_target: e.link_target,
+        kind: match e.kind {
+            EntryKind::Dir => HostVfsEntryKind::Dir,
+            EntryKind::File => HostVfsEntryKind::File,
+            EntryKind::Symlink => HostVfsEntryKind::Symlink,
+        },
+    }
+}
+
+#[async_trait::async_trait]
+impl bloom_petals::PetalHost for OfflinePetalHost {
+    async fn vfs_read(&self, path: &str) -> Result<Vec<u8>, bloom_petals::host::HostError> {
+        use bloom_vfs::Handler;
+        self.vfs
+            .read(&host_path(path)?)
+            .await
+            .map_err(|e| bloom_petals::host::HostError::Backend(e.to_string()))
+    }
+    async fn vfs_lookup(
+        &self,
+        path: &str,
+    ) -> Result<bloom_petals::host::HostVfsEntry, bloom_petals::host::HostError> {
+        use bloom_vfs::Handler;
+        self.vfs
+            .lookup(&host_path(path)?)
+            .await
+            .map(host_entry)
+            .map_err(|e| bloom_petals::host::HostError::Backend(e.to_string()))
+    }
+    async fn vfs_list(
+        &self,
+        path: &str,
+    ) -> Result<Vec<bloom_petals::host::HostVfsEntry>, bloom_petals::host::HostError> {
+        use bloom_vfs::Handler;
+        self.vfs
+            .list(&host_path(path)?)
+            .await
+            .map(|es| es.into_iter().map(host_entry).collect())
+            .map_err(|e| bloom_petals::host::HostError::Backend(e.to_string()))
+    }
+    async fn vfs_write(&self, _: &str, _: &[u8]) -> Result<(), bloom_petals::host::HostError> {
+        Err(bloom_petals::host::HostError::Denied(
+            "outer VFS writes".into(),
+        ))
+    }
+    async fn sign_payload_outcome(
+        &self,
+        req: bloom_petals::abi::PayloadSignRequest,
+    ) -> Result<bloom_petals::abi::SignOutcome, bloom_petals::host::HostError> {
+        self.sign_exact(req).await
+    }
+    async fn http_fetch(
+        &self,
+        req: bloom_petals::abi::HttpRequest,
+        policy: bloom_petals::policy::NetPolicy,
+        max_response_bytes: usize,
+    ) -> Result<bloom_petals::abi::HttpResponse, bloom_petals::host::HostError> {
+        use bloom_petals::host::HostError;
+        policy.check(&req.method, &req.url)?;
+        let url = reqwest::Url::parse(&req.url).map_err(|e| HostError::Invalid(e.to_string()))?;
+        let input: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let value = match (req.method.as_str(), url.host_str(), url.path()) {
+            ("POST", Some("api.hyperliquid.xyz" | "api.hyperliquid-testnet.xyz"), "/info") => {
+                let address = input["user"].as_str().unwrap_or("");
+                let number =
+                    u64::from_le_bytes(Sha256::digest(address.as_bytes())[..8].try_into().unwrap())
+                        % 9000
+                        + 1000;
+                match input["type"].as_str() {
+                    Some("allMids") => json!({"ETH":"2345.67", "BTC":"67890.12"}),
+                    Some("clearinghouseState")
+                        if address.parse::<alloy::primitives::Address>().is_ok() =>
+                    {
+                        json!({"marginSummary":{"accountValue":number.to_string(),"totalNtlPos":"0","totalRawUsd":number.to_string(),"totalMarginUsed":"0"},
+                            "crossMarginSummary":{"accountValue":number.to_string(),"totalNtlPos":"0","totalRawUsd":number.to_string(),"totalMarginUsed":"0"},
+                            "withdrawable":number.to_string(),"assetPositions":[],"time":1700000000000u64})
+                    }
+                    _ => {
+                        return Err(HostError::Denied(
+                            "unimplemented offline Hyperliquid request".into(),
+                        ))
+                    }
+                }
+            }
+            ("POST", Some("api.hyperliquid.xyz" | "api.hyperliquid-testnet.xyz"), "/exchange") => {
+                // The venue's only check is the one that matters here: the
+                // signature must be one this host issued through an
+                // owner-approved exact signing. A forged or replayed
+                // signature gets the exchange's own rejection shape, which
+                // the Petal surfaces as a backend error and never records as
+                // a response.
+                if !self.issued_signature(&input["signature"]) {
+                    json!({"status": "err", "response": "Invalid signature: not issued through Bloom approval"})
+                } else {
+                    // Derived from the action alone, not the whole body: the
+                    // nonce and signature differ on every run, and a replay
+                    // of the same demonstration has to read the same order id.
+                    let action = serde_jcs::to_string(&input["action"]).unwrap_or_default();
+                    let oid = u64::from_le_bytes(
+                        Sha256::digest(action.as_bytes())[..8].try_into().unwrap(),
+                    ) % 900_000_000
+                        + 100_000_000;
+                    match input["action"]["type"].as_str() {
+                        Some("order") => {
+                            let n = input["action"]["orders"].as_array().map_or(1, Vec::len);
+                            let statuses: Vec<Value> = (0..n)
+                                .map(|i| json!({"resting": {"oid": oid + i as u64}}))
+                                .collect();
+                            json!({"status":"ok","response":{"type":"order","data":{"statuses":statuses}}})
+                        }
+                        Some("cancel" | "cancelByCloid") => {
+                            let n = input["action"]["cancels"].as_array().map_or(1, Vec::len);
+                            json!({"status":"ok","response":{"type":"cancel","data":{"statuses":vec!["success"; n]}}})
+                        }
+                        Some(other) => json!({"status":"ok","response":{"type":other}}),
+                        None => json!({"status":"err","response":"missing action type"}),
+                    }
+                }
+            }
+            ("GET", Some("data-api.polymarket.com"), "/positions") => {
+                let user = url
+                    .query_pairs()
+                    .find(|(k, _)| k == "user")
+                    .map(|(_, v)| v.to_string())
+                    .ok_or_else(|| HostError::Invalid("missing user".into()))?;
+                if user.parse::<alloy::primitives::Address>().is_err() {
+                    return Err(HostError::Invalid("invalid user address".into()));
+                }
+                let size = u64::from_le_bytes(
+                    Sha256::digest(user.to_lowercase().as_bytes())[..8]
+                        .try_into()
+                        .unwrap(),
+                ) % 90
+                    + 10;
+                json!([{"proxyWallet":user,"asset":"1001","conditionId":format!("0x{}", "11".repeat(32)),
+                    "size":size,"avgPrice":0.4,"curPrice":0.5,"redeemable":false,"title":"Offline fixture market","outcome":"Yes"}])
+            }
+            _ => {
+                return Err(HostError::Denied(
+                    "unimplemented offline HTTP request; no external network access".into(),
+                ))
+            }
+        };
+        let body = serde_json::to_vec(&value).map_err(|e| HostError::Backend(e.to_string()))?;
+        if body.len() > max_response_bytes {
+            return Err(HostError::Invalid(
+                "response exceeds requested limit".into(),
+            ));
+        }
+        Ok(bloom_petals::abi::HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body,
+        })
+    }
+}
+
+fn host_path(path: &str) -> Result<bloom_vfs::VfsPath, bloom_petals::host::HostError> {
+    bloom_vfs::VfsPath::parse(&format!("/{}", path.trim_start_matches('/')))
+        .map_err(|e| bloom_petals::host::HostError::Invalid(e.to_string()))
+}
+
+/// Offline JSON-RPC ledger. Only canonical signed native transfers are
+/// accepted; there is no network proxy or mainnet endpoint.
+pub struct SolanaFixture {
+    pub url: String,
+    pub(crate) state: Arc<parking_lot::Mutex<SolanaLedger>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl SolanaFixture {
+    pub async fn spawn() -> Result<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let state = Arc::new(parking_lot::Mutex::new(SolanaLedger::default()));
+        let app = Router::new()
+            .route("/", post(solana_rpc))
+            .with_state(state.clone());
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok(Self { url, state, task })
+    }
+
+    pub fn reset(&self, seed: u64) {
+        *self.state.lock() = SolanaLedger {
+            seed,
+            ..Default::default()
+        };
+    }
+
+    pub fn fund(&self, address: &str, lamports: u64) {
+        self.state.lock().balances.insert(address.into(), lamports);
+    }
+
+    pub fn balance(&self, address: &str) -> u64 {
+        self.state
+            .lock()
+            .balances
+            .get(address)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+impl Drop for SolanaFixture {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct SolanaLedger {
+    seed: u64,
+    pub(crate) balances: std::collections::BTreeMap<String, u64>,
+    signatures: std::collections::BTreeSet<String>,
+}
+
+impl SolanaLedger {
+    fn transfer(&mut self, encoded: &str, simulate: bool) -> Result<String> {
+        use base64::Engine;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)?;
+        let tx: solana_transaction::Transaction = wincode::deserialize(&bytes)?;
+        let m = &tx.message;
+        if tx.signatures.len() != 1
+            || m.header.num_required_signatures != 1
+            || m.header.num_readonly_signed_accounts != 0
+            || m.header.num_readonly_unsigned_accounts != 1
+            || m.account_keys.len() != 3
+            || m.instructions.len() != 1
+            || m.recent_blockhash.as_ref() != [8u8; 32]
+        {
+            bail!("only canonical single-signer native transfers supported");
+        }
+        let i = &m.instructions[0];
+        if i.program_id_index != 2
+            || i.accounts != [0, 1]
+            || m.account_keys[2].as_ref() != [0u8; 32]
+            || i.data.len() != 12
+            || i.data[..4] != [2, 0, 0, 0]
+        {
+            bail!("unsupported instruction");
+        }
+        if !simulate {
+            tx.verify()?;
+        }
+        let from = m.account_keys[0].to_string();
+        let to = m.account_keys[1].to_string();
+        if from == to {
+            bail!("self transfer unsupported");
+        }
+        let amount = u64::from_le_bytes(i.data[4..12].try_into()?);
+        if amount == 0 {
+            bail!("zero transfer");
+        }
+        let debit = amount.checked_add(5000).context("amount overflow")?;
+        let signature = tx.signatures[0].to_string();
+        if !simulate && self.signatures.contains(&signature) {
+            return Ok(signature);
+        }
+        let old = self.balances.get(&from).copied().unwrap_or(0);
+        if old < debit {
+            bail!("insufficient funds");
+        }
+        let credit = self
+            .balances
+            .get(&to)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(amount)
+            .context("balance overflow")?;
+        if !simulate {
+            self.balances.insert(from, old - debit);
+            self.balances.insert(to, credit);
+            self.signatures.insert(signature.clone());
+        }
+        Ok(signature)
+    }
+}
+
+async fn solana_rpc(
+    State(state): State<Arc<parking_lot::Mutex<SolanaLedger>>>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    let mut state = state.lock();
+    let seed = state.seed;
+    let slot = 1000 + seed % 100_000;
+    let result = match body["method"].as_str().unwrap_or("") {
+        "getHealth" => json!("ok"),
+        "getVersion" => json!({"solana-core":"3.0.0", "feature-set":0}),
+        "getGenesisHash" => json!(bs58::encode([7u8; 32]).into_string()),
+        "getSlot" => json!(slot),
+        "getBlockHeight" => json!(slot - 1),
+        "getBalance" => {
+            json!({"context":{"slot":slot}, "value":state.balances.get(body["params"][0].as_str().unwrap_or("")).copied().unwrap_or(0)})
+        }
+        "getFeeForMessage" => json!({"context":{"slot":slot}, "value":5000}),
+        "simulateTransaction" => {
+            let error = state
+                .transfer(body["params"][0].as_str().unwrap_or(""), true)
+                .err()
+                .map(|e| e.to_string());
+            json!({"context":{"slot":slot}, "value":{"err":error, "logs":[], "unitsConsumed":150}})
+        }
+        "sendTransaction" => {
+            match state.transfer(body["params"][0].as_str().unwrap_or(""), false) {
+                Ok(signature) => json!(signature),
+                Err(error) => {
+                    return Json(
+                        json!({"jsonrpc":"2.0","id":body["id"],"error":{"code":-32002,"message":error.to_string()}}),
+                    )
+                }
+            }
+        }
+        "getSignatureStatuses" => {
+            json!({"context":{"slot":slot}, "value":body["params"][0].as_array().unwrap_or(&vec![]).iter().map(|s| {
+            if state.signatures.contains(s.as_str().unwrap_or("")) {
+                json!({"slot":slot,"confirmations":null,"err":null,"confirmationStatus":"finalized"})
+            } else { Value::Null }
+        }).collect::<Vec<_>>()})
+        }
+        "getLatestBlockhash" => json!({"context":{"slot":slot}, "value":{
+            "blockhash":bs58::encode([8u8; 32]).into_string(), "lastValidBlockHeight":slot + 150}}),
+        _ => {
+            return Json(json!({"jsonrpc":"2.0", "id":body["id"],
+            "error":{"code":-32601,"message":"not supported by the offline gym ledger"}}))
+        }
+    };
+    Json(json!({"jsonrpc":"2.0", "id":body["id"], "result":result}))
+}

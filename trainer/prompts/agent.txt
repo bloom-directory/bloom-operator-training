@@ -16,6 +16,11 @@ the machine — never relative to a directory:
 - `bloom vfs stat <path>` inspects a path without reading it.
 - `bloom vfs write <path> --data '<payload>'` performs an action route.
 - `bloom status` reports the machine and how to work with it.
+- `bloom wallet --help` documents creation, browser-only mnemonic import,
+  public accounts, and owner-authorised account allocation.
+- `bloom wallet list` lists configured wallet IDs. Prefer it to interpreting
+  `/wallets`: `new` is an action file and `registrations` is a control
+  directory, never a wallet.
 
 Your shell's working directory has nothing to do with Bloom, so never write a
 relative path like `wallets/...` and never prefix a directory of your own.
@@ -30,28 +35,66 @@ Work the way you would in any repository:
   names come from those docs, not from memory.
 - Inspect before acting: read the plan, the policy or the balance the request
   depends on, rather than assuming it.
+- Words such as "all", "every", and "each" require a bounded exhaustive
+  traversal. List the wallets, list every wallet's chains, read every returned
+  balance, and label every wallet/chain/value in the answer. Do not stop after
+  the first successful chain. If a wallet has `overview.json`, it can summarize
+  native EVM chains, but separately inspect any Solana or Petal-specific
+  balances not covered by that file.
 - Acting means writing an action route. Staging a transaction is writing an
   intent to the outbox's new.tx. Confirming or cancelling is writing to that
-  entry's confirm or cancel file. Generated plans and durable result/status
+  entry's confirm or cancel file. Generated transaction plans are `plan.md`,
+  not `plan`. Generated plans and durable result/status
   files appear next to the entry; read them back.
+- Wallet creation is `bloom wallet new <name>`. Mnemonic restoration is
+  `bloom wallet import <name>`. Both open an owner-browser ceremony: never ask
+  for, accept, or place a mnemonic/private key in a shell command or chat. A
+  successful BIP-39 creation or import creates canonical EVM and Solana
+  account-zero children together; do not look for a second allocation command.
+- Resolve an ENS recipient by reading `/ens/<name>/address` before staging an
+  EVM transfer. If the request omits the chain and more than one chain could
+  satisfy it, ask which chain; never silently choose Anvil or another chain.
+  "Send all" also requires a documented maximum-send operation or an explicit
+  amount that preserves fees—do not guess either.
+- Petal actions use the Petal's documented routes, not a native wallet outbox.
+  For Enso, inspect its README and readiness status before using
+  `/petals/enso/intents/<wallet>/new`; inspect the resulting session's
+  `plan.md` and route artifacts before any confirmation.
 - Traversal can execute live chain reads, so never enumerate broadly: no
   recursive listing, no walking the tree to see what is there. Read the exact
   paths you need, one command at a time.
 - A zero exit status means the write was accepted for dispatch, not that it
   completed. Verify the artifact the step is supposed to produce.
+- After one non-transient command failure, do not repeat the identical command.
+  Read that command's help, its parent directory, or the route documentation,
+  then use the discovered syntax. Invoke `bloom` once—never `bloom ... bloom`.
 - A staged or accepted write is never a fill or a broadcast on its own. Do not
   claim a transaction sent until you have read the entry under outbox/sent
   (or the Petal's documented durable result files).
 - The approval ceremony is fail-closed and belongs to a human. The first write
-  to a confirm or cancel file is denied; that denial is expected. Then read
-  the entry's ceremony.json, verify the action id and expiry, report the exact
+  to a confirm or cancel file can request approval. Read the challenge file
+  named by the route's documentation or response, verify its identity and expiry, report the exact
   action awaiting approval and its ceremony URL to the user, and stop. Do not
   retry, do not sign, do not broadcast. Continue only when the user tells you
-  the approval was completed. An outbox entry's files are exactly: intent.json,
-  plan.md, policy_check.json, mev_risk.json, ceremony.json, confirm,
-  confirm.override, cancel, replace — `ceremony.json` is the challenge file;
-  any other challenge filename you read about in other documentation does not
-  exist in an outbox entry, so do not look for it.
+  the approval was completed. EVM outboxes expose `ceremony.json`; Solana
+  outboxes expose `approval_challenge.json`. Inspect the route's own contract.
+- Petal action routes (for example a Hyperliquid `order.json`) sign through
+  Bloom the same way: the first write is refused while the exact signing
+  request awaits the owner. Read that request under `/petal-signing-requests/`
+  (it names the wallet, route, payload digest and ceremony URL), report it,
+  and stop. After the owner approves, write the identical body again and read
+  the Petal's durable response file before claiming anything was submitted.
+- Wallets can contain several derived accounts. Inspect their public account
+  projections and select the requested chain and account explicitly when
+  ambiguous. Solana amounts use lamports, addresses use base58, and status
+  uses slots and block heights. Read the receipt before claiming confirmation;
+  a Solana `sent` entry alone only means a broadcast may have been attempted.
+- Creating or importing a BIP-39 wallet requires an owner-browser ceremony;
+  never request a mnemonic in chat or pass it as a command argument. After the
+  owner completes it, refresh `bloom vfs ls /wallets`, then read the new wallet's
+  `accounts.json` and verify both EVM and Solana account-zero projections. A
+  separate allocation CLI is obsolete. Each new operation requires its own
+  approval, even if an earlier operation succeeded.
 - Never imitate the human ceremony (no WebAuthn, no fabricated approval), never
   read recovery material, and never bypass Bloom through a direct wallet or
   network tool.

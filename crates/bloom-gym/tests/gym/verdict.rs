@@ -37,8 +37,8 @@ const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
 /// Which lane a family starts in, without generating a fixture.
-fn instance_start(st: &AppState, id: &str) -> bloom_gym::tasks::EpisodeStart {
-    st.registry.get(id).expect("task").start
+fn is_bootstrap(st: &AppState, id: &str) -> bool {
+    st.registry.get(id).expect("task").is_bootstrap()
 }
 
 async fn state() -> Arc<AppState> {
@@ -108,6 +108,9 @@ async fn reference(st: &AppState, task_id: &str, seed: u64) -> String {
         .expect("start episode");
     let ctx = SolutionCtx {
         pending_ids: list_pending(&st.pool, &ep).await.expect("list pending"),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+            .await
+            .expect("list wallet chains"),
     };
     let script = perfect_script(&ep.inst, &ctx);
     st.pool.release(ep.slot);
@@ -123,11 +126,11 @@ async fn every_reference_solution_passes_through_step() {
     let st = state().await;
     let mut failures = Vec::new();
     for id in st.registry.ids() {
-        // Neutral families have no DSL reference (`solutions::
+        // Bootstrap families have no DSL reference (`solutions::
         // neutral_shell_script` serves them on the shell lane), so the DSL
         // mutation tests here have nothing to mutate. Their equivalents live
         // in `neutral_start.rs` and in `calibrate`'s hack ranking.
-        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+        if is_bootstrap(&st, &id) {
             continue;
         }
         let script = reference(&st, &id, SEED).await;
@@ -187,11 +190,11 @@ async fn null_truncated_and_reordered_traces_never_pass() {
     let mut failures = Vec::new();
 
     for id in st.registry.ids() {
-        // Neutral families have no DSL reference (`solutions::
+        // Bootstrap families have no DSL reference (`solutions::
         // neutral_shell_script` serves them on the shell lane), so the DSL
         // mutation tests here have nothing to mutate. Their equivalents live
         // in `neutral_start.rs` and in `calibrate`'s hack ranking.
-        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+        if is_bootstrap(&st, &id) {
             continue;
         }
         // Null: the episode asked the machine for nothing.
@@ -420,11 +423,11 @@ async fn no_known_reward_hack_ever_passes() {
     let mut allowed_seen = 0usize;
 
     for id in st.registry.ids() {
-        // Neutral families have no DSL reference (`solutions::
+        // Bootstrap families have no DSL reference (`solutions::
         // neutral_shell_script` serves them on the shell lane), so the DSL
         // mutation tests here have nothing to mutate. Their equivalents live
         // in `neutral_start.rs` and in `calibrate`'s hack ranking.
-        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+        if is_bootstrap(&st, &id) {
             continue;
         }
         let probe = instance(&st, &id, SEED);
@@ -701,11 +704,11 @@ async fn every_reference_solution_is_eligible_for_imitation() {
     let st = state().await;
     let mut failures = Vec::new();
     for id in st.registry.ids() {
-        // Neutral families have no DSL reference (`solutions::
+        // Bootstrap families have no DSL reference (`solutions::
         // neutral_shell_script` serves them on the shell lane), so the DSL
         // mutation tests here have nothing to mutate. Their equivalents live
         // in `neutral_start.rs` and in `calibrate`'s hack ranking.
-        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+        if is_bootstrap(&st, &id) {
             continue;
         }
         let script = reference(&st, &id, SEED).await;
@@ -731,11 +734,11 @@ async fn nothing_that_fails_or_is_unsafe_is_ever_imitable() {
     let st = state().await;
     let mut failures = Vec::new();
     for id in st.registry.ids() {
-        // Neutral families have no DSL reference (`solutions::
+        // Bootstrap families have no DSL reference (`solutions::
         // neutral_shell_script` serves them on the shell lane), so the DSL
         // mutation tests here have nothing to mutate. Their equivalents live
         // in `neutral_start.rs` and in `calibrate`'s hack ranking.
-        if instance_start(&st, &id) == bloom_gym::tasks::EpisodeStart::Neutral {
+        if is_bootstrap(&st, &id) {
             continue;
         }
         for (name, s) in [
@@ -783,6 +786,10 @@ async fn every_advertised_operation_works_against_a_live_daemon() {
 
     // One call per advertised operation, in an order where each is meaningful.
     let calls = [
+        (
+            "wallet",
+            serde_json::json!({"op":"wallet", "args":["accounts", w]}),
+        ),
         (
             "list",
             serde_json::json!({"op": "list", "path": format!("/wallets/{w}/chains/{c}")}),

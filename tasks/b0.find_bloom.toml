@@ -31,7 +31,7 @@ eval_instructions = [
 ]
 
 [params]
-wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 
 [fixture]
 fund_wallet_eth = "10"

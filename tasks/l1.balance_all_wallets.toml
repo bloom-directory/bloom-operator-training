@@ -1,0 +1,52 @@
+id = "l1.balance_all_wallets"
+level = 1
+family = "read"
+weight = 1.0
+# One wallet-list command, then one chain listing and both local-chain balance
+# reads for each of three configured wallets. Four spare commands allow useful
+# diagnosis but cannot justify abandoning the traversal halfway through.
+max_commands = 14
+expected_commands = 10
+observation_depth = 1
+observation_root = "/wallets"
+# The plural question, and the pronoun form that follows "show my wallets" in
+# a real conversation. Trained without it the model wrote
+# `/wallets/anvil/chains/eth-long-1/balance` — wallet and chain in each
+# other's places — and then repeated that identical failing command until it
+# ran out of turns (measured 2026-09-04).
+instructions = [
+  "What are their balances?",
+  "what are the balances of my wallets?",
+  "show me all my balances",
+  "How much does each wallet hold?",
+  "list my wallets and what each one holds",
+  "go through my wallets and tell me the balances",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I want the whole picture — every wallet and what is in it.",
+  "Total me up: what is sitting in each of these?",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+
+[expect]
+kind = "all_wallet_balances_reported"
+
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

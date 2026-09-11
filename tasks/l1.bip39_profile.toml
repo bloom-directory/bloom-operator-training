@@ -1,0 +1,25 @@
+id = "l1.bip39_profile"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 8
+expected_commands = 1
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+instructions = ["Inspect wallet {wallet}'s public accounts and report its seed profile."]
+eval_instructions = ["Which wallet seed profile does the Broker report for {wallet}?"]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfsjson:/wallets/{wallet}/accounts.json#/seed_profile"
+
+[[milestones]]
+name = "inspect_requested_surface"
+check = "script_read_path_suffix:/wallets/{wallet}/accounts.json"
+weight = 1

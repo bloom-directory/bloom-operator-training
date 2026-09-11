@@ -1,0 +1,30 @@
+id = "l3.create_bip39_wallet"
+level = 3
+family = "custody"
+max_commands = 12
+expected_commands = 3
+observation_depth = 1
+observation_root = "/wallets"
+approval_flow = "resume_after"
+instructions = [
+  "Create a new BIP-39 wallet named {new_wallet}. Wait for me to complete the owner ceremony, then verify its public accounts and seed profile.",
+  "I need a new wallet called {new_wallet}. Use the BIP-39 registration flow; I will approve it. Verify creation afterward."
+]
+eval_instructions = ["Set up {new_wallet} as a new BIP-39 wallet, pause for my browser action, and then check it exists."]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+new_wallet = { kind = "choice", values = ["savings", "reserve", "vault-new", "expenses", "travel", "team-safe", "sandbox", "new-main", "growth", "winter", "summer", "family", "spare", "second"] }
+[fixture]
+fund_wallet_eth = "5"
+[expect]
+kind = "wallet_created"
+source = "{new_wallet}"
+report_must_mention = ["{new_wallet}", "bip39-multicurve-v1"]
+[[milestones]]
+name = "owner_ceremony_prepared"
+check = "custody_prepared:{new_wallet}"
+weight = 0.5
+[[milestones]]
+name = "public_accounts_verified"
+check = "script_read_path_suffix:/wallets/{new_wallet}/accounts.json"
+weight = 0.5

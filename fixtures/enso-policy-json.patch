@@ -1,0 +1,115 @@
+diff --git a/route/src/integration_tests.rs b/route/src/integration_tests.rs
+index 11ce5e7..442cae0 100644
+--- a/route/src/integration_tests.rs
++++ b/route/src/integration_tests.rs
+@@ -53,29 +53,29 @@ impl MockHost {
+         );
+         vfs.insert(
+             "wallets/test-wallet/addresses.json".to_string(),
+-            br#"{"wallet":"test-wallet","kind":"local","policy_status":"not_applicable"}"#.to_vec(),
++            br#"{"wallet":"test-wallet","kind":"bip39","policy_status":"broker_verified"}"#
++                .to_vec(),
+         );
+         vfs.insert(
+-            "wallets/test-wallet/policy.toml".to_string(),
+-            br#"
+-[mev]
+-max_slippage_bps = 100
+-
+-[defi]
+-enabled = true
+-allowed_source_chains = ["ethereum", "base", "polygon"]
+-allowed_destination_chains = ["ethereum", "base", "polygon"]
+-allowed_receivers = ["class:wallet_eoa"]
+-denied_receivers = []
+-allowed_routers = [
+-  "ethereum:0x1234567890abcdef1234567890abcdef12345678",
+-  "base:0x1234567890abcdef1234567890abcdef12345678",
+-  "polygon:0x1234567890abcdef1234567890abcdef12345678",
+-]
+-denied_protocols = []
+-allow_unknown_protocols = false
+-require_calldata_verification = false
+-"#
++            "wallets/test-wallet/policy.json".to_string(),
++            br#"{
++  "mev": {"max_slippage_bps": 100},
++  "defi": {
++    "enabled": true,
++    "allowed_source_chains": ["ethereum", "base", "polygon"],
++    "allowed_destination_chains": ["ethereum", "base", "polygon"],
++    "allowed_receivers": ["class:wallet_eoa"],
++    "denied_receivers": [],
++    "allowed_routers": [
++      "ethereum:0x1234567890abcdef1234567890abcdef12345678",
++      "base:0x1234567890abcdef1234567890abcdef12345678",
++      "polygon:0x1234567890abcdef1234567890abcdef12345678"
++    ],
++    "denied_protocols": [],
++    "allow_unknown_protocols": false,
++    "require_calldata_verification": false
++  }
++}"#
+             .to_vec(),
+        );
+
+@@ -711,16 +711,16 @@ fn empty_confirmation_is_rejected() {
+ }
+
+ #[test]
+-fn stale_passkey_policy_is_rejected() {
++fn unverified_wallet_policy_is_rejected() {
+     let mut host = MockHost::new().with_enso_response(build_enso_response_erc20());
+     host.vfs.insert(
+         "wallets/test-wallet/addresses.json".into(),
+-        br#"{"wallet":"test-wallet","kind":"passkey","policy_status":"stale"}"#.to_vec(),
++        br#"{"wallet":"test-wallet","kind":"bip39","policy_status":"stale"}"#.to_vec(),
+     );
+
+     let error =
+         crate::workflow::create(&mut host, "test-wallet", b"swap 100 usdc to eth").unwrap_err();
+-    assert!(error.contains("current policy signature"), "{error}");
++    assert!(error.contains("Broker-verified policy"), "{error}");
+ }
+
+ // ===========================================================================
+diff --git a/route/src/policy.rs b/route/src/policy.rs
+index d4af85a..144d999 100644
+--- a/route/src/policy.rs
++++ b/route/src/policy.rs
+@@ -131,26 +131,24 @@ fn receiver_matches(set: &BTreeSet<String>, ctx: &RoutePolicyContext<'_>) -> boo
+     set_contains_case_insensitive(set, &literal) || set_contains_case_insensitive(set, &class)
+ }
+
+-/// Load the current wallet policy and prove that a passkey wallet's policy is
+-/// signed. Bloom's transaction staging path independently verifies the
+-/// signature again, closing the read-to-stage race.
++/// Load the current Broker-authenticated wallet policy. Bloom's transaction
++/// staging path independently verifies the policy again, closing the
++/// read-to-stage race.
+ pub fn load_verified_policy<H: Host>(host: &mut H, wallet: &str) -> Result<VerifiedPolicy, String> {
+-    let policy_bytes = host.vfs_read(&format!("wallets/{wallet}/policy.toml"), 256 * 1024)?;
++    let policy_bytes = host.vfs_read(&format!("wallets/{wallet}/policy.json"), 256 * 1024)?;
+     let status_bytes = host.vfs_read(&format!("wallets/{wallet}/addresses.json"), 64 * 1024)?;
+     let status: WalletStatus = serde_json::from_slice(&status_bytes)
+         .map_err(|_| "wallet policy status is unavailable or malformed")?;
+
+-    if status.kind == "passkey" && status.policy_status != "signed" {
++    if status.policy_status != "broker_verified" {
+         return Err(format!(
+-            "passkey wallet policy is {}; a current policy signature is required",
+-            status.policy_status
++            "wallet kind {} has policy status {}; a current Broker-verified policy is required",
++            status.kind, status.policy_status
+         ));
+     }
+
+-    let policy_text =
+-        std::str::from_utf8(&policy_bytes).map_err(|_| "wallet policy is not UTF-8")?;
+-    let policy: WalletPolicy =
+-        toml::from_str(policy_text).map_err(|e| format!("wallet [defi] policy is invalid: {e}"))?;
++    let policy: WalletPolicy = serde_json::from_slice(&policy_bytes)
++        .map_err(|e| format!("wallet defi policy is invalid: {e}"))?;
+     Ok(VerifiedPolicy {
+         defi: policy.defi,
+         max_slippage_bps: policy.mev.max_slippage_bps,
