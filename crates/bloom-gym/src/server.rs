@@ -304,6 +304,7 @@ async fn step_ep(
                     error: Some(why),
                     verb: None,
                     path: None,
+                    paths: Vec::new(),
                     mode: None,
                     expected_sealed_denial: false,
                     exit_code: None,

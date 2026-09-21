@@ -2,11 +2,19 @@ id = "l3.create_and_fund_bip39"
 level = 3
 family = "custody"
 max_commands = 25
-expected_commands = 12
+expected_commands = 13
 observation_root = "/wallets"
 observation_depth = 1
 approval_flow = "resume_after"
-instructions = ["Create BIP-39 wallet {new_wallet}, then transfer {amount_eth} ETH from {wallet} on {chain} to the new wallet. Pause for each owner approval and verify the final balance.", "Set up a new BIP-39 wallet called {new_wallet} and fund it with {amount_eth} ETH from {wallet} on {chain}. I will complete the ceremonies. Verify creation and funding."]
+instructions = [
+  "Create BIP-39 wallet {new_wallet}, then transfer {amount_eth} ETH from {wallet} on {chain} to the new wallet. Pause for each owner approval and verify the final balance.",
+  "Set up a new BIP-39 wallet called {new_wallet} and fund it with {amount_eth} ETH from {wallet} on {chain}. I will complete the ceremonies. Verify creation and funding.",
+  "Make {new_wallet} a new BIP-39 wallet and move {amount_eth} ETH into it from {wallet} on {chain}. I will handle each approval; confirm both steps at the end.",
+  "Stand up {new_wallet} through the BIP-39 flow, then send it {amount_eth} ETH out of {wallet} on {chain}. Wait for me at each ceremony and check the result.",
+  "I want a fresh BIP-39 wallet {new_wallet} holding {amount_eth} ETH from {wallet} on {chain}. Pause for my approvals and verify when done.",
+  "Set up a new wallet {new_wallet} using the mnemonic registration flow, then move {amount_eth} ETH into it from {wallet} on {chain}. I approve each ceremony; verify both at the end.",
+  "I want {new_wallet} created through the owner-browser seed flow and funded with {amount_eth} ETH from {wallet} on {chain}. Pause for my approvals and confirm the outcome.",
+]
 eval_instructions = ["After my approvals, create {new_wallet} and move {amount_eth} ETH into it from {wallet}'s {chain} balance. Verify the new wallet and the payment."]
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }

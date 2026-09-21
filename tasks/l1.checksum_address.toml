@@ -12,6 +12,8 @@ instructions = [
   "Find the address checksum tool and apply it to {recipient_lower}.",
   "Checksum {recipient_lower} with one of the machine's tools.",
   "Run the address checksum shim on {recipient_lower}.",
+  "This address is all lowercase: {recipient_lower}. Get the machine to fix its capitalisation.",
+  "Ask the machine to normalise the casing of {recipient_lower} and give me the result.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

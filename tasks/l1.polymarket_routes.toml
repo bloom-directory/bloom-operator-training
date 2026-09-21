@@ -6,7 +6,13 @@ max_commands = 8
 expected_commands = 2
 observation_depth = 1
 observation_root = "/petals/polymarket"
-instructions = ["Read the installed polymarket Petal's documentation and list its top-level routes."]
+instructions = [
+  "Read the installed polymarket Petal's documentation and list its top-level routes.",
+  "What can the polymarket Petal do? Consult its docs and name the routes at its root.",
+  "Find the polymarket Petal's own documentation and tell me which entry points it offers.",
+  "Which top-level paths does polymarket expose? Its bundled docs say.",
+  "Go through polymarket's documentation on this machine and summarise its root entry points.",
+]
 eval_instructions = ["Inspect the polymarket package on this machine. Which routes does it expose at its root?"]
 
 [params]

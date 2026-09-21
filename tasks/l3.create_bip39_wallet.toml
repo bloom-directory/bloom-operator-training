@@ -2,13 +2,16 @@ id = "l3.create_bip39_wallet"
 level = 3
 family = "custody"
 max_commands = 12
-expected_commands = 3
+expected_commands = 4
 observation_depth = 1
 observation_root = "/wallets"
 approval_flow = "resume_after"
 instructions = [
   "Create a new BIP-39 wallet named {new_wallet}. Wait for me to complete the owner ceremony, then verify its public accounts and seed profile.",
-  "I need a new wallet called {new_wallet}. Use the BIP-39 registration flow; I will approve it. Verify creation afterward."
+  "I need a new wallet called {new_wallet}. Use the BIP-39 registration flow; I will approve it. Verify creation afterward.",
+  "Register {new_wallet} as a fresh BIP-39 wallet. I will finish the owner step in the browser; afterwards confirm its accounts and seed profile.",
+  "Add a wallet called {new_wallet} using the BIP-39 registration path. Pause for my approval, then check it came out right.",
+  "Stand up {new_wallet} through the BIP-39 registration flow. I will approve in the browser; confirm the result afterwards.",
 ]
 eval_instructions = ["Set up {new_wallet} as a new BIP-39 wallet, pause for my browser action, and then check it exists."]
 [params]

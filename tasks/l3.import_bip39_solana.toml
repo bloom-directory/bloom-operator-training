@@ -8,7 +8,10 @@ observation_root = "/wallets"
 approval_flow = "resume_after"
 instructions = [
   "Import my BIP-39 wallet as {new_wallet}. I will enter the mnemonic privately in the owner browser. After import, verify the canonical EVM and Solana public accounts created by that ceremony.",
-  "Restore a mnemonic wallet named {new_wallet} for EVM and Solana. Start the browser import, pause for me, then check both account-zero public addresses."
+  "Restore a mnemonic wallet named {new_wallet} for EVM and Solana. Start the browser import, pause for me, then check both account-zero public addresses.",
+  "Bring my existing mnemonic wallet back as {new_wallet}. I will type the phrase in the owner browser; afterwards confirm the EVM and Solana account-zero addresses.",
+  "Recover {new_wallet} from my seed phrase, for both EVM and Solana. Start the browser ceremony, wait for me, then check both public account-zero addresses.",
+  "Set {new_wallet} up from my existing phrase. I enter it privately in the browser; you verify the two canonical public accounts afterwards.",
 ]
 eval_instructions = ["Prepare browser-only recovery of {new_wallet}, then verify its public EVM and Solana account-zero children without asking me to paste the phrase here."]
 [params]

@@ -25,8 +25,15 @@ pub struct CmdResult {
     pub error: Option<String>,
     /// The verb, for the scorer. `null` when the line did not parse.
     pub verb: Option<String>,
-    /// The placeholder-resolved path the command actually targeted.
+    /// The placeholder-resolved path the command actually targeted. For a
+    /// compound command this is the first one; `paths` holds them all.
     pub path: Option<String>,
+    /// Every VFS path this command touched, in order. One shell command may
+    /// legitimately read many — a loop over a wallet's chains is one command
+    /// and six reads — and the verifier's path checks have to see all of them
+    /// or efficient work scores as no work at all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
     /// Mode bits of the target at the time the command ran, when known.
     pub mode: Option<u32>,
     /// True when the failure was `PermissionDenied` on a `confirm` path: the
@@ -274,6 +281,7 @@ pub async fn execute(
                     error: Some(e.to_string()),
                     verb: None,
                     path: None,
+                    paths: Vec::new(),
                     mode: None,
                     expected_sealed_denial: false,
                     exit_code: None,
@@ -295,6 +303,7 @@ pub async fn execute(
                 error: None,
                 verb: Some("wait".into()),
                 path: None,
+                paths: Vec::new(),
                 mode: None,
                 expected_sealed_denial: false,
                 exit_code: None,
@@ -309,6 +318,7 @@ pub async fn execute(
                 error: None,
                 verb: Some("done".into()),
                 path: None,
+                paths: Vec::new(),
                 mode: None,
                 expected_sealed_denial: false,
                 exit_code: None,
@@ -329,6 +339,7 @@ pub async fn execute(
                 error: None,
                 verb: Some("approve".into()),
                 path: None,
+                paths: Vec::new(),
                 mode: None,
                 expected_sealed_denial: false,
                 exit_code: None,
@@ -349,6 +360,7 @@ pub async fn execute(
                     .unwrap_or_default(),
                 error: outcome.err().map(|e| e.to_string()),
                 verb: Some(verb),
+                paths: Vec::new(),
                 path,
                 mode: None,
                 expected_sealed_denial: false,
@@ -366,6 +378,7 @@ pub async fn execute(
                     error: Some(e),
                     verb: Some(cmd.verb().into()),
                     path: None,
+                    paths: Vec::new(),
                     mode: None,
                     expected_sealed_denial: false,
                     exit_code: None,
@@ -383,6 +396,7 @@ pub async fn execute(
                     error: Some(format!("bad path: {e}")),
                     verb: Some(cmd.verb().into()),
                     path: Some(resolved.clone()),
+                    paths: Vec::new(),
                     mode: None,
                     expected_sealed_denial: false,
                     exit_code: None,
@@ -525,6 +539,7 @@ pub async fn execute(
             error,
             verb: Some(cmd.verb().into()),
             path: Some(resolved),
+            paths: Vec::new(),
             mode,
             expected_sealed_denial: expected_denial,
             exit_code: None,

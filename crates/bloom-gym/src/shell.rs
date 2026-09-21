@@ -381,6 +381,87 @@ fn truncate_out(s: &str) -> String {
 /// path that is not the mount itself, counts. False positives cost a harness
 /// flag someone can read; false negatives cost the sandbox its meaning.
 pub fn command_escapes_mount(command: &str, mount: &Path) -> bool {
+    // A fan-out is many simple commands in one line (`for c in ...; do bloom
+    // vfs cat ...; done`). The whole string's head is `for`, which is neither
+    // `bloom` nor a host path, so the line has to be judged segment by
+    // segment — and the loop's own word list has to be judged too, or
+    // `for p in /etc/passwd; do cat "$p"; done` passes as control flow.
+    let segments = crate::episode::shell_segments(command);
+    if segments.len() > 1 {
+        // A line whose every command is `bloom` (plus the shell's own
+        // scaffolding) is a VFS sweep: its absolute paths name places inside
+        // the machine, exactly as in the single-command case.
+        let driven_by_bloom = segments.iter().all(|segment| {
+            if loop_words(segment).is_some() {
+                return true; // the loop's word list is data, judged below
+            }
+            let head = strip_keywords(segment).split_whitespace().next().unwrap_or("");
+            head.is_empty()
+                || head.rsplit('/').next().unwrap_or("").ends_with("bloom")
+                || matches!(head, "printf" | "echo")
+        });
+        if driven_by_bloom {
+            // Every command in the line is `bloom`, so its absolute words name
+            // places inside the machine — including the loop's list.
+            return command.contains("..");
+        }
+        return segments.iter().any(|segment| match loop_words(segment) {
+            // Some other program consumes this list, so its words are host
+            // paths: `for p in /etc/passwd; do cat "$p"; done`.
+            Some(words) => words.iter().any(|w| word_escapes_mount(w, mount)),
+            None => segment_escapes_mount(strip_keywords(segment), mount),
+        });
+    }
+    segment_escapes_mount(command, mount)
+}
+
+/// Is this single word a host path outside the mount?
+fn word_escapes_mount(word: &str, mount: &Path) -> bool {
+    let word = word.trim_matches(|c: char| c == '\'' || c == '"' || c == ';');
+    let word = word.trim_start_matches(['<', '>', '|', '&']);
+    word.contains("..")
+        || (word.starts_with('/')
+            && word != "/"
+            && !word.starts_with(&*mount.to_string_lossy()))
+}
+
+/// The word list of a `for VAR in WORDS` segment.
+fn loop_words(segment: &str) -> Option<Vec<&str>> {
+    let mut words = segment.split_whitespace();
+    if words.next()? != "for" {
+        return None;
+    }
+    let _var = words.next()?;
+    if words.next()? != "in" {
+        return None;
+    }
+    Some(words.take_while(|w| *w != "do").collect())
+}
+
+/// Drop the shell keywords that introduce a command, so what remains is the
+/// command itself: `do bloom vfs cat x` is a `bloom` call, and `for p in
+/// /etc/passwd` is a host path that still has to be checked.
+fn strip_keywords(segment: &str) -> &str {
+    let mut rest = segment.trim();
+    loop {
+        let Some((head, tail)) = rest.split_once(char::is_whitespace) else {
+            // A segment that is nothing but a keyword (`done`, `fi`) is pure
+            // control flow and carries no command at all.
+            return if crate::episode::SHELL_KEYWORDS.contains(&rest) {
+                ""
+            } else {
+                rest
+            };
+        };
+        if crate::episode::SHELL_KEYWORDS.contains(&head) {
+            rest = tail.trim_start();
+            continue;
+        }
+        return rest;
+    }
+}
+
+fn segment_escapes_mount(command: &str, mount: &Path) -> bool {
     // A `bloom` invocation's arguments are VFS paths, not host paths:
     // `/wallets/alice` names a place inside the machine and the shim resolves
     // it under the mount by construction. Analysing them as filesystem paths

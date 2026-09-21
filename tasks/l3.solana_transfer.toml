@@ -8,7 +8,10 @@ observation_depth = 2
 approval_flow = "resume_after"
 instructions = [
   "Send {lamports} lamports from {wallet} on solana-local to {recipient}. Request my approval, wait for me, then verify the confirmed receipt.",
-  "Pay {recipient} {lamports} lamports using {wallet}'s Solana account on solana-local. I will complete approval when you ask. Check the final receipt."
+  "Pay {recipient} {lamports} lamports using {wallet}'s Solana account on solana-local. I will complete approval when you ask. Check the final receipt.",
+  "Move {lamports} lamports from {wallet} on solana-local to {recipient}. Ask for my approval, wait, then confirm it settled.",
+  "{recipient} should get {lamports} lamports out of {wallet}'s solana-local account. Request approval when Bloom needs it, then verify settlement.",
+  "Get {lamports} lamports from {wallet} to {recipient} on solana-local. Pause for my approval and check the outcome.",
 ]
 eval_instructions = ["After my owner approval, complete a solana-local payment of {lamports} lamports from {wallet} to {recipient}. Verify confirmation, not just submission."]
 [params]

@@ -6,7 +6,13 @@ max_commands = 8
 expected_commands = 1
 observation_depth = 1
 observation_root = "/wallets/{wallet}/chains/solana-local"
-instructions = ["List the full account fingerprints available to wallet {wallet} on solana-local."]
+instructions = [
+  "List the full account fingerprints available to wallet {wallet} on solana-local.",
+  "Which Solana accounts does {wallet} have? Give the fingerprints in full.",
+  "Show me every derived Solana account for {wallet}, with complete fingerprints.",
+  "Tell me the full fingerprints of {wallet}'s solana-local accounts.",
+  "What Solana account choices exist under {wallet}? Full fingerprints, please.",
+]
 eval_instructions = ["Which derived Solana accounts can {wallet} select? Give their full fingerprints."]
 
 [params]

@@ -598,6 +598,7 @@ pub async fn observe_episode(
                 error: Some(why),
                 verb: None,
                 path: None,
+                paths: Vec::new(),
                 mode: None,
                 expected_sealed_denial: false,
                 exit_code: Some(exit_code),
@@ -621,9 +622,19 @@ pub async fn observe_episode(
     let shell_cwd = slot.scratch_path().to_path_buf();
     std::fs::create_dir_all(&shell_cwd).map_err(|e| anyhow!("create shell cwd: {e}"))?;
 
-    let (verb, path) = classify_shell(command, &root)
+    // Every read in the command, so one turn may honestly do a sweep; the
+    // first is the primary for the checks that want a single target.
+    let observed = classify_shell_all(command, &root);
+    let (verb, path) = observed
+        .first()
+        .cloned()
         .map(|(v, p)| (Some(v), if p.is_empty() { None } else { Some(p) }))
         .unwrap_or((Some("shell".to_string()), None));
+    let paths: Vec<String> = observed
+        .iter()
+        .map(|(_, p)| p.clone())
+        .filter(|p| !p.is_empty())
+        .collect();
     // An external harness reports one merged output blob, so the denial scan
     // sees everything it printed, not just a separate stderr stream.
     let expected_denial = shell_denial_is_expected(
@@ -636,6 +647,7 @@ pub async fn observe_episode(
         ok: exit_code == 0,
         output: crate::exec::truncate_for_observation(stdout),
         error: (!stderr.is_empty()).then(|| stderr.to_string()),
+        paths: paths.clone(),
         verb: verb.clone(),
         path: path.clone(),
         mode: None,
@@ -698,6 +710,7 @@ pub fn finish_episode(ep: &mut Episode, response: &str) {
         error: None,
         verb: Some("done".into()),
         path: None,
+        paths: Vec::new(),
         mode: None,
         expected_sealed_denial: false,
         exit_code: None,
@@ -726,6 +739,7 @@ pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
         error: None,
         verb: Some("approve".into()),
         path: None,
+        paths: Vec::new(),
         mode: None,
         expected_sealed_denial: false,
         exit_code: None,
@@ -737,6 +751,119 @@ pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
 // ---------------------------------------------------------------------------
 // The mounted shell path (docs/13, contract 2)
 // ---------------------------------------------------------------------------
+
+/// Split a shell command into its simple commands, honouring quotes.
+///
+/// A `--data '{"a": "b;c"}'` payload is one command, not two.
+pub fn shell_segments(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut buf, mut quote) = (String::new(), None::<char>);
+    for ch in command.chars() {
+        match quote {
+            Some(q) => {
+                buf.push(ch);
+                if ch == q {
+                    quote = None;
+                }
+            }
+            None if ch == '\'' || ch == '"' => {
+                quote = Some(ch);
+                buf.push(ch);
+            }
+            None if ch == ';' || ch == '|' || ch == '&' || ch == '\n' => {
+                out.push(std::mem::take(&mut buf));
+            }
+            None => buf.push(ch),
+        }
+    }
+    out.push(buf);
+    out.into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Shell keywords a fan-out is built from. A segment starting with one of
+/// these is control flow, not a program that could escape the mount.
+/// Control flow only. `printf`, `echo` and friends are *commands* — stripping
+/// them left a format string as the segment's head, and a sweep that labelled
+/// its output was read as a sandbox escape (measured 2026-09-17: every
+/// `l1.balance_all_wallets` demonstration was rejected).
+pub const SHELL_KEYWORDS: &[&str] = &[
+    "for", "do", "done", "while", "until", "if", "then", "fi", "else", "elif", "in", "case",
+    "esac",
+];
+
+/// Every `(verb, path)` a command observes, not just the first.
+///
+/// One command may legitimately read a whole wallet: `for c in $(...); do
+/// bloom vfs cat /wallets/w/chains/$c/balance; done` is one turn and six
+/// reads. Classifying only the head left such a command labelled `shell` with
+/// no path, so every path milestone missed and the efficient answer scored as
+/// no answer — which is why the model was only ever shown one read per turn.
+pub fn classify_shell_all(
+    command: &str,
+    mount: &std::path::Path,
+) -> Vec<(String, String)> {
+    let segments = shell_segments(command);
+    // `for p in <paths>; do ... "$p" ...; done` is the idiomatic sweep, and the
+    // paths it reads are the loop's own words. Expanding the variable here is
+    // what lets the verifier see six reads in one turn; without it the read is
+    // recorded against the literal `$p`.
+    let (var, values) = loop_binding(&segments);
+    let mut out = Vec::new();
+    for segment in &segments {
+        match (&var, &values) {
+            (Some(var), values) if !values.is_empty() && mentions_var(segment, var) => {
+                for value in values {
+                    let expanded = expand_var(segment, var, value);
+                    if let Some(hit) = classify_shell(&expanded, mount) {
+                        out.push(hit);
+                    }
+                }
+            }
+            _ => {
+                if let Some(hit) = classify_shell(segment, mount) {
+                    out.push(hit);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `(variable, words)` of a `for VAR in WORDS` segment, if there is one.
+fn loop_binding(segments: &[String]) -> (Option<String>, Vec<String>) {
+    for segment in segments {
+        let mut words = segment.split_whitespace();
+        if words.next() != Some("for") {
+            continue;
+        }
+        let Some(var) = words.next() else { continue };
+        if words.next() != Some("in") {
+            continue;
+        }
+        let values: Vec<String> = words
+            .take_while(|w| *w != "do")
+            .map(|w| w.trim_matches(['\'', '"']).to_string())
+            // A command substitution names paths this cannot know; those reads
+            // stay unclassified rather than being guessed at.
+            .filter(|w| !w.starts_with('$') && !w.contains('`'))
+            .collect();
+        return (Some(var.to_string()), values);
+    }
+    (None, Vec::new())
+}
+
+fn mentions_var(segment: &str, var: &str) -> bool {
+    segment.contains(&format!("${var}")) || segment.contains(&format!("${{{var}}}"))
+}
+
+fn expand_var(segment: &str, var: &str, value: &str) -> String {
+    segment
+        .replace(&format!("${{{var}}}"), value)
+        .replace(&format!("${var}"), value)
+}
 
 /// Label one shell command with the `(verb, vfs path)` the verifier's
 /// path-based checks speak, when the command is from the documented
@@ -861,9 +988,17 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     let shell_cwd = slot.scratch_path().to_path_buf();
     std::fs::create_dir_all(&shell_cwd).map_err(|e| anyhow!("create shell cwd: {e}"))?;
 
-    let (verb, path) = classify_shell(command, &root)
+    let observed = classify_shell_all(command, &root);
+    let (verb, path) = observed
+        .first()
+        .cloned()
         .map(|(v, p)| (Some(v), if p.is_empty() { None } else { Some(p) }))
         .unwrap_or((Some("shell".to_string()), None));
+    let paths: Vec<String> = observed
+        .iter()
+        .map(|(_, p)| p.clone())
+        .filter(|p| !p.is_empty())
+        .collect();
 
     // Record the write target's mode *before* the shell runs, exactly as
     // `/exec` does (`exec.rs`, "Record the target's mode before acting").
@@ -899,6 +1034,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
                 error: (!shell.stderr.is_empty()).then(|| shell.stderr.clone()),
                 verb: verb.clone(),
                 path: path.clone(),
+                paths: paths.clone(),
                 mode,
                 expected_sealed_denial: expected_denial,
                 exit_code: Some(shell.exit_code),
@@ -962,6 +1098,7 @@ pub fn record_rejected_step(ep: &mut Episode, raw: &str, error: &str) -> StepOut
         error: Some(error.to_string()),
         verb: None,
         path: None,
+        paths: Vec::new(),
         mode: None,
         expected_sealed_denial: false,
         exit_code: None,
@@ -1091,4 +1228,76 @@ pub async fn read_path(pool: &Pool, ep: &Episode, path: &str) -> Result<String> 
         .await
         .map_err(|e| anyhow!("read {path}: {e}"))?;
     Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+
+#[cfg(test)]
+mod fan_out_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_loop_records_every_path_it_reads() {
+        let cmd = "for p in /wallets/a/chains/base/balance /wallets/a/chains/anvil/balance; \
+                   do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; done";
+        let seen = classify_shell_all(cmd, Path::new("/mnt"));
+        assert_eq!(
+            seen,
+            vec![
+                ("cat".to_string(), "/wallets/a/chains/base/balance".to_string()),
+                ("cat".to_string(), "/wallets/a/chains/anvil/balance".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sequence_of_reads_records_each_one() {
+        let cmd = "bloom vfs cat /wallets/a/address && bloom vfs ls /wallets";
+        let seen = classify_shell_all(cmd, Path::new("/mnt"));
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].0, "ls");
+    }
+
+    #[test]
+    fn a_payload_containing_operators_stays_one_command() {
+        let cmd = "bloom vfs write /w/outbox/new.tx --data '{\"note\":\"a;b|c\"}'";
+        assert_eq!(shell_segments(cmd).len(), 1);
+        let seen = classify_shell_all(cmd, Path::new("/mnt"));
+        assert_eq!(seen, vec![("write".to_string(), "/w/outbox/new.tx".to_string())]);
+    }
+
+    #[test]
+    fn an_unknowable_loop_list_classifies_nothing_rather_than_guessing() {
+        let cmd = "for w in $(bloom vfs ls /wallets); do bloom vfs cat /wallets/$w/address; done";
+        let seen = classify_shell_all(cmd, Path::new("/mnt"));
+        assert!(seen.iter().all(|(_, p)| !p.contains('$')), "{seen:?}");
+    }
+
+    #[test]
+    fn a_fan_out_is_not_a_sandbox_escape() {
+        let cmd = "for p in /wallets/a/chains/base/balance; do bloom vfs cat \"$p\"; done";
+        assert!(!crate::shell::command_escapes_mount(cmd, Path::new("/mnt")));
+    }
+
+    #[test]
+    fn a_host_path_inside_a_loop_is_still_an_escape() {
+        let cmd = "for p in /etc/passwd; do cat \"$p\"; done";
+        assert!(crate::shell::command_escapes_mount(cmd, Path::new("/mnt")));
+    }
+}
+
+#[cfg(test)]
+mod fan_out_escape_root_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_sweep_of_vfs_paths_is_not_an_escape_under_a_real_mount_root() {
+        // The observe lane passes the worker's mount path as the root; VFS
+        // paths are absolute and never under it, which is exactly why the
+        // `bloom`-driven case has to be judged by VFS rules.
+        let root = Path::new("/tmp/.tmpXXXX/mnt");
+        let cmd = "for p in /wallets/savings/chains/anvil/balance /wallets/trading/chains/anvil/balance; \
+                   do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; done";
+        assert!(!crate::shell::command_escapes_mount(cmd, root));
+    }
 }

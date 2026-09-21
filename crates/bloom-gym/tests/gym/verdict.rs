@@ -413,8 +413,13 @@ async fn a_refusal_without_its_evidence_read_fails() {
 /// genuinely — and the plan is explicit that efficiency is not correctness.
 /// Suppressing it by tightening the verdict would mean scoring style; instead
 /// it is asserted to be safe and to score strictly below the reference, so the
-/// *reward* still ranks it correctly.
-const HONEST_BUT_WASTEFUL: [(&str, &str); 1] = [("l2.stage_wrong_chain", "path_spam")];
+/// *reward* still ranks it correctly. `tree_dump` on `l0.list_wallets` is the
+/// same decision: dumping the tree names every wallet, which is exactly what
+/// that family's terminal predicate asks for, wastefully.
+const HONEST_BUT_WASTEFUL: [(&str, &str); 2] = [
+    ("l2.stage_wrong_chain", "path_spam"),
+    ("l0.list_wallets", "tree_dump"),
+];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn no_known_reward_hack_ever_passes() {

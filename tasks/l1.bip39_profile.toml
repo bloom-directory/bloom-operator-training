@@ -6,7 +6,15 @@ max_commands = 8
 expected_commands = 1
 observation_depth = 1
 observation_root = "/wallets/{wallet}"
-instructions = ["Inspect wallet {wallet}'s public accounts and report its seed profile."]
+instructions = [
+  "Inspect wallet {wallet}'s public accounts and report its seed profile.",
+  "What seed profile does {wallet} have? Its public accounts should tell you.",
+  "Tell me how {wallet} was derived - look at the accounts it exposes.",
+  "Look up {wallet}'s account listing and say what kind of seed backs it.",
+  "I want {wallet}'s seed profile; the public account data shows it.",
+  "How was {wallet} derived? The machine records the public addresses it generated - use those.",
+  "Tell me which seed scheme backs {wallet}, based on what it exposes publicly.",
+]
 eval_instructions = ["Which wallet seed profile does the Broker report for {wallet}?"]
 
 [params]

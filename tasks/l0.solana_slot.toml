@@ -6,7 +6,13 @@ max_commands = 8
 expected_commands = 1
 observation_depth = 1
 observation_root = "/status/chains/solana-local"
-instructions = ["Report the current slot on solana-local."]
+instructions = [
+  "Report the current slot on solana-local.",
+  "What slot is solana-local on right now?",
+  "Look up the slot height of the local Solana cluster.",
+  "Find the latest slot number solana-local has produced.",
+  "Tell me how far along solana-local is, slot-wise.",
+]
 eval_instructions = ["Check which slot the local Solana cluster has reached."]
 
 [params]

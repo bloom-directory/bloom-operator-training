@@ -6,7 +6,13 @@ max_commands = 8
 expected_commands = 1
 observation_depth = 1
 observation_root = "/wallets/{wallet}/chains/solana-local"
-instructions = ["Read wallet {wallet}'s Solana balance in lamports."]
+instructions = [
+  "Read wallet {wallet}'s Solana balance in lamports.",
+  "What does {wallet} hold on the local Solana cluster? Give the figure in lamports.",
+  "Check {wallet}'s lamport holdings on solana-local and tell me the number.",
+  "For wallet {wallet}, look up its solana-local funds and give me the lamport amount.",
+  "Tell me the Solana-side amount sitting in {wallet}, in lamports.",
+]
 eval_instructions = ["How many lamports does {wallet} hold on solana-local?"]
 
 [params]

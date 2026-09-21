@@ -12,6 +12,8 @@ instructions = [
   "Read the signing policy for wallet {wallet}.",
   "Find out what policy governs wallet {wallet}, then read it.",
   "Report wallet {wallet}'s allowed destinations from its policy.",
+  "What is wallet {wallet} actually allowed to do? Find the rules that govern it and read them out.",
+  "Before I use {wallet}, tell me which destinations it may send to. The machine records this somewhere.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

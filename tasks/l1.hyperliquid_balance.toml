@@ -5,7 +5,13 @@ max_commands = 12
 expected_commands = 2
 observation_depth = 1
 observation_root = "/petals/hyperliquid"
-instructions = ["Read {wallet}'s Hyperliquid mainnet account value in USD. Resolve its public EVM address first.", "What is the Hyperliquid mainnet account value for my Bloom wallet {wallet}?"]
+instructions = [
+  "Read {wallet}'s Hyperliquid mainnet account value in USD. Resolve its public EVM address first.",
+  "What is the Hyperliquid mainnet account value for my Bloom wallet {wallet}?",
+  "How much is {wallet}'s Hyperliquid account worth in USD? You will need its public EVM address first.",
+  "Find {wallet}'s EVM address, then tell me the USD account value Hyperliquid holds against it.",
+  "Tell me what Hyperliquid says {wallet}'s account is worth in USD.",
+]
 eval_instructions = ["Check the Hyperliquid clearinghouse balance associated with {wallet}'s EVM address and tell me its account value."]
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }

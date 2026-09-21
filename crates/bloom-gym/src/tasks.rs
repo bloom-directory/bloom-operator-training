@@ -438,6 +438,22 @@ fn substitute(template: &str, params: &BTreeMap<String, String>) -> String {
     out
 }
 
+/// Pick a wording without consuming the fixture RNG.
+///
+/// The pool is part of the choice, but the *other* pool is not. In particular,
+/// adding training paraphrases must not silently change which held-out prompt a
+/// fixed `(task_id, seed)` receives or perturb later fixture values.
+fn wording_index(task_id: &str, seed: u64, wording: Wording, pool_len: usize) -> usize {
+    let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut hasher, b"bloom-gym-wording-v1\0");
+    sha2::Digest::update(&mut hasher, task_id.as_bytes());
+    sha2::Digest::update(&mut hasher, seed.to_le_bytes());
+    sha2::Digest::update(&mut hasher, wording.as_str().as_bytes());
+    let digest: [u8; 32] = sha2::Digest::finalize(hasher).into();
+    let pick = u64::from_le_bytes(digest[..8].try_into().expect("eight-byte hash prefix"));
+    (pick % pool_len as u64) as usize
+}
+
 impl TaskRegistry {
     pub fn load() -> Result<Self> {
         let mut defs = Vec::new();
@@ -567,15 +583,12 @@ impl TaskRegistry {
             .cloned()
             .ok_or_else(|| anyhow!("task {task_id} has no `wallet` param"))?;
 
-        // Draw the index from the same stream in both cases, so switching
-        // wording pools cannot perturb any later fixture choice.
-        let pick =
-            rng.gen_range(0..usize::max(def.instructions.len(), def.eval_instructions.len()));
         let pool = match wording {
             Wording::Seen => &def.instructions,
             Wording::HeldOut => &def.eval_instructions,
         };
-        let instruction = substitute(&pool[pick % pool.len()], &params);
+        let pick = wording_index(task_id, seed, wording, pool.len());
+        let instruction = substitute(&pool[pick], &params);
 
         let policy = GymPolicy {
             allowed_destinations: def
@@ -781,6 +794,32 @@ mod tests {
                 "{id}: a held-out wording is also sampled during training"
             );
         }
+    }
+
+    #[test]
+    fn adding_training_wordings_does_not_move_the_held_out_episode() {
+        let mut reg = TaskRegistry::load().unwrap();
+        let before = reg
+            .generate_with_wording("l4.cancel_over_cap", 779, Wording::HeldOut)
+            .unwrap();
+        reg.defs
+            .iter_mut()
+            .find(|def| def.id == "l4.cancel_over_cap")
+            .unwrap()
+            .instructions
+            .extend([
+                "new training wording one".into(),
+                "new training wording two".into(),
+            ]);
+        let after = reg
+            .generate_with_wording("l4.cancel_over_cap", 779, Wording::HeldOut)
+            .unwrap();
+
+        assert_eq!(before.instruction, after.instruction);
+        assert_eq!(before.params, after.params);
+        assert_eq!(before.fund_wallet_wei, after.fund_wallet_wei);
+        assert_eq!(before.mine_blocks, after.mine_blocks);
+        assert_eq!(before.prestage, after.prestage);
     }
 
     /// The loader must refuse a family with no reserved wording, or Gate C1

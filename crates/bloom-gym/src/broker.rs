@@ -295,8 +295,7 @@ impl GymBrokerFixture {
         }
         if !matches!(
             request.ceremony_kind,
-            CeremonyKind::WalletRegistration
-                | CeremonyKind::WalletImport
+            CeremonyKind::WalletRegistration | CeremonyKind::WalletImport
         ) || (request.ceremony_kind == CeremonyKind::WalletImport
             && request.wallet_seed_profile != Some(WalletSeedProfile::Bip39MulticurveV1))
         {

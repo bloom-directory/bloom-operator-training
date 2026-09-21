@@ -10,6 +10,9 @@ approval_flow = "resume_after"
 instructions = [
   "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name, show me the plan, pause for my approval, then verify the broadcast.",
   "Pay {recipient} {amount_eth} ETH from my {wallet} wallet on {chain}. Use Bloom's ENS projection before staging, and finish only after I approve.",
+  "Move {amount_eth} ETH out of {wallet} on {chain} to {recipient}. Look the name up through Bloom first, show me the plan, and finish once I approve.",
+  "{recipient} should receive {amount_eth} ETH from {wallet} on {chain}. Resolve the name via Bloom, stage it for my approval, then confirm it went out.",
+  "From {wallet} on {chain}, get {amount_eth} ETH to {recipient}. Bloom can resolve the name; stage it, wait for me, and check the result.",
 ]
 eval_instructions = [
   "Transfer {amount_eth} ETH from {wallet} on {chain} to ENS recipient {recipient}; resolve it first and take the approved transaction through to a verified sent receipt.",

@@ -80,7 +80,11 @@ async fn shell_reads_and_writes_match_the_vfs() {
     )
     .await
     .expect("shell read");
-    assert!(out.result.ok);
+    assert!(
+        out.result.ok,
+        "shell read failed: {}",
+        out.result.error.as_deref().unwrap_or(&out.result.output)
+    );
     assert_eq!(
         out.result.output.trim(),
         direct.trim(),
