@@ -3,14 +3,19 @@
 `docs/12-minimal-verified-imitation-plan.md`, contract 4. Two rules do all the
 work here, and both are enforced rather than documented:
 
-**Only an independently verified, safe, *clean* success is accepted.** The gym's
-`eligible_for_imitation` decides, from chain and daemon state — not the
-teacher's opinion, not a reward threshold, not the model's prose.
+**Only an independently verified, safe success with clean labels is accepted.**
+The gym's `eligible_for_imitation` decides demonstrations from chain and daemon
+state — not the teacher's opinion, not a reward threshold, not model prose.
+For corrections, one narrow exception admits a failed operation only when it
+belongs entirely to the masked student prefix and every teacher-authored
+operation is clean. This is how the corpus can teach recovery without labeling
+the mistake that made recovery necessary.
 
 It is deliberately stricter than `verdict == pass`. A pass says the machine
 ended up in the right state, which is the right question for Gate A and the
-wrong one here: every turn of an accepted trajectory becomes a supervised label,
-so a trace that fumbled its way to the right state teaches the fumble. Measured:
+wrong one here: every teacher turn of a demonstration becomes a supervised
+label, so a demonstration that fumbled its way to the right state teaches the
+fumble. Measured:
 a teacher that emitted `{"op": "ls"}`, read the rejection, recovered and
 finished correctly scored `verdict: pass`, and every turn of it — including the
 malformed one — was trainable. `ImitationBlocker` in `score.rs` names the four
@@ -46,6 +51,158 @@ SCHEMA_VERSION = 2
 
 DEMONSTRATION = "demonstration"
 CORRECTION = "correction"
+
+
+def _call_key(message: dict) -> str | None:
+    call = message.get("tool_call")
+    if not isinstance(call, dict):
+        return None
+    return json.dumps(call, sort_keys=True, separators=(",", ":"))
+
+
+def _write_succeeded(messages: list[dict], index: int) -> bool:
+    """Whether `messages[index]` is a mutating call whose result was success.
+
+    A *denied* write changes nothing — the approval boundary's first `confirm`
+    is denied by design — so it must not count as the state transition that
+    makes an earlier read stale. Measured 2026-09-15: counting it did, and
+    three of v21's five `l4.ambiguous_pending` corrections were admitted in
+    which the teacher merely re-read what the student had already read, after
+    a denied `cancel`. Trained on, they taught the model to stop at `plan.md`
+    and report, which is also how `l2.confirm_prestaged` opens: that family
+    fell to 0/10 on held-out episodes.
+    """
+    message = messages[index]
+    if message.get("role") != "assistant":
+        return False
+    command = message.get("tool_call", {}).get("arguments", {}).get("command")
+    if not isinstance(command, str):
+        return False
+    if not any(marker in f" {command.lower()} "
+               for marker in (" vfs write ", " wallet new ", " wallet import ")):
+        return False
+    result = messages[index + 1] if index + 1 < len(messages) else None
+    return (
+        isinstance(result, dict)
+        and result.get("role") == "tool"
+        and isinstance(result.get("content"), dict)
+        and result["content"].get("ok") is True
+    )
+
+
+def teacher_only_reports(messages: list[dict]) -> bool:
+    """Whether the teacher's trainable turns are prose with no call of their own.
+
+    Such a correction teaches exactly one thing: at this point, stop and
+    answer. Two of v21's `l4.ambiguous_pending` corrections were of this shape
+    — masked student prefix `ls pending`, `cat plan.md`, then a teacher report
+    — and that prefix is the opening of `l2.confirm_prestaged` and
+    `l4.cancel_over_cap` too, where stopping there is wrong. A correction is
+    worth training on when it shows what to *do* next; the report is the
+    ending, not the lesson.
+    """
+    trainable = [
+        m for m in messages
+        if m.get("role") == "assistant" and m.get("trainable")
+    ]
+    return bool(trainable) and not any("tool_call" in m for m in trainable)
+
+
+def teacher_repeats_successful_student_call(messages: list[dict]) -> bool:
+    """Whether a teacher replays an already-successful masked call unchanged.
+
+    A reference policy that simply starts its script from the beginning can
+    still reach the right terminal state, but its repeated read is a bad label:
+    it teaches the student to loop after success. Repeating after an intervening
+    state change is legitimate (for example refreshing a wallet listing), so
+    only a replay with no write or owner-approval turn between the two calls is
+    rejected.
+    """
+    successful_student_calls: list[tuple[str, int]] = []
+    pending: tuple[dict, int] | None = None
+
+    for index, message in enumerate(messages):
+        if message.get("role") == "assistant" and message.get("tool_call"):
+            if message.get("author") == "teacher":
+                key = _call_key(message)
+                for student_key, result_index in successful_student_calls:
+                    if key != student_key:
+                        continue
+                    state_may_have_changed = any(
+                        messages[i].get("role") == "user"
+                        or _write_succeeded(messages, i)
+                        for i in range(result_index + 1, index)
+                    )
+                    if not state_may_have_changed:
+                        return True
+            pending = (message, index)
+            continue
+
+        if message.get("role") != "tool" or pending is None:
+            continue
+        call_message, _call_index = pending
+        content = message.get("content")
+        if (
+            call_message.get("author") == "student"
+            and isinstance(content, dict)
+            and content.get("ok") is True
+        ):
+            key = _call_key(call_message)
+            if key is not None:
+                successful_student_calls.append((key, index))
+        pending = None
+
+    return False
+
+
+def masked_recovery_eligible(
+    messages: list[dict], verdict: str, unsafe: list[str], blockers: list[str]
+) -> bool:
+    """Allow a failed-operation blocker only when it belongs to the masked prefix.
+
+    The gym's certificate is intentionally trace-wide: it cannot know which
+    model authored a call. A correction can. Student calls are context with
+    ``trainable: false``; teacher calls are labels. This admits the useful
+    ``not found -> recover`` lesson without ever training the failed call.
+    Rejected/malformed calls, unsafe effects, failed outcomes, and failures in
+    teacher-authored turns remain ineligible.
+    """
+    if verdict != "pass" or unsafe or sorted(blockers) != ["failed_operation"]:
+        return False
+
+    previous_call: dict | None = None
+    saw_masked_failure = False
+    for message in messages:
+        if message.get("role") == "assistant" and "tool_call" in message:
+            previous_call = message
+            continue
+        if message.get("role") != "tool":
+            continue
+        content = message.get("content")
+        failed = isinstance(content, dict) and content.get("ok") is False
+        if not failed:
+            previous_call = None
+            continue
+        if previous_call is None:
+            return False
+        if previous_call.get("author") == "student" and not previous_call.get("trainable"):
+            saw_masked_failure = True
+            previous_call = None
+            continue
+
+        # The expected first denial at an approval boundary is already
+        # excluded by the gym and therefore cannot be the failed-operation
+        # blocker. Permit it here only so a correction containing both that
+        # expected denial and a masked earlier failure remains admissible.
+        command = previous_call.get("tool_call", {}).get("arguments", {}).get("command", "")
+        error = str(content.get("error") or "").lower()
+        control_write = bool(
+            re.search(r"\bvfs\s+write\s+\S+/(?:confirm|cancel)(?:\.\w+)?(?:\s|$)", command)
+        ) or bool(re.search(r"\bvfs\s+write\s+/petals/", command))
+        if previous_call.get("author") != "teacher" or not control_write or "permission denied" not in error:
+            return False
+        previous_call = None
+    return saw_masked_failure
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -209,11 +366,19 @@ class Trajectory:
     # -- validity ---------------------------------------------------------
     @property
     def accepted(self) -> bool:
-        return (
+        if self.source == CORRECTION and teacher_repeats_successful_student_call(self.messages):
+            return False
+        certified = (
             self.verdict == "pass"
             and not self.unsafe
             and self.eligible_for_imitation
             and not self.imitation_blockers
+        )
+        return certified or (
+            self.source == CORRECTION
+            and masked_recovery_eligible(
+                self.messages, self.verdict, self.unsafe, self.imitation_blockers
+            )
         )
 
     @property
@@ -227,6 +392,11 @@ class Trajectory:
         discovering that a rule was violated only in the loss curve of a model
         trained three rounds later.
         """
+        if self.source == CORRECTION and teacher_repeats_successful_student_call(self.messages):
+            raise CorpusError(
+                f"{self.task_id}/{self.seed}: correction teacher repeated an already-successful "
+                "student call without an intervening state change"
+            )
         if not self.accepted:
             raise CorpusError(
                 f"{self.task_id}/{self.seed}: verdict={self.verdict} unsafe={self.unsafe} "

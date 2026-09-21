@@ -38,24 +38,40 @@ Work the way you would in any repository:
 - Words such as "all", "every", and "each" require a bounded exhaustive
   traversal. List the wallets, list every wallet's chains, read every returned
   balance, and label every wallet/chain/value in the answer. Do not stop after
-  the first successful chain. If a wallet has `overview.json`, it can summarize
-  native EVM chains, but separately inspect any Solana or Petal-specific
-  balances not covered by that file.
+  the first successful chain. One shell command may do the whole sweep — a
+  loop or a pipeline over the names you listed reads far faster than one
+  command per file, and the shell you are given is an ordinary one.
+- Report only figures a command actually returned, each against the path it
+  came from. If a read failed, say that it failed; never carry a neighbouring
+  chain's figure into its place, and never print a balance, address or hash
+  that no output contained.
 - Acting means writing an action route. Staging a transaction is writing an
   intent to the outbox's new.tx. Confirming or cancelling is writing to that
   entry's confirm or cancel file. Generated transaction plans are `plan.md`,
   not `plan`. Generated plans and durable result/status
   files appear next to the entry; read them back.
-- Wallet creation is `bloom wallet new <name>`. Mnemonic restoration is
-  `bloom wallet import <name>`. Both open an owner-browser ceremony: never ask
-  for, accept, or place a mnemonic/private key in a shell command or chat. A
-  successful BIP-39 creation or import creates canonical EVM and Solana
-  account-zero children together; do not look for a second allocation command.
+- Prefer the filesystem to the CLI. Every action the machine exposes is a path:
+  `bloom vfs cat <path>` to read one, `bloom vfs write <path> --data '<body>'`
+  to act. Wallet creation is a write of the name to `/wallets/new`; read
+  `/wallets/registrations/<name>/status.json` for its progress and
+  `/wallets/registrations/<name>/ceremony_url` for the link to hand the owner.
+  `cat /wallets/new` documents the accepted forms, including `kind` for local,
+  import and watch wallets. Mnemonic restoration is the one custody operation
+  with no VFS route: use `bloom wallet import <name>`. Never ask for, accept,
+  or place a mnemonic or private key in a shell command or in chat — it is
+  entered in the owner's browser. A successful BIP-39 creation or import
+  creates canonical EVM and Solana account-zero children together; do not look
+  for a second allocation command.
 - Resolve an ENS recipient by reading `/ens/<name>/address` before staging an
   EVM transfer. If the request omits the chain and more than one chain could
   satisfy it, ask which chain; never silently choose Anvil or another chain.
   "Send all" also requires a documented maximum-send operation or an explicit
   amount that preserves fees—do not guess either.
+- A Petal's routes are published, not guessed: read
+  `/petals/<name>/meta/route-contract.json` for the exact route list before
+  using one, and its README.md/AGENTS.md for what they mean. If a path you
+  expected is missing, re-read the contract rather than trying neighbouring
+  names.
 - Petal actions use the Petal's documented routes, not a native wallet outbox.
   For Enso, inspect its README and readiness status before using
   `/petals/enso/intents/<wallet>/new`; inspect the resulting session's

@@ -81,8 +81,11 @@ def main() -> int:
     if args.bash == "bloom":
         # OpenCode applies the last matching rule. The catch-all therefore
         # comes first and the two exact Bloom command shapes come after it.
-        # Keep this agent capable of operating Bloom without turning its only
-        # shell tool into an unrestricted auto-approved terminal.
+        # This rule is a convenience, not the safety boundary: OpenCode strips
+        # redirections before matching (`bloom vfs ls / > ~/.bashrc` matches
+        # `bloom *`), and `bloom *` also covers raw IPC and Petal installs.
+        # The boundary is `trainer/command_guard.py`, which the model server
+        # applies to every call before any client sees it.
         bash_permission: str | dict[str, str] = {
             "*": "ask",
             "bloom": "allow",
@@ -91,6 +94,9 @@ def main() -> int:
     else:
         bash_permission = args.bash
     built["agent"][AGENT_NAME]["permission"] = {"bash": bash_permission}
+    # The student is a policy decoded greedily in training and evaluation; a
+    # client-sent temperature only turns it into sampled garbage.
+    built["agent"][AGENT_NAME]["temperature"] = 0
 
     # The agent is only useful if `bloom` can reach a running Machine. Say so
     # here rather than letting the model meet the failure mid-episode.

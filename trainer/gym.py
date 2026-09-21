@@ -58,6 +58,54 @@ def split_of(seed: int) -> str:
     return TEST
 
 
+def wording_index(task_id: str, seed: int, pool_len: int, wording: str = "seen") -> int:
+    """Must match `wording_index` in crates/bloom-gym/src/tasks.rs."""
+    import hashlib
+
+    digest = hashlib.sha256(
+        b"bloom-gym-wording-v1\0" + task_id.encode() + seed.to_bytes(8, "little")
+        + wording.encode()
+    ).digest()
+    return int.from_bytes(digest[:8], "little") % pool_len
+
+
+def training_wordings(task_id: str) -> list[str]:
+    """The `instructions` pool a `seen` episode of `task_id` draws from."""
+    import tomllib
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "tasks" / f"{task_id}.toml"
+    with path.open("rb") as fh:
+        definition = tomllib.load(fh)
+    if definition.get("id") != task_id:
+        raise ValueError(f"{path} defines {definition.get('id')!r}, not {task_id!r}")
+    return list(definition["instructions"])
+
+
+def wording_balanced_seeds(task_id: str, per_wording: int, *, offset: int = 0,
+                           depth: int = 3) -> list[int]:
+    """Training seeds interleaved so every training wording is reached.
+
+    The wording is a hash of `(task_id, seed)`, so ~10 sequential seeds over
+    5-9 wordings leave some wordings out entirely, and which ones changes with
+    every collection. Measured 2026-09-15: v21's `l2.confirm_prestaged` demos
+    held none of "Check the plan, then ask me to approve it" (v19 held three),
+    and the adapter trained on them passed 1/10 held-out episodes against v20's
+    9/10. Up to `per_wording * depth` candidates per wording, round-robin, so a
+    hard instance can be skipped without starving its wording.
+    """
+    pool = len(training_wordings(task_id))
+    buckets: list[list[int]] = [[] for _ in range(pool)]
+    seed = offset
+    while any(len(b) < per_wording * depth for b in buckets):
+        if split_of(seed) == TRAIN:
+            bucket = buckets[wording_index(task_id, seed, pool)]
+            if len(bucket) < per_wording * depth:
+                bucket.append(seed)
+        seed += 1
+    return [b[i] for i in range(per_wording * depth) for b in buckets]
+
+
 def seeds_for(split: str, n: int, offset: int = 0):
     """The first `n` seeds belonging to `split`, deterministically."""
     out, seed = [], offset

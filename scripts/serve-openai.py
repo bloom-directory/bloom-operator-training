@@ -111,6 +111,10 @@ state: dict = {}
 # model.generate is not safe to drive from two threads at once, and opencode
 # can fire concurrent requests (warmup + user turn).
 gen_lock = threading.Lock()
+# Envelope parse kinds since server start, for the strict-rate metric a
+# client can diff across a run (blackbox does). Lock-free dict increments:
+# CPython's GIL makes `d[k] = d.get(k, 0) + 1` atomic enough for counters.
+envelope_counts: dict[str, int] = {}
 
 # This is a latency and availability boundary, not merely a default.  OpenCode
 # advertises a very large response budget intended for general coding models.
@@ -188,8 +192,11 @@ def build(model_id: str, adapter: str | None):
     if adapter:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, adapter)
-        model = model.merge_and_unload()
+        # Unmerged, for the same reason `policies.StudentPolicy.load` is: a
+        # LoRA merged into an fp16 base loses its small deltas to fp16
+        # rounding, and every served generation degrades (measured 2026-09-11:
+        # trained `<tool_call>` envelopes serving as bare JSON in garbage).
+        model = PeftModel.from_pretrained(model, adapter, autocast_adapter_dtype=False)
     return tok, model.to("cuda" if cuda else "cpu").eval()
 
 
@@ -271,6 +278,8 @@ def watch_and_reload(model_id: str, adapter: str | None) -> None:
 # generate and hand back whatever it produced. Nothing inspects the request.
 # --------------------------------------------------------------------------
 
+import tool_calls  # noqa: E402
+from command_guard import Refused, check_command, refusal_message  # noqa: E402
 from tool_calls import (  # noqa: E402
     parse_bare_call,
     parse_model_tool_call,
@@ -420,7 +429,13 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
             f"=== RAW GENERATION ===\n{out}\n"
         )
 
-    candidate, call = parse_model_tool_call(out)
+    return reply_from_generation(out, req.tools)
+
+
+def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, list | None]:
+    """`(content, tool_calls)` for one raw generation: parse, rewrite, guard."""
+    candidate, call, kind = parse_model_tool_call(out)
+    envelope_counts[kind] = envelope_counts.get(kind, 0) + 1
     if call is None:
         return candidate, None
     name = call.get("name", "bash")
@@ -440,7 +455,7 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
     # is visible in every run.
     advertised = [
         t.get("function", {}).get("name")
-        for t in (req.tools or [])
+        for t in (tools or [])
         if isinstance(t, dict) and isinstance(t.get("function"), dict)
     ]
     if len(advertised) == 1 and name != advertised[0]:
@@ -460,6 +475,22 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
         if quiet != args["command"]:
             print(f"[quiet] {args['command'][:80]!r} -> {quiet[:80]!r}", flush=True)
             args = {**args, "command": quiet}
+
+    # The guard in `parse_model_tool_call` saw the call before the rewrites
+    # above; check what will actually be sent. The student has one tool, so a
+    # call to any other (a client that also advertises `write` or `webfetch`)
+    # is refused rather than passed through.
+    command = args.get("command") if isinstance(args, dict) else None
+    try:
+        if name != "bash":
+            raise Refused(f"the local Bloom model may only call `bash`, not {name!r}")
+        check_command(command, read_only=tool_calls.READ_ONLY)
+    except Refused as exc:
+        shown = command if isinstance(command, str) else json.dumps(args)
+        print(f"[guard] refused {name!r} {str(shown)[:120]!r}: {exc}", flush=True)
+        envelope_counts[kind] -= 1
+        envelope_counts["blocked"] = envelope_counts.get("blocked", 0) + 1
+        return refusal_message(str(shown), str(exc)), None
 
     return None, [
         {
@@ -679,6 +710,11 @@ def models() -> dict:
                 "fingerprint": state.get("fingerprint"),
                 "base_model": state.get("base_model"),
                 "adapter": state.get("adapter"),
+                # Envelope parse kinds since server start, so a client can
+                # diff before/after a run and report a strict rate. The
+                # "tagged" share is the model's own envelope reliability;
+                # the rest is what the repair layer is holding up.
+                "envelope_counts": dict(envelope_counts),
             }
         ],
     }
@@ -781,10 +817,20 @@ if __name__ == "__main__":
     ap.add_argument("--adapter", default=None)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8430)
+    ap.add_argument("--read-only", action="store_true",
+                    help="refuse every state-changing Bloom command (vfs write, "
+                         "wallet new/import/stage/confirm/..., petals install, ipc "
+                         "call). For inspecting a real machine: measured 2026-09-16, "
+                         "a model asked only for balances staged a transfer and "
+                         "wrote confirm to an unrelated pending entry five times.")
     ap.add_argument("--mode", default="tools", choices=["tools", "router"],
                     help="tools: an ordinary tool-calling chat model, the release "
                          "path. router: the retired keyword router.")
     args = ap.parse_args()
+    tool_calls.READ_ONLY = args.read_only
+    if args.read_only:
+        print("[guard] read-only: state-changing Bloom commands will be refused",
+              flush=True)
     base = resolve_model(args.model, args.adapter)
     load(base, args.adapter)
     state["mode"] = args.mode

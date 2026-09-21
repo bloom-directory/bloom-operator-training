@@ -12,6 +12,12 @@ from __future__ import annotations
 import json
 import re
 
+from command_guard import Refused, check_command, refusal_message
+
+#: Set by `serve-openai.py --read-only`: refuse every state-changing Bloom
+#: command for a session that is only meant to inspect.
+READ_ONLY = False
+
 
 _TAGGED_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
 
@@ -119,13 +125,50 @@ def strip_trailing_fim_markers(text: str) -> str:
     return _TRAILING_FIM_MARKERS.sub("", text or "").strip()
 
 
-def parse_model_tool_call(text: str) -> tuple[str, dict | None]:
-    """Return the cleaned generation and its safely recoverable call, if any."""
+def parse_model_tool_call(text: str) -> tuple[str, dict | None, str]:
+    """Return the cleaned generation, its safely recoverable call, and how.
+
+    The third value is the envelope kind: ``"tagged"`` is the strict path —
+    Qwen's documented ``<tool_call>{...}</tool_call>`` parsed with zero
+    repairs. Every other kind (``bare``, ``unescaped``, ``loose``,
+    ``damaged``) means the model emitted a broken envelope that a regex
+    recovered, ``"blocked"`` means a call was parsed but `command_guard`
+    refused its command (the returned text is the refusal), and
+    ``"none"`` means no call at all. Callers record it,
+    because a policy whose strict rate is low is a policy whose gate numbers
+    measure the repair layer, not the model.
+    """
     candidate = strip_trailing_fim_markers(text)
-    call = (
-        parse_tagged_call(candidate)
-        or parse_bare_call(candidate)
-        or repair_unescaped_command(candidate)
-        or repair_loose_structured_call(candidate)
-    )
-    return candidate, call
+    for kind, parse in (
+        ("tagged", parse_tagged_call),
+        ("bare", parse_bare_call),
+        ("unescaped", repair_unescaped_command),
+        ("loose", repair_loose_structured_call),
+    ):
+        if call := parse(candidate):
+            return guard_call(candidate, call, kind)
+    return candidate, None, "none"
+
+
+def guard_call(candidate: str, call: dict, kind: str) -> tuple[str, dict | None, str]:
+    """Refuse a call whose command `command_guard` denies.
+
+    Applied after every parse and repair path, so a regex recovery cannot
+    reconstruct something the model may not run. A refused
+    call comes back as prose (kind ``"blocked"``): the turn ends and the person
+    sees what was stopped, instead of a client deciding whether to run it.
+    """
+    arguments = call.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            arguments = None
+    command = arguments.get("command") if isinstance(arguments, dict) else None
+    try:
+        check_command(command, read_only=READ_ONLY)
+    except Refused as exc:
+        shown = command if isinstance(command, str) else json.dumps(arguments)
+        print(f"[guard] refused {shown[:120]!r}: {exc}", flush=True)
+        return refusal_message(shown, str(exc)), None, "blocked"
+    return candidate, call, kind

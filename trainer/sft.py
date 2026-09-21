@@ -163,8 +163,21 @@ def check_vram(need_mib: int) -> None:
         )
 
 
+LORA_TARGETS = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj",
+    "lm_head",
+)
+
+
 def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
-                resume_adapter: str | None = None):
+                resume_adapter: str | None = None,
+                lora_targets: tuple[str, ...] = LORA_TARGETS):
     """Wrap a base model in the project's LoRA configuration and make it
     trainable on a small card.
 
@@ -202,8 +215,11 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
                 lora_dropout=0.05,
                 bias="none",
                 task_type="CAUSAL_LM",
-                target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                                "gate_proj", "up_proj", "down_proj"],
+                target_modules=list(lora_targets),
+                # Qwen ties `lm_head` to `embed_tokens`. Keep PEFT's adapter
+                # metadata explicit so save/load and any later conversion do
+                # not silently lose that relationship.
+                ensure_weight_tying="lm_head" in lora_targets,
             ),
         )
     model.print_trainable_parameters()
@@ -477,7 +493,18 @@ def train(args, examples, tok, log=print) -> dict:
     )
     checkpointing = getattr(args, "gradient_checkpointing", True)
     model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing,
-                        resume_adapter=getattr(args, "resume_adapter", None))
+                        resume_adapter=getattr(args, "resume_adapter", None),
+                        lora_targets=tuple(getattr(args, "lora_targets", LORA_TARGETS)))
+    # What was *actually* adapted. On a resume PEFT takes the targets from the
+    # saved adapter config and `--lora-targets` is ignored, so recording the
+    # flag would misreport the run: a resumed lm_head adapter would claim the
+    # default set. Ask the model.
+    try:
+        effective_targets = sorted(
+            model.peft_config[next(iter(model.peft_config))].target_modules
+        )
+    except Exception:
+        effective_targets = sorted(getattr(args, "lora_targets", LORA_TARGETS))
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = model.to(device).train()
 
@@ -664,6 +691,7 @@ def train(args, examples, tok, log=print) -> dict:
         "prefer_corrections": getattr(args, "prefer_corrections", False),
         "learning_rate": args.lr,
         "lora_rank": args.lora_r,
+        "lora_targets": list(effective_targets),
         "resume_adapter": getattr(args, "resume_adapter", None),
         "epoch_loss": losses,
         "peak_vram_mib": round(peak),
@@ -732,6 +760,12 @@ def main() -> int:
     ap.add_argument("--tool-calls-only", action="store_true",
                     help="train only tool-call completions; useful for a bounded "
                          "repair pass after final-answer behavior is already learned")
+    ap.add_argument("--lora-targets", default=",".join(LORA_TARGETS),
+                    help="comma-separated modules to adapt. The default includes "
+                         "`lm_head`, which was required for this tied-embedding "
+                         "model to learn the rare `<tool_call>` delimiter "
+                         "reliably. Ignored when resuming, which takes its "
+                         "targets from the saved adapter config.")
     ap.add_argument("--resume-adapter", default=None,
                     help="continue this adapter instead of starting a fresh "
                          "one. Adds epochs to an existing run at the cost of "
@@ -775,6 +809,7 @@ def main() -> int:
         help="result manifest path; defaults to <out>/train.json",
     )
     args = ap.parse_args()
+    args.lora_targets = tuple(x.strip() for x in args.lora_targets.split(",") if x.strip())
 
     import torch
     from transformers import AutoTokenizer

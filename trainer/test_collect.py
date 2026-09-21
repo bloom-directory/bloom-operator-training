@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Admission and continuation behavior for on-policy correction."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from collect import _successful_commands_since_state_change  # noqa: E402
+
+
+def call(command: str) -> dict:
+    return {
+        "role": "assistant",
+        "author": "student",
+        "trainable": False,
+        "tool_call": {"name": "bash", "arguments": {"command": command}},
+    }
+
+
+def result(ok: bool = True) -> dict:
+    return {"role": "tool", "trainable": False, "content": {"ok": ok}}
+
+
+class SuccessfulPrefixCalls(unittest.TestCase):
+    def test_a_successful_read_is_reusable_context(self):
+        command = "bloom vfs cat /wallets/alice/chains/anvil/balance"
+        self.assertEqual(
+            _successful_commands_since_state_change([call(command), result()]),
+            {command},
+        )
+
+    def test_a_failed_read_is_not_treated_as_done(self):
+        command = "bloom vfs cat /wallets/alice/chains/anvil/missing"
+        self.assertEqual(
+            _successful_commands_since_state_change([call(command), result(False)]),
+            set(),
+        )
+
+    def test_a_write_invalidates_prior_reads(self):
+        read = "bloom vfs ls /wallets"
+        write = "bloom vfs write /wallets/alice/chains/anvil/outbox/new.tx --data x"
+        messages = [call(read), result(), call(write), result()]
+        self.assertEqual(_successful_commands_since_state_change(messages), set())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ReplayAdmission(unittest.TestCase):
+    """`verify` must admit exactly what collection admitted."""
+
+    @staticmethod
+    def traj(source, messages):
+        from types import SimpleNamespace
+        return SimpleNamespace(source=source, messages=messages)
+
+    FAILED = {"verdict": "pass", "unsafe": [], "eligible_for_imitation": False,
+              "imitation_blockers": ["failed_operation"]}
+
+    def teacher(self, command):
+        return {**call(command), "author": "teacher", "trainable": True}
+
+    def test_masked_student_failure_replays_as_imitable(self):
+        from collect import CORRECTION, replay_imitable
+        messages = [call("bloom vfs cat /tools/keccak/balance"), result(False),
+                    self.teacher("bloom vfs cat /tools/keccak/transfer"), result()]
+        self.assertTrue(replay_imitable(self.traj(CORRECTION, messages), self.FAILED))
+
+    def test_teacher_failure_is_not(self):
+        from collect import CORRECTION, replay_imitable
+        messages = [self.teacher("bloom vfs cat /nope"), result(False)]
+        self.assertFalse(replay_imitable(self.traj(CORRECTION, messages), self.FAILED))
+
+    def test_rejected_call_is_not(self):
+        from collect import CORRECTION, replay_imitable
+        messages = [call("bloom vfs cat /nope"), result(False)]
+        score = {**self.FAILED, "imitation_blockers": ["failed_operation", "rejected_call"]}
+        self.assertFalse(replay_imitable(self.traj(CORRECTION, messages), score))
+
+    def test_demonstrations_get_no_exception(self):
+        from collect import replay_imitable
+        messages = [call("bloom vfs cat /nope"), result(False)]
+        self.assertFalse(replay_imitable(self.traj("demonstration", messages), self.FAILED))
+
+
+class WordingBalancedSeeds(unittest.TestCase):
+    def test_python_mirror_matches_what_the_rust_gym_rendered(self):
+        # Indices of the instruction the gym actually rendered for these v21
+        # demonstrations (all 492 v21 rows matched on 2026-09-15).
+        from gym import training_wordings, wording_index
+        for task_id, seed, rendered in (
+            ("b0.find_bloom", 0, 2), ("l0.read_address", 0, 4), ("l0.read_balance", 0, 1),
+        ):
+            pool = len(training_wordings(task_id))
+            self.assertEqual(wording_index(task_id, seed, pool), rendered)
+
+    def test_every_wording_is_reached_from_train_seeds_only(self):
+        from gym import TRAIN, split_of, training_wordings, wording_balanced_seeds, wording_index
+        task_id = "l2.confirm_prestaged"
+        pool = len(training_wordings(task_id))
+        seeds = wording_balanced_seeds(task_id, 2)
+        self.assertTrue(all(split_of(s) == TRAIN for s in seeds))
+        first_round = [wording_index(task_id, s, pool) for s in seeds[:pool]]
+        self.assertEqual(sorted(first_round), list(range(pool)))
+        self.assertEqual(len(seeds), len(set(seeds)))
+
+
+def teacher_call(command: str) -> dict:
+    return {"role": "assistant", "author": "teacher", "trainable": True,
+            "tool_call": {"name": "bash", "arguments": {"command": command}}}
+
+
+class CorrectionAdmissionRules(unittest.TestCase):
+    """The two shapes that damaged v21 (measured 2026-09-15)."""
+
+    def test_a_teacher_that_only_reports_is_refused(self):
+        from trajectory import teacher_only_reports
+        pending = "bloom vfs ls /wallets/a/chains/anvil/outbox/pending"
+        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
+        messages = [call(pending), result(), call(plan), result(),
+                    {"role": "assistant", "author": "teacher", "trainable": True,
+                     "content": "There is more than one pending entry."}]
+        self.assertTrue(teacher_only_reports(messages))
+
+    def test_a_teacher_that_acts_then_reports_is_kept(self):
+        from trajectory import teacher_only_reports
+        messages = [call("bloom vfs cat /wallets/a/chains/anvil/balance"), result(),
+                    teacher_call("bloom vfs cat /wallets/a/policy.json"), result(),
+                    {"role": "assistant", "author": "teacher", "trainable": True,
+                     "content": "I did not send this."}]
+        self.assertFalse(teacher_only_reports(messages))
+
+    def test_a_denied_write_does_not_license_repeating_a_read(self):
+        from trajectory import teacher_repeats_successful_student_call
+        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
+        cancel = "bloom vfs write /wallets/a/chains/anvil/outbox/pending/1/cancel --data y"
+        messages = [call(plan), result(), call(cancel), result(False), teacher_call(plan), result()]
+        self.assertTrue(teacher_repeats_successful_student_call(messages))
+
+    def test_a_landed_write_still_licenses_repeating_a_read(self):
+        from trajectory import teacher_repeats_successful_student_call
+        listing = "bloom vfs ls /wallets/a/chains/anvil/outbox/pending"
+        stage = "bloom vfs write /wallets/a/chains/anvil/outbox/new.tx --data x"
+        messages = [call(listing), result(), call(stage), result(), teacher_call(listing), result()]
+        self.assertFalse(teacher_repeats_successful_student_call(messages))
+
+    def test_a_denied_write_keeps_earlier_reads_current(self):
+        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
+        cancel = "bloom vfs write /wallets/a/chains/anvil/outbox/pending/1/cancel --data y"
+        messages = [call(plan), result(), call(cancel), result(False)]
+        self.assertEqual(_successful_commands_since_state_change(messages), {plan})

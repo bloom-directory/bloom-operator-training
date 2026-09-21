@@ -51,21 +51,9 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
         exit 1
     fi
 
-    ADAPTER=${ADAPTER:-}
-    if [[ -z "$ADAPTER" ]]; then
-        # r2 is intentionally absent: its lower teacher-forced loss hid a
-        # catastrophic autoregressive regression (zero tool calls in the real
-        # OpenCode gate). Only checkpoints that remain release candidates may
-        # be auto-selected.
-        for candidate in runs/training-v7/r3/adapter runs/training-v7/r1/adapter; do
-            if [[ -f "$candidate/adapter_config.json" ]]; then
-                ADAPTER=$candidate
-                break
-            fi
-        done
-    fi
-    if [[ -z "$ADAPTER" || ! -f "$ADAPTER/adapter_config.json" ]]; then
-        echo "no trained Bloom adapter is available for automatic startup." >&2
+    ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
+    if [[ ! -f "$ADAPTER/adapter_config.json" ]]; then
+        echo "no trained Bloom adapter at '$ADAPTER' for automatic startup." >&2
         exit 1
     fi
 

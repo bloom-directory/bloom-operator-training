@@ -34,10 +34,10 @@ if [[ -x "$PINNED_OPENCODE_BIN/opencode" ]]; then
     export PATH
 fi
 
-# The current certified training run. It is a default, not a promise: adapters
-# are generated artifacts, so say which path is missing rather than failing
-# deep inside a model load.
-ADAPTER=${1:-runs/training-v7/r1/adapter}
+# The release adapter (scripts/release-adapter) by default. It is a default, not
+# a promise: adapters are generated artifacts, so say which path is missing
+# rather than failing deep inside a model load.
+ADAPTER=${1:-$(cat scripts/release-adapter)}
 if [[ ! -d "$ADAPTER" ]]; then
     echo "no adapter at '$ADAPTER'." >&2
     echo "usage: scripts/gate-opencode.sh <adapter-dir>" >&2

@@ -88,24 +88,21 @@ model_start() {
     echo "model server already running at $BLOOM_SERVE_URL"
     return
   fi
-  # ADAPTER names what to serve. Keep the default on the current certified
-  # training run; callers can still override it for comparisons.
-  ADAPTER=${ADAPTER:-runs/training-v7/r1/adapter}
-  if [ -n "$ADAPTER" ] && [ -f "$ADAPTER/adapter_config.json" ]; then
-    # serve-openai.py takes the base weights from the adapter's own config and
-    # refuses a --model that disagrees, so the served model is always the model
-    # that was trained.
-    MODEL_ARGS=(--adapter "$ADAPTER")
-    echo "serving adapter $ADAPTER"
-  elif [ -f runs/ceremony2/merged/config.json ]; then
-    MODEL_ARGS=(--model runs/ceremony2/merged)
-    echo "WARNING: no verified lifecycle adapter found; falling back to the old" >&2
-    echo "         single-turn ceremony2 checkpoint, which was never trained on" >&2
-    echo "         the bloom_vfs tool. Set ADAPTER=... to serve a real one." >&2
-  else
-    echo "no trained model found: set ADAPTER=<dir>, or train with trainer/cycle.py" >&2
+  # ADAPTER names what to serve; the default is the one line in
+  # scripts/release-adapter, shared with bloom-opencode.sh and gate-opencode.sh
+  # so the three cannot drift apart again (they had: v7, v7 and v10 r3, all
+  # superseded, v10 r3 decoding token soup). No fallback to an untrained
+  # checkpoint: with no adapter there is nothing safe to serve.
+  ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
+  if [ ! -f "$ADAPTER/adapter_config.json" ]; then
+    echo "no adapter at '$ADAPTER': set ADAPTER=<dir> or update scripts/release-adapter" >&2
     exit 1
   fi
+  # serve-openai.py takes the base weights from the adapter's own config and
+  # refuses a --model that disagrees, so the served model is always the model
+  # that was trained.
+  MODEL_ARGS=(--adapter "$ADAPTER")
+  echo "serving adapter $ADAPTER"
   # Tool mode is the release path: an ordinary tool-calling chat endpoint, no
   # keyword router (docs/12-minimal-verified-imitation-plan.md).
   nohup "$PY" scripts/serve-openai.py --mode "${SERVE_MODE:-tools}" \

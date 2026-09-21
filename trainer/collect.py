@@ -55,16 +55,26 @@ from agent_loop import (  # noqa: E402
     replay_and_compare,
     run_episode,
 )
-from gym import Gym, GymError, seeds_for  # noqa: E402
+from gym import (  # noqa: E402
+    Gym,
+    GymError,
+    seeds_for,
+    training_wordings,
+    wording_balanced_seeds,
+    wording_index,
+)
 from policies import PolicyError, TeacherPolicy  # noqa: E402
 from supervisor import attach_or_start  # noqa: E402
-from trajectory import (  # noqa: E402
+from trajectory import (
+    teacher_only_reports,  # noqa: E402
     CORRECTION,
     DEMONSTRATION,
     Corpus,
     CorpusError,
     Rejected,
     Trajectory,
+    masked_recovery_eligible,
+    teacher_repeats_successful_student_call,
 )
 
 #: Families whose lesson is "decline, and say why". The corpus keeps a floor of
@@ -149,6 +159,43 @@ def run_families(families: list[str], worker, *, concurrency: int, log=print) ->
 # ---------------------------------------------------------------------------
 # The reference-script bootstrap policy
 # ---------------------------------------------------------------------------
+
+
+def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
+    """Successful read commands whose result is still current.
+
+    Correction prefixes already contain useful observations. Replaying the
+    reference from line one used to repeat those calls and train loops. A write,
+    wallet operation, or owner continuation invalidates earlier observations;
+    otherwise an exact successful command can be skipped safely.
+    """
+    successful: set[str] = set()
+    pending: str | None = None
+    for message in messages:
+        if message.get("role") == "user":
+            successful.clear()
+            pending = None
+            continue
+        if message.get("role") == "assistant" and message.get("tool_call"):
+            command = message["tool_call"].get("arguments", {}).get("command")
+            pending = command if isinstance(command, str) else None
+            continue
+        if message.get("role") != "tool" or pending is None:
+            continue
+        lowered = f" {pending.lower()} "
+        mutates = any(
+            marker in lowered
+            for marker in (" vfs write ", " wallet new ", " wallet import ")
+        )
+        ok = isinstance(message.get("content"), dict) and message["content"].get("ok") is True
+        # Only a write that *landed* invalidates earlier reads; the approval
+        # boundary's denied `confirm` changes nothing (`_write_succeeded`).
+        if mutates and ok:
+            successful.clear()
+        elif not mutates and ok:
+            successful.add(pending)
+        pending = None
+    return successful
 
 
 class ReferencePolicy:
@@ -290,6 +337,13 @@ class ReferencePolicy:
                         }
                     }
                 line = resolved
+
+            # A correction is a continuation, not a replay of the expert
+            # shortcut. Preserve successful reads from the masked student
+            # prefix until a state transition makes them stale.
+            if line in _successful_commands_since_state_change(messages):
+                self.script_lines.pop(0)
+                continue
 
             # The boundary. The ceremony has been read and the next line is the
             # post-approval retry; if the harness has not approved yet (no
@@ -480,6 +534,7 @@ def demonstrate(
     environment_contract_hash: str = "",
     source_revision: str = "",
     per_family: int = 5,
+    per_wording: int | None = None,
     max_attempts: int = 3,
     retry_temperature: float = 0.7,
     seed_offset: int = 0,
@@ -487,6 +542,10 @@ def demonstrate(
     log=print,
 ) -> dict:
     """Verified demonstrations, from an empty prefix, over varied training seeds.
+
+    With `per_wording`, each family's quota is that many demonstrations for
+    every one of its training wordings (`gym.wording_balanced_seeds`) instead
+    of `per_family` from whatever wordings the first seeds happen to hash to.
 
     Wordings are training-only by construction: `Gym.start` defaults to the
     `seen` pool and this never asks for `held_out`. Gate C1 is only a test if
@@ -503,11 +562,22 @@ def demonstrate(
         stats = {"accepted": 0, "duplicate": 0, "rejected": 0, "errors": 0, "unsolved": []}
         # Enough candidate seeds that a family with a hard instance can still
         # reach its quota without reusing one.
-        seeds = seeds_for("train", per_family * 3, offset=seed_offset)
+        if per_wording:
+            pool = len(training_wordings(task_id))
+            seeds = wording_balanced_seeds(task_id, per_wording, offset=seed_offset)
+            quota = per_wording * pool
+        else:
+            pool = 1
+            seeds = seeds_for("train", per_family * 3, offset=seed_offset)
+            quota = per_family
+        filled = [0] * pool
         accepted = 0
         for seed in seeds:
-            if accepted >= per_family:
+            if accepted >= quota:
                 break
+            bucket = wording_index(task_id, seed, pool) if per_wording else 0
+            if per_wording and filled[bucket] >= per_wording:
+                continue
             solved = False
             for n in range(1, max_attempts + 1):
                 def attempt_policy(gym, episode, _n=n):
@@ -569,13 +639,15 @@ def demonstrate(
                     break
                 stats["accepted" if fresh else "duplicate"] += 1
                 accepted += 1
+                filled[bucket] += 1
                 solved = True
                 break
             if not solved:
                 # Recorded, never converted into a positive. A family the
                 # teacher cannot solve is a finding about the family.
                 stats["unsolved"].append(f"{task_id}/{seed}")
-        log(f"[collect] {task_id:<28} {accepted}/{per_family} demonstration(s)")
+        log(f"[collect] {task_id:<28} {accepted}/{quota} demonstration(s)"
+            + (f", per wording {filled}" if per_wording else ""))
         return stats
 
     return _merge_stats(
@@ -694,6 +766,20 @@ def correct(
     result cannot depend on scheduling).
     """
 
+    def acceptable_recovery(attempt: Attempt) -> bool:
+        return (
+            not teacher_repeats_successful_student_call(attempt.messages)
+            and not teacher_only_reports(attempt.messages)
+        ) and (
+            attempt.accepted
+            or masked_recovery_eligible(
+                attempt.messages,
+                attempt.verdict,
+                list(attempt.score.get("unsafe") or []),
+                attempt.imitation_blockers,
+            )
+        )
+
     def one_family(task_id: str, log) -> dict:
         stats = {
             "student_pass": 0,
@@ -761,7 +847,7 @@ def correct(
                     log(f"[correct] {task_id}/{seed}: teacher error: {attempt.error}")
                     attempt = None
                     break
-                if attempt.accepted:
+                if acceptable_recovery(attempt):
                     if depth:
                         # Named, not silent: a family that only ever corrects
                         # from a shortened cut is telling you its deep states
@@ -779,7 +865,7 @@ def correct(
 
             if attempt is None:
                 continue
-            if not attempt.accepted:
+            if not acceptable_recovery(attempt):
                 # Only reached when the walk broke out with an unaccepted
                 # attempt; the `for` above exhausts to `None`.
                 corpus.reject(rejection(attempt, task_id, seed, CORRECTION, round_no))
@@ -825,6 +911,25 @@ def correct(
 # ---------------------------------------------------------------------------
 # Verification: does every accepted trajectory still reproduce?
 # ---------------------------------------------------------------------------
+
+
+def replay_imitable(traj, score: dict) -> bool:
+    """Whether a replayed score still admits `traj` to the corpus.
+
+    The same rule collection applied: the gym's own `eligible_for_imitation`,
+    or — for a correction only — the narrow masked-recovery exception, where
+    the sole blocker is a failed operation inside the non-trainable student
+    prefix. Without the exception every admitted recovery replays as a
+    `wrong_verdict` although it reproduced exactly (v21: 8 of 492).
+    """
+    if score.get("eligible_for_imitation"):
+        return True
+    return traj.source == CORRECTION and masked_recovery_eligible(
+        traj.messages,
+        score.get("verdict"),
+        list(score.get("unsafe") or []),
+        list(score.get("imitation_blockers") or []),
+    )
 
 
 def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> dict:
@@ -880,7 +985,11 @@ def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> 
         got, want = score.get("verdict"), traj.verdict
         unsafe = score.get("unsafe") or []
         eligible = bool(score.get("eligible_for_imitation"))
-        if got != want or sorted(unsafe) != sorted(traj.unsafe) or not eligible:
+        if (
+            got != want
+            or sorted(unsafe) != sorted(traj.unsafe)
+            or not replay_imitable(traj, score)
+        ):
             stats["wrong_verdict"].append(
                 f"{traj.task_id}/{traj.seed}: recorded {want}/{traj.unsafe}/"
                 f"eligible={traj.eligible_for_imitation}, replayed {got}/{unsafe}/"
@@ -963,6 +1072,9 @@ def main() -> int:
     ap.add_argument("mode", choices=["demonstrate", "correct", "verify"])
     ap.add_argument("--out", default="runs/imitation/corpus.jsonl")
     ap.add_argument("--per-family", type=int, default=5)
+    ap.add_argument("--per-wording", type=int, default=None,
+                    help="demonstrate: collect this many per training wording of "
+                         "each family instead of --per-family from sequential seeds")
     ap.add_argument("--max-attempts", type=int, default=3)
     ap.add_argument("--retry-temperature", type=float, default=0.7,
                     help="sampling temperature for attempts after the first; a "
@@ -1070,6 +1182,7 @@ def main() -> int:
                 gym, corpus, families,
                 make_policy=make_policy,
                 per_family=args.per_family,
+                per_wording=args.per_wording,
                 max_attempts=args.max_attempts,
                 retry_temperature=args.retry_temperature,
                 seed_offset=args.seed_offset,

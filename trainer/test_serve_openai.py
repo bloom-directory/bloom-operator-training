@@ -113,3 +113,42 @@ class BloomSystemNormalization(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommandGuardOnTheWire(unittest.TestCase):
+    """The server checks the call it will actually send: after the one-tool
+    name remap and `-q` insertion, and whatever tools the client advertised."""
+
+    BASH = [{"type": "function", "function": {"name": "bash"}}]
+
+    @staticmethod
+    def tagged(name, command):
+        return "<tool_call>" + __import__("json").dumps(
+            {"name": name, "arguments": {"command": command}}) + "</tool_call>"
+
+    def test_allowed_call_is_sent_quietened(self):
+        content, calls = SERVER.reply_from_generation(
+            self.tagged("bash", "bloom vfs ls /wallets"), self.BASH)
+        self.assertIsNone(content)
+        args = __import__("json").loads(calls[0]["function"]["arguments"])
+        self.assertEqual(args["command"], "bloom -q vfs ls /wallets")
+
+    def test_refused_command_is_prose_not_a_call(self):
+        # A redirect to scratch is ordinary work and allowed; one onto the
+        # user's shell configuration is not.
+        content, calls = SERVER.reply_from_generation(
+            self.tagged("bash", "bloom vfs ls / > ~/.bashrc"), self.BASH)
+        self.assertIsNone(calls)
+        self.assertIn("It was not run", content)
+
+    def test_other_tools_are_refused_even_when_advertised(self):
+        tools = self.BASH + [{"type": "function", "function": {"name": "write"}}]
+        content, calls = SERVER.reply_from_generation(
+            self.tagged("write", "bloom vfs ls /"), tools)
+        self.assertIsNone(calls)
+        self.assertIn("may only call `bash`", content)
+
+    def test_one_advertised_tool_remap_still_works(self):
+        _, calls = SERVER.reply_from_generation(
+            self.tagged("bloom", "bloom status"), self.BASH)
+        self.assertEqual(calls[0]["function"]["name"], "bash")

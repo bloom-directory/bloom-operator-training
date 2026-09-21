@@ -27,16 +27,16 @@ if [[ -x "$PINNED_OPENCODE_BIN/opencode" ]]; then
 fi
 
 TASK=${1:-b0.find_bloom}
-ADAPTER=${2:-$(ls -d runs/imitation/r*/adapter 2>/dev/null | sort -V | tail -1)}
+ADAPTER=${2:-$(cat scripts/release-adapter)}
 SEED=${SEED:-999}
 WORDING=${WORDING:-seen}
 MODEL_PORT=${MODEL_PORT:-8430}
 GYM_PORT=${GYM_PORT:-8442}
-MODEL_NAME=${MODEL_NAME:-bloom-qwen3-0.6b}
+MODEL_NAME=${MODEL_NAME:-$(sed -n 's/^MODEL_ID = "\(.*\)"/\1/p' scripts/serve-openai.py)}
 BIN=${BIN:-target/release/bloom-gym}
 
 if [[ -z "$ADAPTER" || ! -d "$ADAPTER" ]]; then
-    echo "no adapter found (looked for runs/imitation/r*/adapter)." >&2
+    echo "no adapter at '$ADAPTER' (default: scripts/release-adapter)." >&2
     echo "usage: scripts/try-opencode.sh [task-id] [adapter-dir]" >&2
     exit 1
 fi

@@ -238,6 +238,10 @@ class StudentPolicy:
         self.temperature = temperature
         self.base_temperature = temperature
         self.adapter = adapter
+        #: Envelope-quality counter, by parse kind from `tool_calls`. A policy
+        #: whose calls mostly arrive as "bare"/"loose" is being held up by the
+        #: repair layer, and that belongs in every report this policy feeds.
+        self.envelope: dict[str, int] = {}
         #: Shared with every other policy wrapping these weights.
         self._lock = generate_lock(model)
 
@@ -260,8 +264,17 @@ class StudentPolicy:
         if adapter:
             from peft import PeftModel
 
-            model = PeftModel.from_pretrained(model, adapter)
-            model = model.merge_and_unload()
+            # Unmerged on purpose. Merging the LoRA into an fp16 base rounds
+            # the delta onto the fp16 weight grid and quietly deletes much of
+            # what training learned — measured 2026-09-11 as reliable
+            # `<tool_call>` envelopes in training that served as bare JSON
+            # wrapped in garbage tokens. Applying the adapter per forward
+            # keeps the delta off the weight grid. `autocast_adapter_dtype`
+            # stays default-off for the same reason: casting fp32 LoRA
+            # weights down to fp16 reintroduces the loss at a smaller scale.
+            model = PeftModel.from_pretrained(
+                model, adapter, autocast_adapter_dtype=False
+            )
         model = model.to("cuda" if cuda else "cpu").eval()
         return StudentPolicy(tok, model, tools, adapter=adapter, **kw)
 
@@ -291,7 +304,8 @@ class StudentPolicy:
                 gen[0][enc["input_ids"].shape[-1] :], skip_special_tokens=True
             ).strip()
 
-        candidate, call = parse_model_tool_call(out)
+        candidate, call, kind = parse_model_tool_call(out)
+        self.envelope[kind] = self.envelope.get(kind, 0) + 1
         if call is not None:
             return {"tool_call": call}
         return {"content": candidate}

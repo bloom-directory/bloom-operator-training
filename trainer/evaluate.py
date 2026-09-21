@@ -58,8 +58,11 @@ def load_policy(model_id: str, adapter: str | None, fp32: bool = False):
     if adapter:
         from peft import PeftModel
 
-        model = PeftModel.from_pretrained(model, adapter)
-        model = model.merge_and_unload()
+        # Unmerged, for the reason `policies.StudentPolicy.load` documents:
+        # merging into an fp16 base rounds the LoRA delta onto the weight
+        # grid and degrades every generation. Serving must load weights the
+        # same way serving does, or the number is about different weights.
+        model = PeftModel.from_pretrained(model, adapter, autocast_adapter_dtype=False)
     return tok, model.cuda().eval()
 
 

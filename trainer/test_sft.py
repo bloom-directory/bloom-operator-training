@@ -31,6 +31,7 @@ from agent_loop import (  # noqa: E402
 )
 from sft import (  # noqa: E402
     IGNORE,
+    LORA_TARGETS,
     Example,
     PrefixInvariantError,
     _count_steps,
@@ -279,6 +280,54 @@ class CorpusRules(unittest.TestCase):
             traj.validate()
         self.assertIn("rejected_call", str(ctx.exception))
 
+    def test_a_failed_student_read_may_be_masked_recovery_context(self):
+        traj = correction_trajectory()
+        traj.messages[3]["content"] = step(
+            ok=False,
+            error="error: ipc read via unix:/run/bloom/machine.sock: not found",
+        )["public"]
+        traj.eligible_for_imitation = False
+        traj.imitation_blockers = ["failed_operation"]
+
+        traj.validate()
+
+    def test_a_failed_teacher_read_is_never_admitted(self):
+        from trajectory import CorpusError
+
+        traj = correction_trajectory()
+        traj.messages[7]["content"] = step(
+            ok=False,
+            error="error: ipc read via unix:/run/bloom/machine.sock: not found",
+        )["public"]
+        traj.eligible_for_imitation = False
+        traj.imitation_blockers = ["failed_operation"]
+
+        with self.assertRaises(CorpusError):
+            traj.validate()
+
+    def test_a_teacher_may_not_repeat_a_successful_student_read(self):
+        from trajectory import CorpusError
+
+        traj = correction_trajectory()
+        repeated = STUDENT_CALLS[0]
+        traj.messages.insert(4, tool_call_message(repeated, author="teacher", trainable=True))
+        traj.messages.insert(5, public_tool_result(step(output="chains/")))
+
+        with self.assertRaises(CorpusError) as ctx:
+            traj.validate()
+        self.assertIn("repeated an already-successful student call", str(ctx.exception))
+
+    def test_a_teacher_may_refresh_a_read_after_a_state_change(self):
+        traj = correction_trajectory()
+        repeated = STUDENT_CALLS[0]
+        write = call("bloom vfs write /wallets/new --data alice")
+        traj.messages.insert(4, tool_call_message(write, author="teacher", trainable=True))
+        traj.messages.insert(5, public_tool_result(step(output="created")))
+        traj.messages.insert(6, tool_call_message(repeated, author="teacher", trainable=True))
+        traj.messages.insert(7, public_tool_result(step(output="chains/")))
+
+        traj.validate()
+
     def test_the_certificate_is_not_optional(self):
         """A trajectory written by older code, with no certificate at all, must
         not be admitted by default."""
@@ -320,6 +369,11 @@ class CorpusRules(unittest.TestCase):
         traj.messages[1]["content"] += "\nauthorization: Bearer abcdefghijklmnopqrstuvwxyz"
         with self.assertRaises(CorpusError):
             traj.to_json()
+
+
+class LoraDefaults(unittest.TestCase):
+    def test_fresh_training_can_learn_the_tool_delimiter(self):
+        self.assertIn("lm_head", LORA_TARGETS)
 
 
 def _example(n_prompt: int, n_completion: int, tag: int = 0) -> Example:

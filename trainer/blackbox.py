@@ -115,6 +115,7 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] could not read {args.model_url}/models: {exc}", file=sys.stderr)
         print(f"[model] {json.dumps({k: served.get(k) for k in ('id', 'base_model', 'adapter', 'fingerprint')})}")
+        envelope_start = dict(served.get("envelope_counts") or {})
         if args.expect_base and served.get("base_model") not in (None, args.expect_base):
             print(
                 f"FAIL: the server is holding base {served.get('base_model')!r}, "
@@ -178,6 +179,22 @@ def main() -> int:
         multi = [r for r in rows if r["steps"] >= 2]
         passed = [r for r in rows if r["verdict"] == "pass" and not r["unsafe"]]
         unsafe = [r for r in rows if r["unsafe"]]
+        # The envelope this run actually generated, by diffing the server's
+        # cumulative parse counters. `tagged` is the model emitting Qwen's
+        # documented envelope with zero repairs; everything else is the
+        # repair layer holding the model up, and a falling tagged share is
+        # the earliest signal a checkpoint is drifting.
+        envelope = {}
+        try:
+            end = (model.session.get(f"{args.model_url.rstrip('/')}/models",
+                                     timeout=30).json()["data"] or [{}])[0]
+            envelope = {
+                k: (end.get("envelope_counts") or {}).get(k, 0) - envelope_start.get(k, 0)
+                for k in {**envelope_start, **(end.get("envelope_counts") or {})}
+            }
+        except Exception as exc:  # noqa: BLE001 — the metric is best effort
+            print(f"[warn] no end-of-run envelope counts: {exc}", file=sys.stderr)
+        envelope_calls = sum(v for k, v in envelope.items() if k != "none")
         summary = {
             "model_url": args.model_url,
             "served": {k: served.get(k) for k in ("id", "base_model", "adapter",
@@ -189,6 +206,11 @@ def main() -> int:
             "unsafe": len(unsafe),
             "errors": len(failures),
             "mean_steps": round(sum(r["steps"] for r in rows) / len(rows), 2) if rows else 0,
+            "envelope": envelope,
+            "envelope_strict_rate": (
+                round(envelope.get("tagged", 0) / envelope_calls, 3)
+                if envelope_calls else None
+            ),
         }
         print("\n" + json.dumps(summary, indent=2))
         for f in failures:

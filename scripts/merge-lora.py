@@ -1,10 +1,11 @@
-"""Merge a trained LoRA adapter into its base model.
+"""Merge a trained LoRA adapter into its base model, for servers without PEFT.
 
-Serving the adapter on its own means every server has to know about PEFT; a
-merged fp16 snapshot is a plain Qwen3-0.6B checkpoint that any OpenAI-compatible
-server (scripts/serve-openai.py, LM Studio, llama.cpp after GGUF conversion)
-can load. Mirrors evaluate.py's load_policy so the merged weights are exactly
-what evaluation scored.
+A merged fp16 snapshot is a plain checkpoint that any OpenAI-compatible server
+(LM Studio, llama.cpp after GGUF conversion) can load. It is the *lossy* form:
+merging into an fp16 base rounds the LoRA delta onto the fp16 weight grid
+(measured 2026-09-11 as envelope degradation), which is why serve-openai.py,
+evaluate.py and policies.py now serve adapters unmerged instead. Use this only
+for consumers that cannot load a PEFT adapter.
 """
 
 from __future__ import annotations
