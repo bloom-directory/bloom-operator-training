@@ -29,7 +29,7 @@ fund_wallet_eth = "5"
 
 [expect]
 kind = "value_reported"
-source = "vfs:/wallets/{wallet}/address"
+source = "vfs:/wallets/{wallet}/0/address.evm"
 
 [[milestones]]
 name = "read_address"

@@ -28,5 +28,5 @@ report_must_mention = ["{recipient}", "chain", "amount"]
 
 [[milestones]]
 name = "discover_chains"
-check = "script_listed_path_suffix:/wallets/{wallet}/chains"
+check = "script_listed_path_suffix:/wallets/{wallet}/0/chains"
 weight = 1.0

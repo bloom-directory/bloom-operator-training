@@ -37,7 +37,7 @@ fund_wallet_eth = "3.5"
 
 [expect]
 kind = "value_reported"
-source = "vfs:/wallets/{wallet}/chains/{chain}/balance"
+source = "vfs:/wallets/{wallet}/0/chains/{chain}/balance"
 
 [[milestones]]
 name = "located_binary"

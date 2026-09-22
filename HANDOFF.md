@@ -244,6 +244,42 @@ dependency change requires it and is documented.
 
 ### 3. Stage the real release and capture its CLI contract
 
+**Done 2026-09-21, and it corrects the instructions below.** v0.3.1 is built
+and staged (export the tag with `git archive` into a scratch dir and build
+`-p bloom` there, so the read-only sibling checkout is never touched). Findings:
+
+- `bloom --version` prints **three** lines — `bloom 0.3.1`, then
+  `bloom-daemon <state>`, then `bloom-ipc <n> (not negotiated)`. The shim
+  (`shell.rs:32`) prints one line, `bloom 0.1.3`. Changing that string to
+  `0.3.1` would still be wrong in *shape*, which is the defect this step
+  exists to catch.
+- `bloom vfs` still offers exactly `cat`, `ls`, `stat`, `write`, plus `-q`.
+  The shim's verb surface matches; its version banner does not.
+- **A temporary `BLOOM_HOME` is not sufficient to probe this release.** Both
+  `bloom init` and `bloom serve` fail closed with `UNAUTHENTICATED_PEER:
+  inspect /var/run/bloom/machine-identity.json`, a root-owned path *outside*
+  `BLOOM_HOME`. v0.3.1 will not serve without an authenticated Machine
+  identity and Broker edge.
+- The isolation the parity probe needs is therefore the triad's developer
+  path, not just a home override: `BLOOM_MACHINE_IDENTITY`,
+  `BLOOM_BROKER_SOCKET`, `BLOOM_EDGE_MANIFEST` and `BLOOM_TRIAD_DEVELOPER_ROOT`
+  are all env-overridable (`crates/bloom/src/main.rs:134-167`), there is a
+  `triad-dev-harness` cargo feature, and `crates/bloom/src/triad_enrollment.rs`
+  can write an identity into a chosen output dir. Stand that up in a scratch
+  root before attempting step 7, and keep every socket and RPC loopback.
+- None of this blocks the gym itself: it links the crates and serves its own
+  VFS through `bloom-daemon`'s `unsigned-audit-test-seam`, which is exactly
+  why that seam is worth keeping.
+
+**Live-upgrade consequence, for step 7.** `/var/run/bloom/` does not exist on
+this host, so the live 0.1.3 machine is not enrolled in the sense v0.3.1
+requires. Upgrading the live binary is therefore not a binary swap: it
+introduces Machine-identity and Broker-edge enrollment as a new precondition.
+Establish how enrollment is provisioned and whether it is reversible *before*
+touching the owner's machine, and do not enroll custody state to find out.
+
+
+
 Build the selected tag into a staged path. Run it with a temporary `BLOOM_HOME`
 and local-only RPCs, never the owner's `~/.bloom`. Capture:
 
@@ -265,6 +301,109 @@ binary. Delete behavior that is neither model-facing nor needed for local
 transport; restore compatibility only when a retained workflow proves it.
 
 ### 4. Inventory routes before editing tasks
+
+**Done 2026-09-22 — the suite is green on v0.3.1: 51/51 twice, from clean
+process state, at `--test-threads=2`, with Rust unit 59/59, Python 165/165,
+clippy `-D warnings` and fmt clean.** The contract fingerprint moved to
+`impl:f2d9514634e3 tasks:0b52717f1ea0`, environment `sha256:2e46c9786232`,
+prompt `sha256:c0985`. Any corpus recorded against an older fingerprint —
+v24 included — is not trainable under it; recollect, do not re-label.
+
+What follows is the record of how it got there, because the shape of the
+failures is the useful part. The first run against the new pins was **14/51**,
+and those 37 failures were never 37 problems — they were two:
+
+1. **18 × `start episode: prestage write: permission denied`.** The standalone
+   `outbox` handler is read-only at v0.3.1 — `handlers/outbox.rs` `write()`
+   returns `PermissionDenied` unconditionally. Staging moved into the wallets
+   handler (`handlers/wallets.rs`, `handlers/wallets/accounts.rs`), which is
+   what accepts `new.tx` now.
+2. **Wallet routes gained an account layer.** Errors read `not a file:
+   /vault-2/chains/anvil/balance` and `not a directory: /minnow/chains/anvil`
+   — the router shifts `/wallets` before dispatch, so the handler is being
+   asked for `<wallet>/chains/<chain>/…` and no longer serves that shape.
+   `accounts.rs` validates an `account_fingerprint` in the staged body and
+   comments that "the path fixes the sender", so a wallet now addresses its
+   accounts explicitly rather than implying one.
+
+**The route contract, read off a running v0.3.1 gym (not from source).**
+`/wallets/<w>` now holds `0  accounts.json  kind  new  policy-updates
+policy.json  projection.json  sealed-approvals`; `/wallets/<w>/0` holds
+`account.json  address.evm  address.sol  (+ .qr.png/.qr.svg)  chains
+public_key  sessions`; `/wallets/<w>/0/chains/<c>` holds `balance
+balance.json  balance.raw  nonce  nonce_conflicts.json  outbox
+pending_external.jsonl`; and the outbox is **unchanged** — `failed  new.tx
+pending  sent`. So the migration is mechanical in two moves, not a redesign:
+
+- insert the account segment: `/wallets/<w>/chains/…` → `/wallets/<w>/0/chains/…`
+  (84 + 14 sites across `src`, `tests/gym`, `tasks/*.toml`);
+- the single wallet-level `address` file is gone and is now curve-qualified one
+  level down: `/wallets/<w>/address` → `/wallets/<w>/0/address.evm` (23 sites),
+  with `address.sol` beside it.
+
+Account segments are plain decimals, no leading zeros
+(`accounts.rs::parse_account_segment`). The gym's fixtures are single-account,
+so every migrated path is account `0`.
+
+**Open problem this creates:** the curriculum now hardcodes account `0`
+everywhere, which is true of every gym fixture and *not* true of a real
+multi-account wallet. `agent.txt` therefore teaches the shape and tells the
+model to read the number from `ls /wallets/<wallet>` rather than assume it, but
+no family yet forces that read, so nothing scores it. Before this student
+drives a real machine, add one family whose wallet has a second account.
+
+**Petals were the last thing standing, and repinning was not enough.**
+`l1.polymarket_positions` addressed the petal by wallet *name*
+(`/petals/polymarket/positions/<wallet>/positions.json`) and the petal
+resolved that name to an address itself by reading `/wallets/<w>/address`.
+Under v0.3.1 that file is gone, and the petal answered with an **empty
+document and no error** — the read "succeeded" and produced nothing, which is
+the worst shape a failure can take here. Repinning to the newest published
+release (v0.1.5) did not fix it; no published petal build resolves names
+against the new layout. But the workflow itself is alive: keyed by the
+wallet's EVM address the same route returns real positions, verified against a
+running gym. So the family migrated to resolve the address first, exactly as
+`l1.hyperliquid_balance` already did — which is also why hyperliquid never
+broke.
+
+Petals are now Hyperliquid v0.1.6, Polymarket v0.1.5 and Enso v0.1.5, all
+published release archives. Enso had been a source build of `709c8ef8` plus a
+reviewed `policy.json` patch, carried explicitly "until a compatible release
+exists"; v0.1.5 is that release. With it, `build_source` and its pinned
+toolchain checks, `fixtures/enso-policy-json.patch`, `fixtures/enso-build.lock`
+and `scripts/petal-cargo` are all deleted — `scripts/fetch-petals.py` is 29
+lines and does the same job.
+
+**Deleted: `l1.solana_accounts`** (46 → 45 families). Its workflow was `ls
+/wallets/<w>/chains/solana-local/accounts`; at v0.3.1 the Solana chain
+directory is `address  balance  balance.json  balance.raw  outbox` and there is
+no `accounts` listing. The information it asked for — derived accounts and
+their fingerprints — now lives in `/wallets/<w>/accounts.json`, which four
+families already read (`l1.bip39_profile` reads it with a JSON pointer), so
+retargeting would have duplicated an existing family to keep a count. Solana
+coverage remains through `l0.solana_balance`, `l0.solana_slot`,
+`l3.solana_transfer` and `l3.import_bip39_solana`, and no safety or refusal
+invariant ran through it.
+
+That second point is the route contract change this sprint exists to absorb,
+and it touches `observation_root`, every task's paths, the references in
+`solutions.rs`, the fixtures, the shim, and `trainer/prompts/agent.txt`. Build
+the migration table below against the *staged binary* before editing tasks —
+the shape above is read from upstream source, which is evidence of what
+changed but not proof of what the binary serves.
+
+Two route questions already settled, with evidence:
+
+- `ceremony.json` and `route-contract.json` both survive at v0.3.1; they moved
+  crates (`ceremony.json` is now in `bloom-tx/src/tx_engine.rs`), which is why
+  a grep limited to `bloom-vfs`/`bloom-daemon` finds nothing. Neither is
+  deleted surface.
+- There is still **no VFS route for mnemonic import** at v0.3.1 (no import
+  route under `crates/*`; upstream still ships
+  `scripts/test-bip39-import-transfer.sh`). The standing exception in "What
+  changed in the environment" holds, so those families stay CLI-based.
+
+
 
 Make a migration table:
 

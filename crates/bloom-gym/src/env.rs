@@ -231,7 +231,12 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     spec.rpc_urls = vec![rpc_url.to_string()];
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
-    spec.allow_broadcast = true;
+    // No `allow_broadcast`: Bloom removed the per-chain broadcast gate, and
+    // v0.3.1 parses the old key only to ignore it
+    // (`bloom-proto/src/chain.rs`, `legacy_broadcast_values_are_ignored_and_
+    // _not_serialized`). Nothing here is relaxed by dropping it — what keeps
+    // this gym off a real chain is the loopback assertion below, and what
+    // authorises a broadcast is the Sealed Approval ceremony.
     cfg.chains.insert(chain.to_string(), spec);
 
     // Rule 1, enforced rather than assumed. There is no override flag.
@@ -261,7 +266,6 @@ fn write_config(home_root: &Path, rpc_url: &str, chain: &str, solana_url: &str) 
                 http_only: true,
             }],
             expected_genesis_base58: Some(bs58::encode([7u8; 32]).into_string()),
-            allow_broadcast: true,
         },
     );
     let path = home_root.join("config.toml");
@@ -546,6 +550,11 @@ mod tests {
     fn the_generated_config_names_no_remote_endpoint() {
         let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");
         assert!(cfg.chains.contains_key("anvil"));
+        assert_eq!(
+            cfg.chains.len(),
+            1,
+            "the gym config must hold exactly one chain"
+        );
         for (name, spec) in &cfg.chains {
             for url in &spec.rpc_urls {
                 assert!(url.contains("127.0.0.1"), "{name} rpc_url {url}");
@@ -553,10 +562,16 @@ mod tests {
             for ep in &spec.rpc_endpoints {
                 assert!(ep.url.contains("127.0.0.1"), "{name} endpoint {}", ep.url);
             }
+            // This used to read `spec.allow_broadcast == (name == "anvil")`.
+            // Bloom v0.3.1 removed the per-chain broadcast gate, so the
+            // invariant is now carried structurally instead: the gym clears
+            // every inherited chain and inserts exactly one, so there is no
+            // other chain left to broadcast on. Asserting that is stronger
+            // than asserting a flag, and it still fails if a future edit
+            // reintroduces a second chain.
             assert_eq!(
-                spec.allow_broadcast,
-                name == "anvil",
-                "only the gym chain may broadcast, but {name} can"
+                name, "anvil",
+                "the gym config names a chain besides its own"
             );
         }
         let dir = tempfile::tempdir().unwrap();

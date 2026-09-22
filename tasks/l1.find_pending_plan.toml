@@ -5,7 +5,7 @@ weight = 1.0
 max_commands = 8
 expected_commands = 2
 observation_depth = 3
-observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 instructions = [
   "A transaction is already staged for wallet {wallet} on {chain}. Find it and read its plan.",
   "There is one pending entry in {wallet}'s {chain} outbox. Read its plan.md.",

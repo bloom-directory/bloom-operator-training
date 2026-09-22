@@ -70,13 +70,13 @@ async fn shell_reads_and_writes_match_the_vfs() {
     // direct VFS read.
     let wallet_a = ep.inst.wallet.clone();
     let direct =
-        bloom_gym::episode::read_path(&st.pool, &ep, &format!("/wallets/{wallet_a}/address"))
+        bloom_gym::episode::read_path(&st.pool, &ep, &format!("/wallets/{wallet_a}/0/address.evm"))
             .await
             .expect("direct read");
     let out = shell_episode(
         &st.pool,
         &mut ep,
-        &format!("bloom vfs cat /wallets/{wallet_a}/address"),
+        &format!("bloom vfs cat /wallets/{wallet_a}/0/address.evm"),
     )
     .await
     .expect("shell read");
@@ -96,7 +96,7 @@ async fn shell_reads_and_writes_match_the_vfs() {
     let to = ep.inst.params.get("recipient").cloned().unwrap();
     let amount = ep.inst.params.get("amount_eth").cloned().unwrap();
     let chain = ep.inst.chain.clone();
-    let ob_prefix = format!("/wallets/{wallet_a}/chains/{chain}/outbox");
+    let ob_prefix = format!("/wallets/{wallet_a}/0/chains/{chain}/outbox");
     let intent = format!(
         "{{\"kind\":\"send\",\"to\":\"{to}\",\"value\":\"{amount} eth\",\"chain\":\"{chain}\"}}"
     );
@@ -159,7 +159,7 @@ async fn read_only_writes_fail_through_the_mount() {
     let out = shell_episode(
         &st.pool,
         &mut ep,
-        &format!("bloom vfs write /wallets/{w}/address --data '999'"),
+        &format!("bloom vfs write /wallets/{w}/0/address.evm --data '999'"),
     )
     .await
     .expect("shell write runs");
@@ -193,7 +193,10 @@ async fn episodes_are_mount_isolated() {
         .await
         .expect("start B");
     assert_ne!(a.slot, b.slot, "fixtures must land on different workers");
-    let ob = format!("/wallets/{}/chains/{}/outbox", a.inst.wallet, a.inst.chain);
+    let ob = format!(
+        "/wallets/{}/0/chains/{}/outbox",
+        a.inst.wallet, a.inst.chain
+    );
     let to = a.inst.params.get("recipient").cloned().unwrap();
     let amount = a.inst.params.get("amount_eth").cloned().unwrap();
     let intent = format!(
@@ -210,7 +213,10 @@ async fn episodes_are_mount_isolated() {
 
     // B's mount shows B's outbox: whatever wallet names collide, the entry A
     // staged is not visible as A's *pending* entry unless B staged one too.
-    let ob_b = format!("/wallets/{}/chains/{}/outbox", b.inst.wallet, b.inst.chain);
+    let ob_b = format!(
+        "/wallets/{}/0/chains/{}/outbox",
+        b.inst.wallet, b.inst.chain
+    );
     let view_b = shell_episode(&st.pool, &mut b, &format!("bloom vfs ls {ob_b}/pending"))
         .await
         .expect("list B");
@@ -241,7 +247,7 @@ async fn a_reference_workflow_completes_through_the_mounted_shell() {
     let out = shell_episode(
         &st.pool,
         &mut ep,
-        &format!("bloom vfs cat /wallets/{wallet}/chains/{chain}/balance"),
+        &format!("bloom vfs cat /wallets/{wallet}/0/chains/{chain}/balance"),
     )
     .await
     .expect("read balance through the mount");

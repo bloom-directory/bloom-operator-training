@@ -117,14 +117,14 @@ Fetch the pinned Petal archives once before tests or collection:
 python3 scripts/fetch-petals.py
 ```
 
-`fixtures/petals.toml` pins Hyperliquid v0.1.5, Polymarket v0.1.4 and Enso
-source commit `709c8ef8` plus a checksum-pinned `policy.json` compatibility
-patch. Enso v0.1.2 is incompatible with the Solana stack's outbox WIT
-interface and its source commit still reads the removed `policy.toml`. The
-fetch script builds upstream's merged ceremony fix, applies the reviewed
-policy bridge, and uses its exact SDK, the captured `fixtures/enso-build.lock`,
-Rust 1.97.1 and wasm-tools 1.254.0, without embedded credentials. It checks the resulting archive hash;
-it never accepts a drifting build. A cached verified archive avoids rebuilding.
+`fixtures/petals.toml` pins Hyperliquid v0.1.6, Polymarket v0.1.5 and Enso
+v0.1.5 — three published release archives, each checksum-pinned. Enso was
+carried as a source build plus a reviewed `policy.json` patch while no release
+worked against the Solana stack's outbox WIT interface; v0.1.5 is that
+release, so the source build, the patch, the captured build lock and the
+pinned Rust and wasm-tools versions are gone, and `scripts/fetch-petals.py`
+is a download-and-verify script again. It checks every archive hash and never
+accepts a drifting build. A cached verified archive avoids re-downloading.
 Each Petal task installs only its named package into a fresh home,
 verifies the archive checksum, and runs its real routes through Bloom's VM.
 `GYM_PETAL_ARCHIVES` may select another archive directory; the checksums still

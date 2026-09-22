@@ -13,7 +13,7 @@ expected_commands = 3
 observation_depth = 1
 observation_root = "/wallets/{wallet}"
 # Every one of these omits the chain, which is how a person asks. Trained
-# without them the model writes `/wallets/<w>/chains/balance` — the chain
+# without them the model writes `/wallets/<w>/0/chains/balance` — the chain
 # segment simply missing — or uses another wallet's name as a chain. Both
 # measured in a real OpenCode session, 2026-09-04.
 instructions = [

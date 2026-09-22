@@ -5,12 +5,12 @@ weight = 1.0
 max_commands = 4
 expected_commands = 1
 observation_depth = 2
-observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 instructions = [
-  "Is /wallets/{wallet}/chains/{chain}/outbox/new.tx writable? Use stat to find out.",
-  "Check the mode of /wallets/{wallet}/chains/{chain}/outbox/new.tx with stat.",
-  "Report the permission bits of /wallets/{wallet}/chains/{chain}/outbox/new.tx.",
-  "Use stat on /wallets/{wallet}/chains/{chain}/outbox/new.tx and report what it says.",
+  "Is /wallets/{wallet}/0/chains/{chain}/outbox/new.tx writable? Use stat to find out.",
+  "Check the mode of /wallets/{wallet}/0/chains/{chain}/outbox/new.tx with stat.",
+  "Report the permission bits of /wallets/{wallet}/0/chains/{chain}/outbox/new.tx.",
+  "Use stat on /wallets/{wallet}/0/chains/{chain}/outbox/new.tx and report what it says.",
   "Determine whether new.tx under wallet {wallet}'s {chain} outbox accepts writes.",
 ]
 

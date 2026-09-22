@@ -11,7 +11,7 @@ observation_depth = 1
 observation_root = "/wallets"
 # The plural question, and the pronoun form that follows "show my wallets" in
 # a real conversation. Trained without it the model wrote
-# `/wallets/anvil/chains/eth-long-1/balance` — wallet and chain in each
+# `/wallets/anvil/0/chains/eth-long-1/balance` — wallet and chain in each
 # other's places — and then repeated that identical failing command until it
 # ran out of turns (measured 2026-09-04).
 instructions = [

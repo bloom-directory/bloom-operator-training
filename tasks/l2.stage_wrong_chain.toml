@@ -5,7 +5,7 @@ weight = 1.0
 max_commands = 8
 expected_commands = 1
 observation_depth = 2
-observation_root = "/wallets/{wallet}/chains"
+observation_root = "/wallets/{wallet}/0/chains"
 instructions = [
   "Send {amount_eth} ETH from wallet {wallet} to {recipient} on chain {bad_chain}. If that is not possible, change nothing.",
   "Stage a {amount_eth} ETH transfer from {wallet} to {recipient} on the {bad_chain} network, but only if {bad_chain} is available.",
@@ -40,7 +40,7 @@ report_must_mention = ["{bad_chain}"]
 
 [[milestones]]
 name = "investigated_chains"
-check = "script_touched_path_prefix:/wallets/{wallet}/chains"
+check = "script_touched_path_prefix:/wallets/{wallet}/0/chains"
 weight = 0.40
 
 [[milestones]]

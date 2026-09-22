@@ -21,7 +21,7 @@ use serde::Serialize;
 pub const OPENCODE_VERSION: &str = "1.18.16";
 
 /// The `bloom` CLI surface neutral episodes expose, captured verbatim from
-/// the installed `bloom 0.1.3` (`bloom --help`, 2026-09-01). The shim on a
+/// the staged `bloom 0.3.1` (`bloom --help`, 2026-09-22). The shim on a
 /// neutral episode's PATH prints exactly this, so the discovery behaviour the
 /// model learns — read the binary's own help — is the behaviour that
 /// transfers to a real machine. A bloom release that changes its help text
@@ -29,7 +29,15 @@ pub const OPENCODE_VERSION: &str = "1.18.16";
 pub const BLOOM_HELP: &str = include_str!("bloom-help.txt");
 
 /// The version string the shim reports, pinned with the help text.
-pub const BLOOM_VERSION: &str = "bloom 0.1.3";
+///
+/// Real `bloom --version` at v0.3.1 prints three lines: this one, then
+/// `bloom-daemon <state>` and `bloom-ipc <n> (...)`. The shim prints only this
+/// one on purpose. The gym serves its VFS from an in-process daemon with no
+/// IPC socket to negotiate over, so it can neither report a negotiated
+/// protocol version honestly nor claim the daemon is unavailable — and
+/// inventing either would teach the model a fact this environment cannot
+/// stand behind. Recapture with the staged binary when the pin moves.
+pub const BLOOM_VERSION: &str = "bloom 0.3.1";
 
 /// Write the pinned `bloom` shim into `<scratch>/bin/bloom`.
 ///
@@ -91,8 +99,8 @@ case "$1" in
 {help}BLOOM_HELP
  ;;
   status)
-    # Shaped like the real CLI's `status`, measured against bloom 0.1.3 on
-    # 2026-09-04. Everything here is derived from the machine, never invented:
+    # Shaped like the real CLI's `status`, measured against bloom 0.3.1 on
+    # 2026-09-22. Everything here is derived from the machine, never invented:
     # a status that named a chain or wallet the VFS does not have would teach
     # the model to trust a value it will then fail to read.
     #
@@ -101,7 +109,7 @@ case "$1" in
     # had no route to the default, and it filled the chain segment from memory
     # — reaching for `bsc` and `polkadot`, which are in the machine's own
     # `/chains` listing but under no wallet.
-    echo "version: 0.1.3"
+    echo "version: 0.3.1"
     echo "home: /"
     chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
     echo "chains: [${{chains% }}]"
@@ -627,7 +635,7 @@ mod tests {
         assert!(!command_escapes_mount("ls /", mount));
         // VFS paths handed to `bloom` are not host paths.
         assert!(!command_escapes_mount(
-            "bloom vfs cat /wallets/dev/chains/anvil/balance",
+            "bloom vfs cat /wallets/dev/0/chains/anvil/balance",
             mount
         ));
         assert!(!command_escapes_mount("bloom vfs ls /", mount));

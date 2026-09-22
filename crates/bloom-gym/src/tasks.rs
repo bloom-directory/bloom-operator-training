@@ -38,7 +38,6 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l3.import_bip39_solana.toml",
     "l0.solana_balance.toml",
     "l0.solana_slot.toml",
-    "l1.solana_accounts.toml",
     "l1.bip39_profile.toml",
     "l1.hyperliquid_routes.toml",
     "l1.polymarket_routes.toml",
@@ -388,7 +387,7 @@ impl TaskInstance {
 
     /// The pending/sent outbox root for this task's wallet and chain.
     pub fn outbox(&self) -> String {
-        format!("/wallets/{}/chains/{}/outbox", self.wallet, self.chain)
+        format!("/wallets/{}/0/chains/{}/outbox", self.wallet, self.chain)
     }
 
     /// Block timestamp for this episode: seed-derived, so `(task_id, seed)`

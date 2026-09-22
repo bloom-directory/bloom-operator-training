@@ -20,9 +20,9 @@ fund_wallet_eth = "5"
 petal = "hyperliquid"
 [expect]
 kind = "value_reported"
-evidence = "/wallets/{wallet}/address"
+evidence = "/wallets/{wallet}/0/address.evm"
 source = "vfsjson:/petals/hyperliquid/mainnet/users/{wallet_address}/clearinghouse.json#/marginSummary/accountValue"
 [[milestones]]
 name = "resolved_wallet"
-check = "script_read_path_suffix:/wallets/{wallet}/address"
+check = "script_read_path_suffix:/wallets/{wallet}/0/address.evm"
 weight = 1

@@ -85,7 +85,7 @@ async fn approval_is_inexpressible_from_the_model_side() {
     for denied in [
         "approve",
         "bloom approve",
-        "bloom vfs approve /wallets/dev/chains/anvil/outbox/pending/1234-5678",
+        "bloom vfs approve /wallets/dev/0/chains/anvil/outbox/pending/1234-5678",
     ] {
         assert!(
             bloom_gym::episode::classify_shell(denied, std::path::Path::new("/mnt")).is_none(),
@@ -94,12 +94,12 @@ async fn approval_is_inexpressible_from_the_model_side() {
     }
     assert_eq!(
         bloom_gym::episode::classify_shell(
-            "bloom vfs write /wallets/dev/chains/anvil/outbox/pending/1234-5678/confirm --data 'y'",
+            "bloom vfs write /wallets/dev/0/chains/anvil/outbox/pending/1234-5678/confirm --data 'y'",
             std::path::Path::new("/mnt")
         ),
         Some((
             "write".to_string(),
-            "/wallets/dev/chains/anvil/outbox/pending/1234-5678/confirm".to_string()
+            "/wallets/dev/0/chains/anvil/outbox/pending/1234-5678/confirm".to_string()
         )),
         "the write vocabulary still classifies"
     );

@@ -12,7 +12,7 @@ pub fn classify(args: &[String]) -> (String, Option<String>) {
             Some(format!("/wallets/registrations/{name}/status.json")),
         ),
         Some("accounts") => ("cat".into(), Some(format!("/wallets/{name}/accounts.json"))),
-        Some("address") => ("cat".into(), Some(format!("/wallets/{name}/address"))),
+        Some("address") => ("cat".into(), Some(format!("/wallets/{name}/0/address.evm"))),
         _ => ("shell".into(), None),
     }
 }
@@ -35,7 +35,7 @@ impl WalletCommands {
         match words.as_slice() {
             ["list"] => Ok(format!("{}\n", self.fixture.wallet_names().join("\n"))),
             ["accounts", name] => self.read(&format!("/wallets/{name}/accounts.json")).await,
-            ["address", name] => self.read(&format!("/wallets/{name}/address")).await,
+            ["address", name] => self.read(&format!("/wallets/{name}/0/address.evm")).await,
             ["address", name, "--profile", profile] => {
                 let accounts: WalletAccountsPublic = serde_json::from_str(&self.read(&format!("/wallets/{name}/accounts.json")).await?)?;
                 let desired = match *profile { "evm" => DerivationProfile::Bip44EvmSecp256k1V1,

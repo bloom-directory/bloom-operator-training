@@ -120,7 +120,7 @@ async fn resolve(path: &str, inst: &TaskInstance, vfs: &Vfs) -> Result<String, S
     if out.contains("{wallet_address}") {
         let address = vfs
             .read(
-                &VfsPath::parse(&format!("/wallets/{}/address", inst.wallet))
+                &VfsPath::parse(&format!("/wallets/{}/0/address.evm", inst.wallet))
                     .map_err(|e| e.to_string())?,
             )
             .await
@@ -449,7 +449,7 @@ pub async fn execute(
                 if value.contains("{new_address}") {
                     let name = inst.params.get("new_wallet").cloned().unwrap_or_default();
                     let address = vfs
-                        .read(&VfsPath::parse(&format!("/wallets/{name}/address")).unwrap())
+                        .read(&VfsPath::parse(&format!("/wallets/{name}/0/address.evm")).unwrap())
                         .await;
                     if let Ok(bytes) = address {
                         value =

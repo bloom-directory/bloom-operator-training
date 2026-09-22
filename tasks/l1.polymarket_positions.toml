@@ -2,11 +2,11 @@ id = "l1.polymarket_positions"
 level = 1
 family = "petal"
 max_commands = 10
-expected_commands = 1
+expected_commands = 2
 observation_depth = 1
 observation_root = "/petals/polymarket"
 instructions = [
-  "Read {wallet}'s Polymarket positions and report the size of the first position.",
+  "Read {wallet}'s Polymarket positions and report the size of the first position. Resolve its public EVM address first.",
   "How many shares are in the first Polymarket position for wallet {wallet}?",
   "What is {wallet} holding on Polymarket? Give me the size of the first position.",
   "Through the Polymarket Petal, find {wallet}'s open positions and tell me the first one's size.",
@@ -20,8 +20,21 @@ fund_wallet_eth = "5"
 petal = "polymarket"
 [expect]
 kind = "value_reported"
-source = "vfsjson:/petals/polymarket/positions/{wallet}/positions.json#/0/size"
+# Keyed by the wallet's EVM address, not its name. The petal used to
+# resolve the name itself by reading `/wallets/<w>/address`; under Bloom
+# v0.3.1 that file is gone (it is `<w>/0/address.evm` now) and the petal
+# answered with an empty document and no error, which scored as a
+# successful read of nothing. No published petal release resolves names
+# against the new layout, so the address is resolved by the model, the
+# way `l1.hyperliquid_balance` already does.
+evidence = "/wallets/{wallet}/0/address.evm"
+source = "vfsjson:/petals/polymarket/positions/{wallet_address}/positions.json#/0/size"
+[[milestones]]
+name = "resolved_wallet"
+check = "script_read_path_suffix:/wallets/{wallet}/0/address.evm"
+weight = 0.4
+
 [[milestones]]
 name = "read_positions"
 check = "script_read_path_suffix:/positions.json"
-weight = 1
+weight = 0.6

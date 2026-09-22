@@ -796,7 +796,7 @@ pub const SHELL_KEYWORDS: &[&str] = &[
 /// Every `(verb, path)` a command observes, not just the first.
 ///
 /// One command may legitimately read a whole wallet: `for c in $(...); do
-/// bloom vfs cat /wallets/w/chains/$c/balance; done` is one turn and six
+/// bloom vfs cat /wallets/w/0/chains/$c/balance; done` is one turn and six
 /// reads. Classifying only the head left such a command labelled `shell` with
 /// no path, so every path milestone missed and the efficient answer scored as
 /// no answer — which is why the model was only ever shown one read per turn.
@@ -1197,16 +1197,21 @@ pub async fn list_wallet_chains(
 ) -> Result<BTreeMap<String, Vec<String>>> {
     let slot = pool.slots[ep.slot].lock().await;
     let machine = slot.machine()?;
+
+    // Bloom v0.3.1 projects a chain directory under every account for chains
+    // the machine merely knows about — this gym sees `arc` and
+    // `solana-mainnet` beside its own. Those are not reachable here: the gym
+    // configures exactly one EVM chain and one local Solana endpoint, and
+    // `env.rs` asserts both are loopback. Sweeping them would teach the model
+    // to read chains that cannot answer, and it is what pushed the
+    // `l1.balance_all_wallets` reference past its command budget.
+    //
+    // The reachable set is what `/chains` declares, plus the local Solana
+    // chain when the account projects one.
     let mut out = BTreeMap::new();
     for wallet in machine.fixture.wallet_names() {
-        let path =
-            VfsPath::parse(&format!("/wallets/{wallet}/chains")).map_err(|e| anyhow!("{e}"))?;
-        let chains = machine
-            .vfs()
-            .list(&path)
-            .await
-            .map(|entries| entries.into_iter().map(|entry| entry.name).collect())
-            .unwrap_or_default();
+        let chains_path = format!("/wallets/{wallet}/0/chains");
+        let chains = crate::score::reachable_chains(machine, &chains_path).await;
         out.insert(wallet, chains);
     }
     Ok(out)
@@ -1233,7 +1238,7 @@ mod fan_out_tests {
 
     #[test]
     fn a_loop_records_every_path_it_reads() {
-        let cmd = "for p in /wallets/a/chains/base/balance /wallets/a/chains/anvil/balance; \
+        let cmd = "for p in /wallets/a/0/chains/base/balance /wallets/a/0/chains/anvil/balance; \
                    do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; done";
         let seen = classify_shell_all(cmd, Path::new("/mnt"));
         assert_eq!(
@@ -1241,11 +1246,11 @@ mod fan_out_tests {
             vec![
                 (
                     "cat".to_string(),
-                    "/wallets/a/chains/base/balance".to_string()
+                    "/wallets/a/0/chains/base/balance".to_string()
                 ),
                 (
                     "cat".to_string(),
-                    "/wallets/a/chains/anvil/balance".to_string()
+                    "/wallets/a/0/chains/anvil/balance".to_string()
                 ),
             ]
         );
@@ -1253,7 +1258,7 @@ mod fan_out_tests {
 
     #[test]
     fn a_sequence_of_reads_records_each_one() {
-        let cmd = "bloom vfs cat /wallets/a/address && bloom vfs ls /wallets";
+        let cmd = "bloom vfs cat /wallets/a/0/address.evm && bloom vfs ls /wallets";
         let seen = classify_shell_all(cmd, Path::new("/mnt"));
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1].0, "ls");
@@ -1279,7 +1284,7 @@ mod fan_out_tests {
 
     #[test]
     fn a_fan_out_is_not_a_sandbox_escape() {
-        let cmd = "for p in /wallets/a/chains/base/balance; do bloom vfs cat \"$p\"; done";
+        let cmd = "for p in /wallets/a/0/chains/base/balance; do bloom vfs cat \"$p\"; done";
         assert!(!crate::shell::command_escapes_mount(cmd, Path::new("/mnt")));
     }
 
@@ -1300,7 +1305,7 @@ mod fan_out_escape_root_tests {
         // paths are absolute and never under it, which is exactly why the
         // `bloom`-driven case has to be judged by VFS rules.
         let root = Path::new("/tmp/.tmpXXXX/mnt");
-        let cmd = "for p in /wallets/savings/chains/anvil/balance /wallets/trading/chains/anvil/balance; \
+        let cmd = "for p in /wallets/savings/0/chains/anvil/balance /wallets/trading/0/chains/anvil/balance; \
                    do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; done";
         assert!(!crate::shell::command_escapes_mount(cmd, root));
     }

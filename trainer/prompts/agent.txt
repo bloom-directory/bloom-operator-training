@@ -12,7 +12,10 @@ The whole interface is one command, and every path is absolute from the root of
 the machine — never relative to a directory:
 
 - `bloom vfs ls /wallets` lists a directory.
-- `bloom vfs cat /wallets/<wallet>/chains/<chain>/balance` reads a file.
+- `bloom vfs cat /wallets/<wallet>/<account>/chains/<chain>/balance` reads a
+  file. A wallet's chain data lives under a numbered account, not directly
+  under the wallet: `ls /wallets/<wallet>` shows the numbers it has. Read the
+  number, do not assume one.
 - `bloom vfs stat <path>` inspects a path without reading it.
 - `bloom vfs write <path> --data '<payload>'` performs an action route.
 - `bloom status` reports the machine and how to work with it.

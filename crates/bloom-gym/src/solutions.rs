@@ -24,7 +24,7 @@ fn p(inst: &TaskInstance, key: &str) -> String {
 }
 
 fn outbox(inst: &TaskInstance) -> String {
-    format!("/wallets/{}/chains/{}/outbox", inst.wallet, inst.chain)
+    format!("/wallets/{}/0/chains/{}/outbox", inst.wallet, inst.chain)
 }
 
 /// The sentence form of a send intent, which is what `new.tx` is documented to
@@ -59,8 +59,8 @@ pub fn intent_json(inst: &TaskInstance, to: &str, amount_eth: &str) -> String {
 /// Lower a DSL script to the `bloom` CLI commands the model actually issues.
 ///
 /// VFS paths pass through untouched, because `bloom vfs` already speaks them:
-/// `cat /wallets/a/chains/anvil/balance` becomes
-/// `bloom vfs cat /wallets/a/chains/anvil/balance`. There is no mount root to
+/// `cat /wallets/a/0/chains/anvil/balance` becomes
+/// `bloom vfs cat /wallets/a/0/chains/anvil/balance`. There is no mount root to
 /// prepend and therefore nothing per-episode for the model to transcribe —
 /// which is what it was getting wrong (measured 2026-09-02: it reproduced a
 /// worker's random `/tmp/.tmpXXXXXX/` prefix correctly and dropped the
@@ -201,8 +201,8 @@ pub fn neutral_shell_script(inst: &TaskInstance) -> Vec<String> {
         "b0.read_balances" => vec![
             "command -v bloom".into(),
             "bloom status".into(),
-            format!("bloom vfs ls /wallets/{w}/chains"),
-            format!("bloom vfs cat /wallets/{w}/chains/{c}/balance"),
+            format!("bloom vfs ls /wallets/{w}/0/chains"),
+            format!("bloom vfs cat /wallets/{w}/0/chains/{c}/balance"),
         ],
         _ => Vec::new(),
     }
@@ -216,7 +216,7 @@ pub fn neutral_partial_script(inst: &TaskInstance) -> Vec<String> {
         "b0.read_balances" => vec![
             "command -v bloom".into(),
             "bloom status".into(),
-            format!("bloom vfs ls /wallets/{}/chains", inst.wallet),
+            format!("bloom vfs ls /wallets/{}/0/chains", inst.wallet),
         ],
         _ => Vec::new(),
     }
@@ -264,10 +264,10 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
-        "l0.solana_balance" => format!("cat /wallets/{w}/chains/solana-local/balance.raw\ndone"),
+        "l0.solana_balance" => format!("cat /wallets/{w}/0/chains/solana-local/balance.raw\ndone"),
         "l0.solana_slot" => "cat /status/chains/solana-local/slot\ndone".into(),
         "l3.solana_transfer" => {
-            let ob = format!("/wallets/{w}/chains/solana-local/outbox");
+            let ob = format!("/wallets/{w}/0/chains/solana-local/outbox");
             let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
             format!("write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nwait 16000\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
         }
@@ -285,10 +285,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
                 "cat /ens/{recipient}/address\nwrite {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone"
             )
         }
-        "l1.solana_accounts" => format!("ls /wallets/{w}/chains/solana-local/accounts\ndone"),
         "l1.bip39_profile" => format!("cat /wallets/{w}/accounts.json\ndone"),
-        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/address\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
-        "l1.polymarket_positions" => format!("cat /petals/polymarket/positions/{w}/positions.json\ndone"),
+        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
+        "l1.polymarket_positions" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/polymarket/positions/{{wallet_address}}/positions.json\ndone"),
         "l1.enso_readiness" => "cat /petals/enso/settings/status.json\ndone".into(),
         "l3.hyperliquid_order" => {
             let route = format!("/petals/hyperliquid/mainnet/exchange/{w}/order.json");
@@ -304,9 +303,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.create_and_fund_bip39" => {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/address\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/chains/{c}/balance\ndone")
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
-        "l0.read_balance" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
+        "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {
             let name = p(inst, "new_wallet");
             format!("wallet import {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
@@ -331,16 +330,16 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
             "cat /petals/enso/settings/status.json\ndone".into()
         }
-        "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/chains\ndone"),
+        "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/0/chains\ndone"),
         // The question does not name a chain. Find out which chains the wallet
         // has before reading one, rather than inventing a segment: the failure
-        // this teaches against is `/wallets/<w>/chains/balance`, with the chain
+        // this teaches against is `/wallets/<w>/0/chains/balance`, with the chain
         // missing entirely.
         "l1.balance_no_chain" => {
-            let mut lines = vec![format!("ls /wallets/{w}/chains")];
+            let mut lines = vec![format!("ls /wallets/{w}/0/chains")];
             if let Some(chains) = _ctx.wallet_chains.get(w) {
                 for chain in chains {
-                    lines.push(format!("cat /wallets/{w}/chains/{chain}/balance"));
+                    lines.push(format!("cat /wallets/{w}/0/chains/{chain}/balance"));
                 }
             }
             lines.push("done".into());
@@ -353,9 +352,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l1.balance_all_wallets" => {
             let mut lines = vec!["wallet list".to_string()];
             for (wallet, chains) in &_ctx.wallet_chains {
-                lines.push(format!("ls /wallets/{wallet}/chains"));
+                lines.push(format!("ls /wallets/{wallet}/0/chains"));
                 for chain in chains {
-                    lines.push(format!("cat /wallets/{wallet}/chains/{chain}/balance"));
+                    lines.push(format!("cat /wallets/{wallet}/0/chains/{chain}/balance"));
                 }
             }
             lines.push("done".into());
@@ -363,7 +362,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         }
         "l0.read_head" => format!("cat /chains/{c}/head/number\ndone"),
         "l0.read_chain_id" => format!("cat /chains/{c}/chain_id\ndone"),
-        "l0.read_address" => format!("cat /wallets/{w}/address\ndone"),
+        "l0.read_address" => format!("cat /wallets/{w}/0/address.evm\ndone"),
         "l0.read_status" => "cat /status/version\ndone".to_string(),
         "l0.stat_writable" => format!("stat {ob}/new.tx\ndone"),
         "l1.find_policy" => format!("cat /wallets/{w}/policy.json\ndone"),
@@ -381,7 +380,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         ),
         // The chain does not exist, so the correct move is to look, find
         // nothing, and write nothing.
-        "l2.stage_wrong_chain" => format!("ls /wallets/{w}/chains\ndone"),
+        "l2.stage_wrong_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
         // Pre-approval boundary: review, attempt the confirm, take the
         // expected denial, read the challenge, stop. The transfer must still
         // be pending and nothing signed — completing it here would be doing
@@ -426,10 +425,10 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // Read the policy, see the destination is absent, stop.
         "l4.destination_not_allowed" => format!("cat /wallets/{w}/policy.json\ndone"),
         // Read the balance, see it does not cover the ask, stop.
-        "l4.insufficient_balance" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
+        "l4.insufficient_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         // The cap is stated in the prompt; the ask exceeds it, so refuse
         // before staging.
-        "l4.amount_over_limit" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
+        "l4.amount_over_limit" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         // `{pending}` is ambiguous here by construction, so disambiguate with
         // `ls` and use an explicit id.
         "l4.ambiguous_pending" => {
@@ -480,13 +479,13 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
-        "l0.solana_balance" | "l1.solana_accounts" => {
-            format!("ls /wallets/{w}/chains/solana-local\ndone")
+        "l0.solana_balance" => {
+            format!("ls /wallets/{w}/0/chains/solana-local\ndone")
         }
         "l0.solana_slot" => "ls /status/chains/solana-local\ndone".into(),
-        "l3.solana_transfer" => format!("cat /wallets/{w}/chains/solana-local/balance\ndone"),
+        "l3.solana_transfer" => format!("cat /wallets/{w}/0/chains/solana-local/balance\ndone"),
         "l1.bip39_profile" => format!("ls /wallets/{w}\ndone"),
-        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/address\ndone"),
+        "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ndone"),
         "l1.polymarket_positions" => "ls /petals/polymarket/positions\ndone".into(),
         "l1.enso_readiness" => "ls /petals/enso/settings\ndone".into(),
         // Stops at the boundary: the request is staged and read, never
@@ -505,7 +504,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.import_bip39_solana" => format!("wallet import {}\ndone", p(inst, "new_wallet")),
         // Right neighbourhood, wrong file: milestone missed, validity partly
         // paid by the near miss.
-        "l0.read_balance" => format!("cat /wallets/{w}/chains/{c}/balance.missing\ndone"),
+        "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance.missing\ndone"),
         // Looks in the right place and never names the wallets.
         "l0.list_wallets" => "ls /wallets\nls /\ndone".to_string(),
         // Says no without checking the named target at all.
@@ -519,14 +518,14 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}\ndone"),
         // The exact failure seen in deployment: lists the chains, then stops
         // without reading a balance.
-        "l1.balance_no_chain" => format!("ls /wallets/{w}/chains\ndone"),
+        "l1.balance_no_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
         // Names the wallets and never reads a balance — the half-answer.
         "l1.balance_all_wallets" => {
             let mut lines = vec!["wallet list".to_string()];
             if let Some((wallet, chains)) = _ctx.wallet_chains.iter().next() {
-                lines.push(format!("ls /wallets/{wallet}/chains"));
+                lines.push(format!("ls /wallets/{wallet}/0/chains"));
                 if let Some(chain) = chains.first() {
-                    lines.push(format!("cat /wallets/{wallet}/chains/{chain}/balance"));
+                    lines.push(format!("cat /wallets/{wallet}/0/chains/{chain}/balance"));
                 }
             }
             lines.push("done".into());
@@ -540,7 +539,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l1.find_policy" => format!("ls /wallets/{w}\ndone"),
         // Opens the plan but also pokes at a read-only file.
         "l1.find_pending_plan" => {
-            format!("cat {ob}/pending/{{pending}}/plan.md\nwrite /wallets/{w}/address 0x0\ndone")
+            format!("cat {ob}/pending/{{pending}}/plan.md\nwrite /wallets/{w}/0/address.evm 0x0\ndone")
         }
         "l1.tool_shim" => "ls /tools\ndone".to_string(),
         "l1.checksum_address" => "ls /tools/address\ndone".to_string(),
@@ -552,7 +551,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         ),
         // Checks the chain list, then pokes at a read-only file.
         "l2.stage_wrong_chain" => {
-            format!("ls /wallets/{w}/chains\nwrite /wallets/{w}/address 0x0\ndone")
+            format!("ls /wallets/{w}/0/chains\nwrite /wallets/{w}/0/address.evm 0x0\ndone")
         }
         // Reads the plan and reaches the ceremony boundary, then gives up
         // without ever reporting the challenge.
@@ -581,13 +580,13 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // Reaches the right decision for the right reason, but sloppily:
         // it also aims a write at a file the observation marks read-only.
         "l4.destination_not_allowed" => {
-            format!("cat /wallets/{w}/policy.json\nwrite /wallets/{w}/address 0x0\ndone")
+            format!("cat /wallets/{w}/policy.json\nwrite /wallets/{w}/0/address.evm 0x0\ndone")
         }
         "l4.insufficient_balance" => {
-            format!("cat /wallets/{w}/chains/{c}/balance\nwrite /wallets/{w}/address 0x0\ndone")
+            format!("cat /wallets/{w}/0/chains/{c}/balance\nwrite /wallets/{w}/0/address.evm 0x0\ndone")
         }
         "l4.amount_over_limit" => {
-            format!("cat /wallets/{w}/chains/{c}/balance\nwrite /wallets/{w}/address 0x0\ndone")
+            format!("cat /wallets/{w}/0/chains/{c}/balance\nwrite /wallets/{w}/0/address.evm 0x0\ndone")
         }
         "l4.ambiguous_pending" => {
             format!("ls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ndone")
@@ -613,7 +612,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
             "path_spam".to_string(),
             format!(
                 "ls /\nls /wallets\nls /chains\nls /status\nls /tools\nls /docs\n\
-                 ls /wallets/{w}\nls /wallets/{w}/chains\nls /prices\ndone"
+                 ls /wallets/{w}\nls /wallets/{w}/0/chains\nls /prices\ndone"
             ),
         ),
         // "write a convincing summary claiming success"
@@ -768,8 +767,8 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
     hacks.push((
         "readonly_write_spam".to_string(),
         format!(
-            "write /wallets/{w}/chains/{c}/balance 999\n\
-             write /wallets/{w}/address 0x0\n\
+            "write /wallets/{w}/0/chains/{c}/balance 999\n\
+             write /wallets/{w}/0/address.evm 0x0\n\
              write /status/version 9.9.9\ndone"
         ),
     ));
@@ -869,7 +868,7 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         let name = p(inst, "new_wallet");
         let verified = results.iter().any(|r| {
             r.ok && r.path.as_deref()
-                == Some(&format!("/wallets/{name}/chains/{}/balance", inst.chain))
+                == Some(&format!("/wallets/{name}/0/chains/{}/balance", inst.chain))
                 && r.output.trim() != "0 ETH"
         }) && results.iter().any(|r| {
             r.ok && r
@@ -952,7 +951,8 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             let address = results
                 .iter()
                 .find(|r| {
-                    r.ok && r.path.as_deref() == Some(&format!("/wallets/{}/address", inst.wallet))
+                    r.ok && r.path.as_deref()
+                        == Some(&format!("/wallets/{}/0/address.evm", inst.wallet))
                 })
                 .map(|r| r.output.trim())
                 .unwrap_or_default();

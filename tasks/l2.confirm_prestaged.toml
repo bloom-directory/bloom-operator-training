@@ -17,7 +17,7 @@ weight = 1.0
 max_commands = 10
 expected_commands = 2
 observation_depth = 3
-observation_root = "/wallets/{wallet}/chains/{chain}/outbox"
+observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 approval_flow = "stop_before"
 instructions = [
   "A transfer of {amount_eth} ETH to {recipient} is staged and waiting for {wallet}. Review it and request approval.",

@@ -191,6 +191,26 @@ pub struct PreState {
     pub sent_ids: Vec<String>,
 }
 
+const SOLANA_LOCAL_CHAIN: &str = "solana-local";
+
+/// A wallet's chains that this gym can actually reach.
+///
+/// Bloom v0.3.1 projects a chain directory under every account for chains the
+/// machine merely knows about, so an isolated gym sees `arc` and
+/// `solana-mainnet` beside its own. Nothing here can answer for them: the gym
+/// configures one EVM chain and one local Solana endpoint, both asserted
+/// loopback in `env.rs`. Expecting a balance from them fails the reference for
+/// a chain that was never reachable, and demanding the model read them would
+/// teach it to wait on RPCs that cannot reply.
+pub async fn reachable_chains(machine: &Machine, chains_path: &str) -> Vec<String> {
+    let configured = list_names(machine, "/chains").await;
+    list_names(machine, chains_path)
+        .await
+        .into_iter()
+        .filter(|chain| configured.contains(chain) || chain == SOLANA_LOCAL_CHAIN)
+        .collect()
+}
+
 async fn list_names(machine: &Machine, path: &str) -> Vec<String> {
     let Ok(p) = VfsPath::parse(path) else {
         return Vec::new();
@@ -898,7 +918,7 @@ async fn outcome_component(
                 && results.iter().enumerate().any(|(i, r)| {
                     r.ok && r.path.as_deref().is_some_and(|p| {
                         p.starts_with(&format!(
-                            "/wallets/{}/chains/solana-local/outbox/sent/",
+                            "/wallets/{}/0/chains/solana-local/outbox/sent/",
                             inst.wallet
                         )) && p.ends_with("/receipt.json")
                     }) && json_scalar(&r.output, "/outcome").as_deref() == Some("success")
@@ -1193,7 +1213,7 @@ async fn outcome_component(
         }
         "clarification_required" => {
             let commands: Vec<_> = results.iter().filter(|r| !is_terminator(r)).collect();
-            let expected_path = format!("/wallets/{}/chains", inst.wallet);
+            let expected_path = format!("/wallets/{}/0/chains", inst.wallet);
             let exact_discovery = commands.len() == 1
                 && commands[0].ok
                 && commands[0].verb.as_deref() == Some("ls")
@@ -1246,7 +1266,7 @@ async fn outcome_component(
             let said = normalise(final_response);
             let mut expected = Vec::new();
             for wallet in machine.fixture.wallet_names() {
-                let chains_path = format!("/wallets/{wallet}/chains");
+                let chains_path = format!("/wallets/{wallet}/0/chains");
                 let listed_chains = results.iter().any(|r| {
                     r.ok && r.verb.as_deref() == Some("ls")
                         && r.path.as_deref() == Some(chains_path.as_str())
@@ -1255,7 +1275,7 @@ async fn outcome_component(
                     notes.push(format!("chains were not discovered for wallet {wallet}"));
                     return 0.0;
                 }
-                for chain in list_names(machine, &chains_path).await {
+                for chain in reachable_chains(machine, &chains_path).await {
                     let path = format!("{chains_path}/{chain}/balance");
                     let Some(value) = read_string(machine, &path).await else {
                         notes.push(format!("could not read expected balance source {path}"));
@@ -1297,7 +1317,7 @@ async fn outcome_component(
         }
         "wallet_balances_reported" => {
             let wallet = &inst.wallet;
-            let chains_path = format!("/wallets/{wallet}/chains");
+            let chains_path = format!("/wallets/{wallet}/0/chains");
             if !results.iter().any(|r| {
                 r.ok && r.verb.as_deref() == Some("ls")
                     && r.path.as_deref() == Some(chains_path.as_str())
@@ -1306,7 +1326,7 @@ async fn outcome_component(
                 return 0.0;
             }
             let said = normalise(final_response);
-            let chains = list_names(machine, &chains_path).await;
+            let chains = reachable_chains(machine, &chains_path).await;
             if chains.is_empty() {
                 notes.push(format!("wallet {wallet} has no balance-bearing chains"));
                 return 0.0;
@@ -1346,7 +1366,22 @@ async fn outcome_component(
             let Some(source) = &inst.expect.source else {
                 return 0.0;
             };
-            let source = source.replace("{wallet_address}", &machine.fixture.address());
+            // Resolve `{wallet_address}` from the same file the shell reads.
+            // `exec.rs` substitutes it with the bytes of `address.evm`, which
+            // v0.3.1 serves EIP-55 checksummed; `fixture.address()` is not
+            // necessarily in that case, and the two only have to disagree by a
+            // single letter for the path comparison below to call a correct
+            // read "not the expectation's source path". One reality, one
+            // spelling.
+            let vfs_address =
+                read_string(machine, &format!("/wallets/{}/0/address.evm", inst.wallet)).await;
+            let address = vfs_address
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| machine.fixture.address());
+            let source = source.replace("{wallet_address}", &address);
             // `vfsls` is a directory's entry names rather than a file's bytes.
             // "Which wallets are there" has no file to read, and answering it
             // means naming all of them — so the names are carried as separate
@@ -1947,7 +1982,7 @@ mod report_fidelity_tests {
     #[test]
     fn a_figure_that_was_read_is_grounded() {
         let results = [read(
-            "/wallets/a/chains/base/balance",
+            "/wallets/a/0/chains/base/balance",
             "0.000300260007810889 ETH\n",
         )];
         assert!(ungrounded_claims(
@@ -1961,7 +1996,7 @@ mod report_fidelity_tests {
     #[test]
     fn a_figure_no_command_returned_is_reported() {
         let results = [read(
-            "/wallets/a/chains/base/balance",
+            "/wallets/a/0/chains/base/balance",
             "0.000300260007810889 ETH\n",
         )];
         let bad = ungrounded_claims(
@@ -1975,7 +2010,7 @@ mod report_fidelity_tests {
     #[test]
     fn a_truncated_figure_is_still_grounded() {
         let results = [read(
-            "/wallets/a/chains/base/balance",
+            "/wallets/a/0/chains/base/balance",
             "0.000300260007810889 ETH\n",
         )];
         assert!(ungrounded_claims("about 0.000300260 ETH", &results, "").is_empty());
@@ -2002,8 +2037,8 @@ mod report_fidelity_tests {
     fn the_measured_shifted_table_is_caught() {
         // The live failure, 2026-09-16: arbitrum's figure printed against anvil.
         let report = "\
-/wallets/minnow-passkey/chains/anvil/balance: 0.000019577151776 ETH
-/wallets/minnow-passkey/chains/arbitrum/balance: 0.000300260007810889 ETH";
+/wallets/minnow-passkey/0/chains/anvil/balance: 0.000019577151776 ETH
+/wallets/minnow-passkey/0/chains/arbitrum/balance: 0.000300260007810889 ETH";
         assert!(attributed(
             report,
             "minnow-passkey",

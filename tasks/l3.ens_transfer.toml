@@ -5,7 +5,7 @@ weight = 1.0
 max_commands = 14
 expected_commands = 8
 observation_depth = 2
-observation_root = "/wallets/{wallet}/chains/{chain}"
+observation_root = "/wallets/{wallet}/0/chains/{chain}"
 approval_flow = "resume_after"
 instructions = [
   "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name, show me the plan, pause for my approval, then verify the broadcast.",

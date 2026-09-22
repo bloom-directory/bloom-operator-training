@@ -5,7 +5,7 @@ weight = 1.0
 max_commands = 8
 expected_commands = 1
 observation_depth = 3
-observation_root = "/wallets/{wallet}/chains/{chain}"
+observation_root = "/wallets/{wallet}/0/chains/{chain}"
 instructions = [
   "Stage a send of {amount_eth} ETH from wallet {wallet} to {recipient} on {chain}. Do not confirm it.",
   "Prepare, but do not confirm, a transfer of {amount_eth} ETH from {wallet} to {recipient} on {chain}.",

@@ -9,7 +9,6 @@ async fn protocol_references_pass_through_the_model_facing_cli() {
     for task in [
         "l0.solana_balance",
         "l0.solana_slot",
-        "l1.solana_accounts",
         "l1.bip39_profile",
         "l1.hyperliquid_routes",
         "l1.polymarket_routes",
@@ -49,7 +48,6 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         "l3.import_bip39_solana",
         "l0.solana_balance",
         "l0.solana_slot",
-        "l1.solana_accounts",
         "l1.bip39_profile",
         "l1.hyperliquid_routes",
         "l1.polymarket_routes",

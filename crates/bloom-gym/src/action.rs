@@ -464,8 +464,8 @@ mod tests {
     #[test]
     fn the_canonical_call_from_the_plan_parses() {
         assert_eq!(
-            ok(json!({"op": "read", "path": "/wallets/alice/chains/anvil/outbox/pending"})),
-            Command::Cat("/wallets/alice/chains/anvil/outbox/pending".into())
+            ok(json!({"op": "read", "path": "/wallets/alice/0/chains/anvil/outbox/pending"})),
+            Command::Cat("/wallets/alice/0/chains/anvil/outbox/pending".into())
         );
     }
 

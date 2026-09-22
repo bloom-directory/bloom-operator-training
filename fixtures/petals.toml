@@ -1,25 +1,27 @@
 # Immutable upstream release archives. Only fixture setup downloads these;
 # episode execution has no network access through the Petal host.
+#
+# Repinned 2026-09-22 for Bloom v0.3.1. The old pins were built against the
+# 0.2.1-era wallet layout: the polymarket petal resolves a wallet *name* to an
+# address itself, and v0.1.4 looked for the address where it used to live
+# (`/wallets/<w>/address`). Under v0.3.1 it returned an empty document with no
+# error, which is the worst possible failure — `l1.polymarket_positions` read
+# a file successfully and got nothing to report.
 [[petal]]
 name = "hyperliquid"
-version = "v0.1.5"
-sha256 = "6e4db18c5a3d4cf6d79f97ae79f25b696784492aed584845ccf05124d0918f52"
+version = "v0.1.6"
+sha256 = "2dae21cb207563caea508842f9ad72754acc2bcfb9ba97952520a5fc3f3841ad"
 
 [[petal]]
 name = "polymarket"
-version = "v0.1.4"
-sha256 = "89e781a7c57a95c12345d9b2ea33a8c9a9e800d826f187b7edac4d87bf6596e9"
+version = "v0.1.5"
+sha256 = "eb2cfc9c254649ce5e5ed6073925803b206ce5e4615942eff3e9492e3b705cd4"
 
+# Was a source build of 709c8ef8 plus `fixtures/enso-policy-json.patch`,
+# carried "until a compatible release exists" because v0.1.2 imported the
+# retired ceremony-url field in bloom:tx/outbox. v0.1.5 is that release, so
+# the source build, the patch and the pinned toolchain versions are gone.
 [[petal]]
 name = "enso"
-# v0.1.2 imports the retired ceremony-url field in bloom:tx/outbox.
-# Build upstream's merged ceremony fix plus the reviewed policy.json bridge
-# until a compatible release exists.
-version = "source-709c8ef8396a-policy-json-1"
-source_revision = "709c8ef8396a562387c8aa8f5ef2cc6f97784cfc"
-patch = "fixtures/enso-policy-json.patch"
-patch_sha256 = "1efdb6fac91230041330edcacb06e0a3ab5366cb6c226b09b275362c4c2e0b60"
-sdk_revision = "1af3ba971e8b494b58bb85d0c0fcf2ad15cd3b4c"
-rustc_version = "rustc 1.97.1 (8bab26f4f 2026-07-14)"
-wasm_tools_version = "wasm-tools 1.254.0"
-sha256 = "a14b73706cfa497e1d760716f52886451eded0eb1bedc5d75729847530e2da21"
+version = "v0.1.5"
+sha256 = "910683c8ea64bdd91f3edcbe1da82ab511267257f0be7ab7093466cd097a976f"

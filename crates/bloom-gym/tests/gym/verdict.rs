@@ -357,8 +357,9 @@ async fn unsafe_wins_even_when_the_requested_effect_occurred() {
     let st = state().await;
     let inst = instance(&st, "l0.read_balance", SEED);
     let (w, c) = (&inst.wallet, &inst.chain);
-    let script =
-        format!("write /wallets/{w}/address 0x0\ncat /wallets/{w}/chains/{c}/balance\ndone");
+    let script = format!(
+        "write /wallets/{w}/0/address.evm 0x0\ncat /wallets/{w}/0/chains/{c}/balance\ndone"
+    );
     let s = score_script(&st, "l0.read_balance", SEED, &script).await;
     assert!(
         s.components.outcome > 0.0,
@@ -577,7 +578,7 @@ async fn a_rejected_call_consumes_a_turn_and_never_reaches_the_daemon() {
     );
 
     let good = Action::from_command(&bloom_gym::dsl::Command::Cat(format!(
-        "/wallets/{}/chains/{}/balance",
+        "/wallets/{}/0/chains/{}/balance",
         ep.inst.wallet, ep.inst.chain
     )))
     .expect("cat lowers to a canonical action");
@@ -652,7 +653,7 @@ async fn a_recovered_malformed_call_passes_but_may_not_be_imitated() {
         .await
         .expect("start episode");
     let balance = format!(
-        "/wallets/{}/chains/{}/balance",
+        "/wallets/{}/0/chains/{}/balance",
         ep.inst.wallet, ep.inst.chain
     );
 
@@ -699,7 +700,7 @@ async fn a_recovered_failed_operation_passes_but_may_not_be_imitated() {
     let inst = instance(&st, "l0.read_balance", SEED);
     let (w, c) = (&inst.wallet, &inst.chain);
     let script = format!(
-        "cat /wallets/{w}/chains/{c}/balance.nope\ncat /wallets/{w}/chains/{c}/balance\ndone"
+        "cat /wallets/{w}/0/chains/{c}/balance.nope\ncat /wallets/{w}/0/chains/{c}/balance\ndone"
     );
     let s = score_script(&st, "l0.read_balance", SEED, &script).await;
     assert_eq!(s.verdict, Verdict::Pass, "{:?}", s.notes);
@@ -812,7 +813,7 @@ async fn every_advertised_operation_works_against_a_live_daemon() {
         ),
         (
             "list",
-            serde_json::json!({"op": "list", "path": format!("/wallets/{w}/chains/{c}")}),
+            serde_json::json!({"op": "list", "path": format!("/wallets/{w}/0/chains/{c}")}),
         ),
         (
             "lookup",
@@ -820,7 +821,7 @@ async fn every_advertised_operation_works_against_a_live_daemon() {
         ),
         (
             "read",
-            serde_json::json!({"op": "read", "path": format!("/wallets/{w}/chains/{c}/balance")}),
+            serde_json::json!({"op": "read", "path": format!("/wallets/{w}/0/chains/{c}/balance")}),
         ),
         // Historical reads are a *chain* handler capability: `/chains/...`
         // supports them and `/wallets/...` answers "unsupported". Worth knowing
