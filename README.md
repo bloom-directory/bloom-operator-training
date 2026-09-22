@@ -82,7 +82,7 @@ fresh clone builds anywhere:
 
 ```toml
 bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "456d0a099994d3633e4fd6963c9365620c5719f6",
+                 rev = "4e37a635d8ea0ec5852ff95b0f76af691bac60e9",
                  features = ["unsigned-audit-test-seam"] }
 ```
 
@@ -100,14 +100,13 @@ Two things follow from that.
 You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
 for cargo to resolve the dependencies.
 
-The pin was checked against GitHub on 2026-09-11: it is 0xdewy's
-[native Solana PR #170](https://github.com/bloom-directory/bloom/pull/170),
-including the merged [numbered HD-account PR #248](https://github.com/bloom-directory/bloom/pull/248),
-stacked on the native Solana/BIP-39 work. The gym also follows
-the simpler custody surface proposed in [PR #250](https://github.com/bloom-directory/bloom/pull/250):
+The current Bloom pin is `4e37a63` (2026-09-14). It includes
+[native Solana/BIP-39 PR #170](https://github.com/bloom-directory/bloom/pull/170)
+and the subsequent v0.2.1 VFS cleanup. The gym follows the current custody
+surface:
 registration/import creates canonical EVM and Solana account-zero children
 together, and the obsolete standalone allocation CLI is not taught. The Broker
-pin `bd85885b` and Signer derivation pin `941dd376` match PR #170. The gym's
+pin is `57cbc6c` and the Signer derivation pin is `941dd376`. The gym's
 Petal host denies reusable signing keys and external network
 access; its positive Hyperliquid action uses exact owner-approved signing and
 implemented venue responses are deterministic and allowlisted offline.

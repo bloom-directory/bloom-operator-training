@@ -84,8 +84,9 @@ def main() -> int:
         # This rule is a convenience, not the safety boundary: OpenCode strips
         # redirections before matching (`bloom vfs ls / > ~/.bashrc` matches
         # `bloom *`), and `bloom *` also covers raw IPC and Petal installs.
-        # The boundary is `trainer/command_guard.py`, which the model server
-        # applies to every call before any client sees it.
+        # `trainer/command_guard.py` is a second accidental-harm filter applied
+        # before a client sees the call. It is intentionally not a sandbox;
+        # Bloom's owner ceremony remains the authorization boundary.
         bash_permission: str | dict[str, str] = {
             "*": "ask",
             "bloom": "allow",

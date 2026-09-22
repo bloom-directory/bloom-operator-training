@@ -790,8 +790,7 @@ pub fn shell_segments(command: &str) -> Vec<String> {
 /// its output was read as a sandbox escape (measured 2026-09-17: every
 /// `l1.balance_all_wallets` demonstration was rejected).
 pub const SHELL_KEYWORDS: &[&str] = &[
-    "for", "do", "done", "while", "until", "if", "then", "fi", "else", "elif", "in", "case",
-    "esac",
+    "for", "do", "done", "while", "until", "if", "then", "fi", "else", "elif", "in", "case", "esac",
 ];
 
 /// Every `(verb, path)` a command observes, not just the first.
@@ -801,10 +800,7 @@ pub const SHELL_KEYWORDS: &[&str] = &[
 /// reads. Classifying only the head left such a command labelled `shell` with
 /// no path, so every path milestone missed and the efficient answer scored as
 /// no answer — which is why the model was only ever shown one read per turn.
-pub fn classify_shell_all(
-    command: &str,
-    mount: &std::path::Path,
-) -> Vec<(String, String)> {
+pub fn classify_shell_all(command: &str, mount: &std::path::Path) -> Vec<(String, String)> {
     let segments = shell_segments(command);
     // `for p in <paths>; do ... "$p" ...; done` is the idiomatic sweep, and the
     // paths it reads are the loop's own words. Expanding the variable here is
@@ -1243,8 +1239,14 @@ mod fan_out_tests {
         assert_eq!(
             seen,
             vec![
-                ("cat".to_string(), "/wallets/a/chains/base/balance".to_string()),
-                ("cat".to_string(), "/wallets/a/chains/anvil/balance".to_string()),
+                (
+                    "cat".to_string(),
+                    "/wallets/a/chains/base/balance".to_string()
+                ),
+                (
+                    "cat".to_string(),
+                    "/wallets/a/chains/anvil/balance".to_string()
+                ),
             ]
         );
     }
@@ -1262,7 +1264,10 @@ mod fan_out_tests {
         let cmd = "bloom vfs write /w/outbox/new.tx --data '{\"note\":\"a;b|c\"}'";
         assert_eq!(shell_segments(cmd).len(), 1);
         let seen = classify_shell_all(cmd, Path::new("/mnt"));
-        assert_eq!(seen, vec![("write".to_string(), "/w/outbox/new.tx".to_string())]);
+        assert_eq!(
+            seen,
+            vec![("write".to_string(), "/w/outbox/new.tx".to_string())]
+        );
     }
 
     #[test]
@@ -1287,7 +1292,6 @@ mod fan_out_tests {
 
 #[cfg(test)]
 mod fan_out_escape_root_tests {
-    use super::*;
     use std::path::Path;
 
     #[test]

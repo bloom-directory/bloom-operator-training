@@ -85,6 +85,13 @@ class ObviousHarmIsRefused(unittest.TestCase):
             "mv ~/.bloom/wallets /tmp",
             "tee /etc/hosts",
             "bloom wallet delete minnow-passkey",
+            "cd /etc && rm hosts",
+            "python3 -c 'open(\"/etc/hosts\", \"w\").write(\"x\")'",
+            "echo x > ${HOME}/.bashrc",
+            "echo x > /tmp/../etc/hosts",
+            "env -i sudo shutdown now",
+            "timeout 5 rm -f notes.txt",
+            "printf '%s\\n' x | xargs sudo shutdown now",
         ):
             with self.subTest(command=command):
                 with self.assertRaises(Refused):
@@ -96,6 +103,8 @@ class ObviousHarmIsRefused(unittest.TestCase):
             with self.subTest(payload=payload):
                 with self.assertRaises(Refused):
                     check_command(f"bloom vfs write /w/outbox/1/confirm --data {payload}")
+                with self.assertRaises(Refused):
+                    check_command(f"bloom -q vfs write /w/outbox/1/confirm --data {payload}")
 
     def test_a_payload_is_never_split_into_commands(self):
         check_command('bloom vfs write /w/outbox/new.tx --data \'{"note":"a;b|c && d"}\'')
@@ -109,6 +118,11 @@ class ReadOnlySessions(unittest.TestCase):
     def test_reads_still_work(self):
         check_command("bloom -q vfs cat /wallets/a/chains/base/balance", read_only=True)
         check_command("bloom -q wallet list | wc -l", read_only=True)
+        check_command(
+            "for p in /wallets/a/chains/base/balance; do printf '%s: ' \"$p\"; "
+            "bloom vfs cat \"$p\"; done",
+            read_only=True,
+        )
 
     def test_every_state_change_is_refused(self):
         for command in (
@@ -117,6 +131,9 @@ class ReadOnlySessions(unittest.TestCase):
             "bloom wallet new spare",
             "bloom petals install https://github.com/x/y",
             "bloom ipc call wallet.export",
+            "sh -c 'bloom vfs write /w/outbox/new.tx --data x'",
+            "bloom status > /tmp/status.txt",
+            "printf '%s' \"$(bloom vfs write /w/outbox/new.tx --data x)\"",
         ):
             with self.subTest(command=command):
                 with self.assertRaises(Refused):

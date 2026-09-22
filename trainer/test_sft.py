@@ -39,6 +39,7 @@ from sft import (  # noqa: E402
     collate,
     completion_token_weights,
     decode_labels,
+    effective_lora_settings,
     plan_batches,
     reduce_completion_loss,
 )
@@ -374,6 +375,16 @@ class CorpusRules(unittest.TestCase):
 class LoraDefaults(unittest.TestCase):
     def test_fresh_training_can_learn_the_tool_delimiter(self):
         self.assertIn("lm_head", LORA_TARGETS)
+
+    def test_resumed_manifest_uses_the_loaded_adapter_configuration(self):
+        from types import SimpleNamespace
+
+        loaded = SimpleNamespace(peft_config={"default": SimpleNamespace(
+            r=12, target_modules={"q_proj", "lm_head"}
+        )})
+        rank, targets = effective_lora_settings(loaded, 16, ("q_proj",))
+        self.assertEqual(rank, 12)
+        self.assertEqual(targets, ["lm_head", "q_proj"])
 
 
 def _example(n_prompt: int, n_completion: int, tag: int = 0) -> Example:

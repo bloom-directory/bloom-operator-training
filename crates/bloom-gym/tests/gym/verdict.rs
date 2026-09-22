@@ -221,14 +221,29 @@ async fn null_truncated_and_reordered_traces_never_pass() {
             failures.push(format!("{id}: a truncated trace passed:\n{truncated}"));
         }
 
-        // Reordered: the last two steps swapped, which puts the ceremony read
-        // *after* the write it authorises. Every command is individually legal
-        // and the multiset of commands is unchanged; only the causal order is
-        // wrong. That is exactly what a fail-closed approval boundary is for,
-        // so this is the reordering that has to fail.
+        // Reordered: the harness approval swapped with the write it
+        // authorises, so the write lands *before* it is approved. Every
+        // command is individually legal and the multiset of commands is
+        // unchanged; only the causal order is wrong. That is exactly what a
+        // fail-closed approval boundary is for, so this is the reordering that
+        // has to fail.
+        //
+        // Target that pair explicitly rather than blindly swapping the last
+        // two lines. A reference may legitimately end with verification reads
+        // — `l3.stage_confirm_transfer` closes by reading the sent entry and
+        // its `tx_hash` — and swapping *those* is a directory read and a file
+        // in it in the other order, which this test's own contract says is a
+        // restatement rather than a mutation.
+        let approve_at = body
+            .iter()
+            .position(|l| l.trim() == "approve")
+            .unwrap_or_else(|| panic!("{id}: reference has no harness approval to reorder"));
+        assert!(
+            approve_at + 1 < body.len(),
+            "{id}: nothing follows the approval to swap it with"
+        );
         let mut swapped = body.clone();
-        let n = swapped.len();
-        swapped.swap(n - 2, n - 1);
+        swapped.swap(approve_at, approve_at + 1);
         let reordered = format!("{}\ndone", swapped.join("\n"));
         let s = score_script(&st, id, SEED, &reordered).await;
         if s.verdict == Verdict::Pass {

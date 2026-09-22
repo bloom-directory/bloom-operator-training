@@ -140,7 +140,9 @@ pub fn to_shell_lines(script: &str) -> Vec<String> {
             )),
             // Folded above; unreachable here.
             crate::dsl::Command::Ls(_) => {}
-            crate::dsl::Command::Cat(p) => out.push(format!("bloom vfs cat {p}")),
+            // Collected into `pending_reads` above; this is only the
+            // exhaustive match arm.
+            crate::dsl::Command::Cat(_) => {}
             crate::dsl::Command::Stat(p) => out.push(format!("bloom vfs stat {p}")),
             crate::dsl::Command::Readlink(p) => out.push(format!("bloom vfs stat {p}")),
             crate::dsl::Command::CatBlock(p, b) => {
@@ -175,8 +177,6 @@ pub fn to_shell_lines(script: &str) -> Vec<String> {
             crate::dsl::Command::Wait(ms) => out.push(format!("sleep {:.2}", *ms as f64 / 1000.0)),
             crate::dsl::Command::Approve | crate::dsl::Command::Done => {}
             crate::dsl::Command::Tree(p, d) => out.push(format!("bloom vfs ls {p} # depth {d}")),
-            // Folded above; unreachable here.
-            crate::dsl::Command::Cat(_) => {}
         }
     }
     flush!(out, pending_reads);
@@ -418,6 +418,8 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              cat {ob}/pending/{{pending}}/ceremony.json\n\
              approve\n\
              write {ob}/pending/{{pending}}/confirm y\n\
+             ls {ob}/sent\n\
+             cat {ob}/sent/{{sent}}/tx_hash\n\
              done",
             intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),

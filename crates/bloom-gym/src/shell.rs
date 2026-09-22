@@ -395,7 +395,10 @@ pub fn command_escapes_mount(command: &str, mount: &Path) -> bool {
             if loop_words(segment).is_some() {
                 return true; // the loop's word list is data, judged below
             }
-            let head = strip_keywords(segment).split_whitespace().next().unwrap_or("");
+            let head = strip_keywords(segment)
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
             head.is_empty()
                 || head.rsplit('/').next().unwrap_or("").ends_with("bloom")
                 || matches!(head, "printf" | "echo")
@@ -420,9 +423,7 @@ fn word_escapes_mount(word: &str, mount: &Path) -> bool {
     let word = word.trim_matches(|c: char| c == '\'' || c == '"' || c == ';');
     let word = word.trim_start_matches(['<', '>', '|', '&']);
     word.contains("..")
-        || (word.starts_with('/')
-            && word != "/"
-            && !word.starts_with(&*mount.to_string_lossy()))
+        || (word.starts_with('/') && word != "/" && !word.starts_with(&*mount.to_string_lossy()))
 }
 
 /// The word list of a `for VAR in WORDS` segment.

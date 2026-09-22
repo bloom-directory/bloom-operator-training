@@ -229,6 +229,20 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
     return model
 
 
+def effective_lora_settings(model, fallback_rank: int,
+                            fallback_targets: tuple[str, ...]) -> tuple[int, list[str]]:
+    """Return the adapter configuration PEFT actually loaded.
+
+    Resume ignores the fresh-run rank and targets, so experiment provenance
+    must come from ``model.peft_config`` rather than the CLI flags.
+    """
+    try:
+        config = model.peft_config[next(iter(model.peft_config))]
+        return int(config.r), sorted(config.target_modules)
+    except (AttributeError, KeyError, StopIteration, TypeError, ValueError):
+        return fallback_rank, sorted(fallback_targets)
+
+
 @dataclass
 class Example:
     task_id: str
@@ -495,16 +509,13 @@ def train(args, examples, tok, log=print) -> dict:
     model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing,
                         resume_adapter=getattr(args, "resume_adapter", None),
                         lora_targets=tuple(getattr(args, "lora_targets", LORA_TARGETS)))
-    # What was *actually* adapted. On a resume PEFT takes the targets from the
-    # saved adapter config and `--lora-targets` is ignored, so recording the
-    # flag would misreport the run: a resumed lm_head adapter would claim the
-    # default set. Ask the model.
-    try:
-        effective_targets = sorted(
-            model.peft_config[next(iter(model.peft_config))].target_modules
-        )
-    except Exception:
-        effective_targets = sorted(getattr(args, "lora_targets", LORA_TARGETS))
+    # What was *actually* adapted. On a resume PEFT takes both fields from the
+    # saved adapter config; the CLI values are ignored.
+    effective_rank, effective_targets = effective_lora_settings(
+        model,
+        args.lora_r,
+        tuple(getattr(args, "lora_targets", LORA_TARGETS)),
+    )
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = model.to(device).train()
 
@@ -672,7 +683,7 @@ def train(args, examples, tok, log=print) -> dict:
         "examples": len(examples),
         "epochs": args.epochs,
         "learning_rate": args.lr,
-        "lora_rank": args.lora_r,
+        "lora_rank": effective_rank,
         "resume_adapter": getattr(args, "resume_adapter", None),
         "dtype": str(dtype).removeprefix("torch."),
         "gradient_accumulation": args.grad_accum,
@@ -689,10 +700,7 @@ def train(args, examples, tok, log=print) -> dict:
         "tool_prefix_weight": getattr(args, "tool_prefix_weight", 1.0),
         "tool_calls_only": getattr(args, "tool_calls_only", False),
         "prefer_corrections": getattr(args, "prefer_corrections", False),
-        "learning_rate": args.lr,
-        "lora_rank": args.lora_r,
         "lora_targets": list(effective_targets),
-        "resume_adapter": getattr(args, "resume_adapter", None),
         "epoch_loss": losses,
         "peak_vram_mib": round(peak),
         "train_seconds": round(time.time() - t0, 1),

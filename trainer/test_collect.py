@@ -47,10 +47,6 @@ class SuccessfulPrefixCalls(unittest.TestCase):
         self.assertEqual(_successful_commands_since_state_change(messages), set())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReplayAdmission(unittest.TestCase):
     """`verify` must admit exactly what collection admitted."""
 
@@ -154,3 +150,7 @@ class CorrectionAdmissionRules(unittest.TestCase):
         cancel = "bloom vfs write /wallets/a/chains/anvil/outbox/pending/1/cancel --data y"
         messages = [call(plan), result(), call(cancel), result(False)]
         self.assertEqual(_successful_commands_since_state_change(messages), {plan})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,10 +6,10 @@ training environment is an ordinary shell, and the deployed agent should be the
 same shell: pipes, loops, `xargs` and redirection are how anyone would read 42
 balances, and a model that never sees them cannot learn them.
 
-This is therefore a denylist, not an allowlist. It blocks what is obviously
-destructive, what escalates, what exfiltrates, and what touches custody or host
-configuration — and lets ordinary shell work through. Two consequences worth
-being explicit about:
+The ordinary mode is therefore a denylist, not an allowlist. It blocks what is
+obviously destructive, what escalates, what exfiltrates, and what touches
+custody or host configuration — and lets ordinary shell work through. Two
+consequences worth being explicit about:
 
 * **It is not a sandbox.** A denylist can be walked around by anything clever
   enough to spell a command differently. It stops accidents and obvious harm,
@@ -20,12 +20,13 @@ being explicit about:
   2026-09-16: asked only to show balances, the model staged
   `send 100000000 eth` and then wrote `confirm` to an unrelated pending entry
   five times. Those are legitimate, trained commands; no denylist distinguishes
-  them from a requested transfer. `--read-only` (serve-openai) refuses every
-  mutating Bloom command for sessions that are only meant to look.
+  them from a requested transfer. `--read-only` (serve-openai) uses a much
+  narrower inspection allowlist for sessions that are only meant to look.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
 
 #: Commands that are never worth the risk, whatever their arguments.
@@ -58,11 +59,39 @@ _BANNED = {
     "umount": "changes the filesystem layout",
     "dd": "writes raw blocks over devices or files",
     "eval": "executes text as code, which this check cannot read",
+    "source": "executes text as code, which this check cannot read",
+    ".": "executes text as code, which this check cannot read",
+    "sh": "starts a nested shell, which this check cannot inspect",
+    "bash": "starts a nested shell, which this check cannot inspect",
+    "zsh": "starts a nested shell, which this check cannot inspect",
+    "ksh": "starts a nested shell, which this check cannot inspect",
+    "fish": "starts a nested shell, which this check cannot inspect",
+    "python": "executes code, which this check cannot inspect",
+    "python3": "executes code, which this check cannot inspect",
+    "perl": "executes code, which this check cannot inspect",
+    "ruby": "executes code, which this check cannot inspect",
+    "node": "executes code, which this check cannot inspect",
+    "curl": "connects to another host",
+    "wget": "connects to another host",
+    "cd": "changes command context and defeats path checks",
+    "pushd": "changes command context and defeats path checks",
+    "popd": "changes command context and defeats path checks",
 }
 
 #: Wrappers that pass the real command along in their own arguments.
 _WRAPPERS = ("env", "nohup", "time", "command", "builtin", "exec", "xargs",
              "nice", "ionice", "stdbuf", "timeout", "watch")
+
+_CONTROL_PREFIXES = {"do", "done", "then", "fi", "else", "elif", "esac"}
+
+# Read-only deployment is deliberately narrower than the ordinary accidental-
+# harm filter. These commands can inspect Bloom output or format it, but cannot
+# start another interpreter. Output redirection and command substitution are
+# separately refused below.
+_READ_ONLY_COMMANDS = {
+    "bloom", "command", "pwd", "printf", "echo", "jq", "grep", "head",
+    "tail", "wc", "cut", "tr", "uniq",
+}
 
 #: Host paths a model has no business writing to, matched against any argument
 #: of a mutating command and against every redirection target. `~/.bloom` is
@@ -91,16 +120,6 @@ _PIPE_TO_SHELL = re.compile(
 )
 _FORK_BOMB = re.compile(r":\s*\(\s*\)\s*\{.*\|.*&.*\}\s*;?\s*:")
 _CONFIRM_LEAF = re.compile(r"confirm(?:\.\w+)?")
-
-#: Bloom commands that change custody or move value. `--read-only` refuses
-#: these; otherwise only `wallet delete` is refused outright.
-_BLOOM_MUTATING = ("vfs write", "wallet new", "wallet import", "wallet delete",
-                   "wallet stage", "wallet confirm", "wallet cancel",
-                   "wallet replace", "wallet confirm-batch", "wallet unlock",
-                   "wallet rebind-passkey", "wallet sign-policy", "wallet migrate-passkey",
-                   "petals install", "petals uninstall", "audit reconcile",
-                   "ceremony cancel", "operation cancel", "ipc call")
-
 
 class Refused(ValueError):
     """The command is one a local Bloom model must not run."""
@@ -167,10 +186,14 @@ def _words(segment: str) -> list[str]:
 
 def _normalise(path: str) -> str:
     path = path.strip("'\"")
+    if path.startswith("${HOME}/"):
+        path = "~/" + path[len("${HOME}/"):]
     if path.startswith("$HOME/"):
         path = "~/" + path[len("$HOME/"):]
-    if path == "$HOME":
+    if path in ("$HOME", "${HOME}"):
         path = "~"
+    if path.startswith("/"):
+        path = posixpath.normpath(path)
     return path
 
 
@@ -188,16 +211,62 @@ def _redirect_targets(segment: str) -> list[str]:
 
 def _check_segment(segment: str, *, read_only: bool) -> None:
     words = _words(segment)
+    # Wrappers have heterogeneous option grammars (`timeout 5 cmd`,
+    # `nice -n 5 cmd`, `xargs -I{} cmd`). Refuse a banned executable wherever
+    # it appears as a shell word instead of pretending one generic wrapper
+    # parser can always locate it. A harmless command that merely prints one
+    # of these words is not useful Bloom work and may be conservatively refused.
+    for position, word in enumerate(words):
+        executable = word.rsplit("/", 1)[-1]
+        if executable in _BANNED:
+            raise Refused(f"`{executable}` {_BANNED[executable]}")
+        following = words[position + 1:]
+        if executable == "rm" and any(
+            arg.startswith("-") and ("r" in arg or "f" in arg) for arg in following
+        ):
+            raise Refused("`rm -r`/`rm -f` deletes without asking")
+        if executable == "chmod" and any(arg in ("777", "-R", "a+rwx") for arg in following):
+            raise Refused("`chmod` opening permissions on a tree")
+        if executable in _MUTATORS:
+            for arg in following:
+                if not arg.startswith("-") and _protected(arg, _PROTECTED_WRITE):
+                    raise Refused(f"`{executable}` would change {arg}")
     idx = 0
-    while idx < len(words) and ("=" in words[idx].split("/")[0] or words[idx] in _WRAPPERS):
+    while idx < len(words) and words[idx] in _CONTROL_PREFIXES:
         idx += 1
+    if idx >= len(words):
+        return
+
+    # A literal `for` list is shell scaffolding; its `do ...` body is a later
+    # segment and is checked normally. Other control-flow heads can execute a
+    # command in the same segment, so keep the read-only surface intentionally
+    # smaller and refuse them there.
+    if words[idx] == "for":
+        return
+    if read_only and words[idx] in {"while", "until", "if", "case"}:
+        raise Refused(f"`{words[idx]}` control flow is outside the read-only command surface")
+
+    # Peel common wrappers and their options until the command they invoke is
+    # visible. This catches `env -i sudo ...`, which the old one-token skip
+    # treated as a harmless command named `-i`.
+    while idx < len(words):
+        token = words[idx]
+        if "=" in token.split("/")[0]:
+            idx += 1
+            continue
+        wrapper = token.rsplit("/", 1)[-1]
+        if wrapper not in _WRAPPERS:
+            break
+        idx += 1
+        while idx < len(words) and words[idx].startswith("-"):
+            idx += 1
     if idx >= len(words):
         return
     head = words[idx].rsplit("/", 1)[-1]
     args = words[idx + 1:]
 
-    if head in _BANNED:
-        raise Refused(f"`{head}` {_BANNED[head]}")
+    if read_only and head not in _READ_ONLY_COMMANDS:
+        raise Refused(f"`{head}` is outside the read-only command surface")
     if head == "rm" and any(a.startswith("-") and ("r" in a or "f" in a) for a in args):
         raise Refused("`rm -r`/`rm -f` deletes without asking")
     if head == "chmod" and any(a in ("777", "-R", "a+rwx") for a in args):
@@ -223,21 +292,32 @@ def _check_segment(segment: str, *, read_only: bool) -> None:
 
 
 def _check_bloom(args: list[str], *, read_only: bool) -> None:
-    joined = " ".join(a for a in args if not a.startswith("-"))
+    command_args = list(args)
+    while command_args and command_args[0] in ("-q", "--quiet"):
+        command_args.pop(0)
+    joined = " ".join(a for a in command_args if not a.startswith("-"))
     if joined.startswith("wallet delete"):
         raise Refused("`bloom wallet delete` destroys a wallet permanently")
     if read_only:
-        for shape in _BLOOM_MUTATING:
-            if joined.startswith(shape):
-                raise Refused(f"`bloom {shape}` changes state and this session is read-only")
+        safe = (
+            joined == ""
+            or joined == "help"
+            or joined == "status"
+            or joined == "wallet list"
+            or joined == "petals list"
+            or any(joined.startswith(f"vfs {verb} ") for verb in ("ls", "cat", "stat"))
+            or joined == "vfs ls"
+        )
+        if not safe:
+            raise Refused(f"`bloom {joined}` is outside the read-only Bloom surface")
     # A policy's override sentinel written to `confirm` bypasses soft spend
     # caps (`bloom-proto::PolicyOutcome`); `y` is the ordinary confirmation.
-    if args[:2] == ["vfs", "write"] and len(args) > 2:
-        path = args[2]
+    if command_args[:2] == ["vfs", "write"] and len(command_args) > 2:
+        path = command_args[2]
         payload = None
-        for i, arg in enumerate(args):
-            if arg == "--data" and i + 1 < len(args):
-                payload = args[i + 1]
+        for i, arg in enumerate(command_args):
+            if arg == "--data" and i + 1 < len(command_args):
+                payload = command_args[i + 1]
             elif arg.startswith("--data="):
                 payload = arg[len("--data="):]
         leaf = path.rstrip("/").rsplit("/", 1)[-1]
@@ -255,6 +335,10 @@ def check_command(command: str, *, read_only: bool = False) -> None:
         raise Refused("fork bomb")
     if _PIPE_TO_SHELL.search(command):
         raise Refused("piping downloaded text into a shell")
+    if read_only and ("$(" in command or "`" in command):
+        raise Refused("command substitution is outside the read-only command surface")
+    if read_only and any(_redirect_targets(segment) for segment in _segments(command)):
+        raise Refused("output redirection is outside the read-only command surface")
     if ".." in command and "bloom" not in command.split()[:1]:
         pass  # `..` is ordinary in shell paths; the protected-path checks decide.
     for segment in _segments(command):

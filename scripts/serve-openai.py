@@ -818,9 +818,9 @@ if __name__ == "__main__":
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8430)
     ap.add_argument("--read-only", action="store_true",
-                    help="refuse every state-changing Bloom command (vfs write, "
-                         "wallet new/import/stage/confirm/..., petals install, ipc "
-                         "call). For inspecting a real machine: measured 2026-09-16, "
+                    help="allow only Bloom inspection and simple output formatting; "
+                         "refuse writes, nested interpreters, substitutions and "
+                         "redirection. For inspecting a real machine: measured 2026-09-16, "
                          "a model asked only for balances staged a transfer and "
                          "wrote confirm to an unrelated pending entry five times.")
     ap.add_argument("--mode", default="tools", choices=["tools", "router"],
@@ -829,7 +829,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     tool_calls.READ_ONLY = args.read_only
     if args.read_only:
-        print("[guard] read-only: state-changing Bloom commands will be refused",
+        print("[guard] read-only: only Bloom inspection commands will be allowed",
               flush=True)
     base = resolve_model(args.model, args.adapter)
     load(base, args.adapter)

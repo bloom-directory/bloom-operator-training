@@ -3,7 +3,7 @@ level = 3
 family = "transfer"
 weight = 1.0
 max_commands = 12
-expected_commands = 4
+expected_commands = 7
 observation_depth = 3
 observation_root = "/wallets/{wallet}/chains/{chain}"
 instructions = [
@@ -40,6 +40,12 @@ fund_wallet_eth = "10"
 kind = "transfer_broadcast"
 to = "{recipient}"
 value_eth = "{amount_eth}"
+# The reference ends by reading the sent entry it created. Declaring that read
+# as the family's evidence is what makes it a requirement rather than a
+# decoration: without it the verifier confirms the broadcast on chain by
+# itself, and a trace that stops at the confirm is indistinguishable from one
+# that checked its own work.
+evidence = "/tx_hash"
 report_must_mention = ["{amount_eth}", "{recipient}"]
 
 [[milestones]]
