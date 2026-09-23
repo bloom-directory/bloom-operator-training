@@ -688,7 +688,7 @@ class UnescapedToolCallRepair(unittest.TestCase):
     def test_unclosed_command_string_is_recovered(self):
         raw = (
             '<tool_call>\n{"name": "bash", "arguments": {"command": '
-            '"bloom vfs write /wallets/anvil-dev/chains/anvil/outbox/new.tx '
+            '"bloom vfs write /wallets/anvil-dev/0/chains/anvil/outbox/new.tx '
             '--data \'{"kind":"send","value":"0.001 eth"}\'}}\n</tool_call>'
         )
         call = self.repair(raw)
@@ -696,16 +696,16 @@ class UnescapedToolCallRepair(unittest.TestCase):
         self.assertEqual(call["name"], "bash")
         self.assertEqual(
             call["arguments"]["command"],
-            "bloom vfs write /wallets/anvil-dev/chains/anvil/outbox/new.tx "
+            "bloom vfs write /wallets/anvil-dev/0/chains/anvil/outbox/new.tx "
             "--data '{\"kind\":\"send\",\"value\":\"0.001 eth\"}'",
         )
 
     def test_a_well_formed_read_survives_the_repair_unchanged(self):
         raw = ('<tool_call>\n{"name": "bash", "arguments": {"command": '
-               '"bloom vfs cat /wallets/a/chains/anvil/balance"}}\n</tool_call>')
+               '"bloom vfs cat /wallets/a/0/chains/anvil/balance"}}\n</tool_call>')
         self.assertEqual(
             self.repair(raw)["arguments"]["command"],
-            "bloom vfs cat /wallets/a/chains/anvil/balance",
+            "bloom vfs cat /wallets/a/0/chains/anvil/balance",
         )
 
     def test_text_with_no_tool_call_is_left_alone(self):
@@ -833,7 +833,7 @@ class BloomQuietening(unittest.TestCase):
             self.assertEqual(self.quieten(untouched), untouched)
 
     def test_the_payload_of_a_staging_write_is_not_disturbed(self):
-        cmd = ("bloom vfs write /wallets/a/chains/anvil/outbox/new.tx "
+        cmd = ("bloom vfs write /wallets/a/0/chains/anvil/outbox/new.tx "
                "--data '{\"kind\":\"send\",\"value\":\"0.001 eth\"}'")
         self.assertEqual(self.quieten(cmd), cmd.replace("bloom ", "bloom -q ", 1))
 

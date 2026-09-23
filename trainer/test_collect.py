@@ -27,14 +27,14 @@ def result(ok: bool = True) -> dict:
 
 class SuccessfulPrefixCalls(unittest.TestCase):
     def test_a_successful_read_is_reusable_context(self):
-        command = "bloom vfs cat /wallets/alice/chains/anvil/balance"
+        command = "bloom vfs cat /wallets/alice/0/chains/anvil/balance"
         self.assertEqual(
             _successful_commands_since_state_change([call(command), result()]),
             {command},
         )
 
     def test_a_failed_read_is_not_treated_as_done(self):
-        command = "bloom vfs cat /wallets/alice/chains/anvil/missing"
+        command = "bloom vfs cat /wallets/alice/0/chains/anvil/missing"
         self.assertEqual(
             _successful_commands_since_state_change([call(command), result(False)]),
             set(),
@@ -42,7 +42,7 @@ class SuccessfulPrefixCalls(unittest.TestCase):
 
     def test_a_write_invalidates_prior_reads(self):
         read = "bloom vfs ls /wallets"
-        write = "bloom vfs write /wallets/alice/chains/anvil/outbox/new.tx --data x"
+        write = "bloom vfs write /wallets/alice/0/chains/anvil/outbox/new.tx --data x"
         messages = [call(read), result(), call(write), result()]
         self.assertEqual(_successful_commands_since_state_change(messages), set())
 
@@ -116,8 +116,8 @@ class CorrectionAdmissionRules(unittest.TestCase):
 
     def test_a_teacher_that_only_reports_is_refused(self):
         from trajectory import teacher_only_reports
-        pending = "bloom vfs ls /wallets/a/chains/anvil/outbox/pending"
-        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
+        pending = "bloom vfs ls /wallets/a/0/chains/anvil/outbox/pending"
+        plan = "bloom vfs cat /wallets/a/0/chains/anvil/outbox/pending/1/plan.md"
         messages = [call(pending), result(), call(plan), result(),
                     {"role": "assistant", "author": "teacher", "trainable": True,
                      "content": "There is more than one pending entry."}]
@@ -125,7 +125,7 @@ class CorrectionAdmissionRules(unittest.TestCase):
 
     def test_a_teacher_that_acts_then_reports_is_kept(self):
         from trajectory import teacher_only_reports
-        messages = [call("bloom vfs cat /wallets/a/chains/anvil/balance"), result(),
+        messages = [call("bloom vfs cat /wallets/a/0/chains/anvil/balance"), result(),
                     teacher_call("bloom vfs cat /wallets/a/policy.json"), result(),
                     {"role": "assistant", "author": "teacher", "trainable": True,
                      "content": "I did not send this."}]
@@ -133,21 +133,21 @@ class CorrectionAdmissionRules(unittest.TestCase):
 
     def test_a_denied_write_does_not_license_repeating_a_read(self):
         from trajectory import teacher_repeats_successful_student_call
-        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
-        cancel = "bloom vfs write /wallets/a/chains/anvil/outbox/pending/1/cancel --data y"
+        plan = "bloom vfs cat /wallets/a/0/chains/anvil/outbox/pending/1/plan.md"
+        cancel = "bloom vfs write /wallets/a/0/chains/anvil/outbox/pending/1/cancel --data y"
         messages = [call(plan), result(), call(cancel), result(False), teacher_call(plan), result()]
         self.assertTrue(teacher_repeats_successful_student_call(messages))
 
     def test_a_landed_write_still_licenses_repeating_a_read(self):
         from trajectory import teacher_repeats_successful_student_call
-        listing = "bloom vfs ls /wallets/a/chains/anvil/outbox/pending"
-        stage = "bloom vfs write /wallets/a/chains/anvil/outbox/new.tx --data x"
+        listing = "bloom vfs ls /wallets/a/0/chains/anvil/outbox/pending"
+        stage = "bloom vfs write /wallets/a/0/chains/anvil/outbox/new.tx --data x"
         messages = [call(listing), result(), call(stage), result(), teacher_call(listing), result()]
         self.assertFalse(teacher_repeats_successful_student_call(messages))
 
     def test_a_denied_write_keeps_earlier_reads_current(self):
-        plan = "bloom vfs cat /wallets/a/chains/anvil/outbox/pending/1/plan.md"
-        cancel = "bloom vfs write /wallets/a/chains/anvil/outbox/pending/1/cancel --data y"
+        plan = "bloom vfs cat /wallets/a/0/chains/anvil/outbox/pending/1/plan.md"
+        cancel = "bloom vfs write /wallets/a/0/chains/anvil/outbox/pending/1/cancel --data y"
         messages = [call(plan), result(), call(cancel), result(False)]
         self.assertEqual(_successful_commands_since_state_change(messages), {plan})
 

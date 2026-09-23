@@ -29,11 +29,11 @@ class RealShellWorkIsAllowed(unittest.TestCase):
     def test_the_shapes_a_person_would_use(self):
         for command in (
             "bloom vfs ls /wallets",
-            "bloom -q vfs cat /wallets/a/chains/base/balance",
+            "bloom -q vfs cat /wallets/a/0/chains/base/balance",
             "for w in $(bloom -q wallet list | awk '{print $1}'); do "
-            "bloom -q vfs cat /wallets/$w/chains/base/balance; done",
+            "bloom -q vfs cat /wallets/$w/0/chains/base/balance; done",
             "bloom -q wallet list | awk '{print $1}' | xargs -I{} "
-            "bloom -q vfs cat /wallets/{}/chains/base/balance",
+            "bloom -q vfs cat /wallets/{}/0/chains/base/balance",
             "bloom -q vfs ls /wallets && bloom -q vfs ls /chains",
             "bloom -q vfs cat /wallets/a/addresses.json | jq -r .owner",
             'bloom vfs write /w/outbox/new.tx --data \'{"kind":"send","to":"0x1"}\'',
@@ -116,10 +116,10 @@ class ReadOnlySessions(unittest.TestCase):
     """`serve-openai.py --read-only`, for inspecting a live machine."""
 
     def test_reads_still_work(self):
-        check_command("bloom -q vfs cat /wallets/a/chains/base/balance", read_only=True)
+        check_command("bloom -q vfs cat /wallets/a/0/chains/base/balance", read_only=True)
         check_command("bloom -q wallet list | wc -l", read_only=True)
         check_command(
-            "for p in /wallets/a/chains/base/balance; do printf '%s: ' \"$p\"; "
+            "for p in /wallets/a/0/chains/base/balance; do printf '%s: ' \"$p\"; "
             "bloom vfs cat \"$p\"; done",
             read_only=True,
         )

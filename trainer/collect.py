@@ -1037,7 +1037,7 @@ def build_teacher_factory(args, tools) -> tuple[callable, str, str]:
             # Absolute under the episode's mount root, like every other path
             # the reference emits: the shell starts outside the mount.
             root = (getattr(episode, "mount_root", "") or "").rstrip("/")
-            outbox = f"{root}/wallets/{episode.wallet}/chains/{episode.chain}/outbox"
+            outbox = f"{root}/wallets/{episode.wallet}/0/chains/{episode.chain}/outbox"
             return ReferencePolicy(gym, episode, outbox)
 
         return make_policy, ReferencePolicy.name, ReferencePolicy.revision
