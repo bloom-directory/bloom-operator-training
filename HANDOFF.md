@@ -1,8 +1,9 @@
 # Handoff — train on v25, 2026-09-23
 
 Work in `/home/user/code/bloom/bloom-grpo-gym`. Branch
-`gym/report-fidelity-and-fan-out`, **ten commits ahead of `main`, tree clean,
-unpushed**. Nothing is running except one model server (see "Before you start").
+`gym/report-fidelity-and-fan-out`, **ahead of `main`, tree clean, unpushed**
+(`git log --oneline main..HEAD`). Nothing is running except one model server
+(see "Before you start").
 
 The Bloom v0.3.1 migration is finished and `runs/training-v25` is collected and
 replayed against it. **The next action is to train on it.**
@@ -414,7 +415,7 @@ failures.
 
 ## Provenance
 
-Ten commits. The first three carry accumulated work from three earlier sessions
+The first three commits carry accumulated work from three earlier sessions
 (task wordings and report variants; Bloom pins, wording RNG and recovery
 admission; then report-fidelity, fan-out, VFS-first and guard work), grouped
 because per-hunk provenance was no longer recoverable. `f3014ae` is the
