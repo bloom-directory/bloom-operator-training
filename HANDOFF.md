@@ -5,9 +5,11 @@ Work in `/home/user/code/bloom/bloom-grpo-gym`. Branch
 audit fixes currently uncommitted. Nothing is running except one model server
 (see "Before you start").
 
-> **State as of 2026-09-22.** The migration sprint is done: the whole contract
-> is on Bloom v0.3.1, the suite is green (51/51 twice from clean process
-> state), and `runs/training-v25` is collected from a clean commit. The next
+> **State as of 2026-09-23.** The migration sprint is done: the whole contract
+> is on Bloom v0.3.1, every required gate passes (integration 51/51 twice from
+> clean process state, plus `selftest`, `smoke-env`, `smoke-step` and
+> `smoke-reward`), and `runs/training-v25` is collected and replayed from a
+> clean commit. The next
 > sprint is the training one at the end of this file — with one correction to
 > it: re-measure v23 on *this* gym before comparing anything, because its
 > recorded scores predate two contract changes, not one.
@@ -533,10 +535,19 @@ not stage, confirm, cancel, onboard, import, or create anything live.
 | rows | **490** across **45/45** families |
 | accepted / rejected / errors / unsolved | 490 / **0** / **0** / **0** |
 | per-wording coverage | every wording of every family non-zero |
-| semantic hash | `sha256:da1a88c27c4db16de15fcea3eea02ef1` |
+| semantic hash | `sha256:c59765d51d46de8dc4cbf53a51892cf9` |
 | replay | **490/490 reproduced**, 0 diverged, 0 wrong verdicts, 0 errors |
-| verifier | `bloom-gym/0.1.0 impl:9dda3b22857d tasks:0b52717f1ea0 tool:515766e026ff` |
-| source revision | `1bfbbae`, clean (`--require-clean`) |
+| verifier | `bloom-gym/0.1.0 impl:4f9e95cb4d6d tasks:9e2930d8a8c0 tool:515766e026ff` |
+| source revision | `b83f95c`, clean (`--require-clean`) |
+
+Those numbers describe the **whole directory**, not just the last invocation.
+An earlier pass left a `corpus.rejected.jsonl` of 594 rows from two failed
+attempts sitting beside a clean accepted corpus: the manifest said "rejected
+0" and the directory disagreed. The directory is now deleted before each
+collection, and this one produced no rejected file because nothing was
+rejected. If you ever see that file here, the table above is describing an
+invocation rather than the artefact — check its timestamp against
+`corpus.jsonl` before trusting either.
 
 `runs/` is gitignored, so the corpus and its manifests live on disk beside the
 logs, not in the commit. The manifests carry the fingerprints; check them
