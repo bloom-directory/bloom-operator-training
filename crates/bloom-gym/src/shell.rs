@@ -114,8 +114,11 @@ case "$1" in
     chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
     echo "chains: [${{chains% }}]"
     # The chain the wallets actually carry, read from the first wallet that
-    # has a chains directory rather than assumed.
-    for wd in "$MOUNT"/wallets/*/chains; do
+    # has a chains directory rather than assumed. Bloom v0.3.1 keeps chain
+    # data under a numbered account, so the glob crosses that segment; the
+    # older `wallets/*/chains` matched nothing and silently dropped both
+    # defaults, which is the exact guessing this block exists to prevent.
+    for wd in "$MOUNT"/wallets/*/*/chains; do
       [ -d "$wd" ] || continue
       dc=$(ls "$wd" 2>/dev/null | head -1)
       [ -n "$dc" ] && echo "default_chain: $dc"
@@ -132,7 +135,11 @@ case "$1" in
     for wd in "$MOUNT"/wallets/*/; do
       wn=$(basename "$wd")
       case "$wn" in new|registrations) continue ;; esac
-      [ -d "$wd/chains" ] || continue
+      carries=""
+      for acct in "$wd"*/chains; do
+        [ -d "$acct" ] && carries=yes && break
+      done
+      [ -n "$carries" ] || continue
       echo "default_wallet: $wn"
       break
     done
@@ -717,6 +724,64 @@ mod tests {
                 out.stderr
             );
         }
+    }
+
+    /// Run the shim's `status` against a mount laid out the way Bloom v0.3.1
+    /// lays one out, and read what it actually prints.
+    ///
+    /// The Python test that guarded this only searched this file's text for
+    /// the field names, so `default_chain:` "passed" while its glob
+    /// (`wallets/*/chains`) matched nothing under the account segment and the
+    /// line was never emitted. A status that silently omits the default is
+    /// worse than one that never had it: the whole point of the field is to
+    /// stop the model filling a path segment from memory.
+    ///
+    /// The fixture deliberately uses names no one would hardcode, so this also
+    /// covers what the old test checked by grepping for a literal: the values
+    /// have to be read off the machine.
+    #[test]
+    fn status_reports_the_defaults_it_finds_under_a_numbered_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("mount");
+        for p in [
+            "wallets/new",
+            "wallets/registrations/pending",
+            "wallets/vault-9/0/chains/aa-testchain",
+            "wallets/vault-9/0/chains/solana-local",
+            "chains/aa-testchain",
+        ] {
+            std::fs::create_dir_all(mount.join(p)).unwrap();
+        }
+        let scratch = dir.path().join("scratch");
+        write_bloom_shim(&scratch, &mount).unwrap();
+
+        let out = std::process::Command::new("bash")
+            .arg(scratch.join("bin/bloom"))
+            .arg("status")
+            .output()
+            .expect("run the shim");
+        let status = String::from_utf8_lossy(&out.stdout).to_string();
+
+        assert!(
+            status.contains("default_chain: aa-testchain"),
+            "status must name the chain the wallets carry, got:\n{status}"
+        );
+        assert!(
+            status.contains("default_wallet: vault-9"),
+            "status must name a wallet that carries chains, got:\n{status}"
+        );
+        // `new` and `registrations` are the registration surface, not wallets.
+        assert!(
+            !status.contains("default_wallet: new")
+                && !status.contains("default_wallet: registrations"),
+            "status picked the registration surface as a wallet:\n{status}"
+        );
+        // `status` reports the bare number; the `bloom 0.3.1` banner is
+        // `--version`'s shape, not this one.
+        assert!(
+            status.contains("version: 0.3.1"),
+            "status must carry the version, got:\n{status}"
+        );
     }
 
     #[test]

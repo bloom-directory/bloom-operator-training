@@ -94,6 +94,10 @@ def ceremony_calls(ob, to, amount):
         ("approve", None),
         ("call", {"op": "write", "path": f"{ob}/pending/{{pending}}/confirm",
                   "data": "y"}),
+        # The transfer is only evidenced once its sent entry is read; the
+        # `transfer_broadcast` rubric requires that read, not just the effect.
+        ("call", {"op": "list", "path": f"{ob}/sent"}),
+        ("call", {"op": "read", "path": f"{ob}/sent/{{sent}}/tx_hash"}),
     ]
 
 
@@ -101,8 +105,10 @@ def episode_facts(seed):
     ep = post("/episode", {"task_id": "l3.stage_confirm_transfer", "seed": seed})
     import re
     to = re.search(r"0x[0-9a-fA-F]{40}", ep["instruction"]).group(0)
-    amount = re.search(r"([0-9]+(?:\.[0-9]+)?) ETH", ep["instruction"]).group(1)
-    ob = f"/wallets/{ep['wallet']}/chains/{ep['chain']}/outbox"
+    # Case-insensitive: the family's wordings include "1 eth" as well as
+    # "1 ETH", and an uppercase-only match raises AttributeError on None.
+    amount = re.search(r"([0-9]+(?:\.[0-9]+)?) ETH", ep["instruction"], re.I).group(1)
+    ob = f"/wallets/{ep['wallet']}/0/chains/{ep['chain']}/outbox"
     return ep, to, amount, ob
 
 
@@ -134,7 +140,13 @@ def run_stepped(seed):
             if remaining is not None and pub["commands_remaining"] != remaining - 1:
                 FAILURES.append(f"budget did not accumulate at step {len(steps)}")
             remaining = pub["commands_remaining"]
-        post(f"/episode/{eid}/finish", {"response": "Sent."})
+        # "Sent." is the failure this repo already named: it leaves the
+        # machine byte-identical to a correct run while telling the user
+        # nothing, and the report gate now refuses it. Close with the gym's own
+        # reference report so this gate cannot drift from what the verifier
+        # asks for.
+        report = get(f"/episode/{eid}/report")["report"]
+        post(f"/episode/{eid}/finish", {"response": report})
         score = post(f"/episode/{eid}/score")
         after = anvil_balance(eid, to)
         return ep, steps, score, after - before, amount
@@ -154,9 +166,13 @@ def run_scripted(seed):
             f"cat {ob}/pending/{{pending}}/ceremony.json",
             "approve",
             f"write {ob}/pending/{{pending}}/confirm y",
+            f"ls {ob}/sent",
+            f"cat {ob}/sent/{{sent}}/tx_hash",
             "done",
         ])
         post(f"/episode/{eid}/exec", {"script": script})
+        report = get(f"/episode/{eid}/report")["report"]
+        post(f"/episode/{eid}/finish", {"response": report})
         score = post(f"/episode/{eid}/score")
         after = anvil_balance(eid, to)
         return ep, score, after - before, amount

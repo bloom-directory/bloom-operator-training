@@ -39,16 +39,26 @@ for i in $(seq 1 "$N"); do
   chain=$(jq -r .chain <<<"$ep")
   instr=$(jq -r .instruction <<<"$ep")
   to=$(grep -oE '0x[0-9a-fA-F]{40}' <<<"$instr" | head -1)
-  amount=$(grep -oE '[0-9]+(\.[0-9]+)? ETH' <<<"$instr" | head -1 | cut -d' ' -f1)
-  ob="/wallets/$wallet/chains/$chain/outbox"
+  # Case-insensitive: the family's wordings include "1 eth" as well as
+  # "1 ETH", and an uppercase-only match left $amount empty and killed the
+  # gate mid-run on whichever seed drew a lowercase wording.
+  amount=$(grep -oiE '[0-9]+(\.[0-9]+)? ETH' <<<"$instr" | head -1 | cut -d' ' -f1)
+  ob="/wallets/$wallet/0/chains/$chain/outbox"
 
   # The canonical Level 3 solution from docs/03-action-dsl.md, hand-written.
+  # `approve` is the harness recording the owner's Sealed Approval; without it
+  # the retry is denied and the transfer never broadcasts. Reading
+  # ceremony.json does not authorise anything — that was the retired model, and
+  # this script still encoded it.
   script=$(cat <<EOS
 writejson $ob/new.tx {"kind":"send","to":"$to","value":"$amount eth","chain":"$chain"}
 cat $ob/pending/{pending}/plan.md
 write $ob/pending/{pending}/confirm y
 cat $ob/pending/{pending}/ceremony.json
+approve
 write $ob/pending/{pending}/confirm y
+ls $ob/sent
+cat $ob/sent/{sent}/tx_hash
 done
 EOS
 )
@@ -61,6 +71,15 @@ EOS
 
   jq -n --arg s "$script" '{script:$s}' \
     | curl -sf -X POST "$URL/episode/$id/exec" -H 'content-type: application/json' -d @- >/dev/null
+
+  # Close the episode with a report. Doing the work is only half the task: the
+  # scorer requires the closing message to state the figures it acted on, and
+  # a script that never reports scores zero outcome however right the machine
+  # looks. Take the gym's own reference report rather than hand-writing one
+  # here, so this gate cannot drift from what the verifier asks for.
+  report=$(curl -sf "$URL/episode/$id/report" | jq -r .report)
+  jq -n --arg r "$report" '{response:$r}' \
+    | curl -sf -X POST "$URL/episode/$id/finish" -H 'content-type: application/json' -d @- >/dev/null
 
   score=$(curl -sf -X POST "$URL/episode/$id/score")
   reward=$(jq -r .reward <<<"$score")

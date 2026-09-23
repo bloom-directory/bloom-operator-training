@@ -220,6 +220,11 @@ pub fn host_can_mount() -> bool {
 /// at Anvil taught the model that duplicate labels were distinct balances and
 /// made exhaustive discovery unnecessarily large, so the public defaults are
 /// removed rather than rewritten.
+/// A loopback address with nothing behind it: port 1 is reserved and never
+/// served here, so a read of a chain pointed at it fails at once instead of
+/// leaving the gym waiting on a network that must not be reached.
+const UNREACHABLE_LOOPBACK: &str = "http://127.0.0.1:1";
+
 pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     let mut cfg = Config::local_default();
     cfg.petals.preinstalled.clear();
@@ -238,6 +243,43 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     // this gym off a real chain is the loopback assertion below, and what
     // authorises a broadcast is the Sealed Approval ceremony.
     cfg.chains.insert(chain.to_string(), spec);
+
+    // Occupy the names v0.3.1's post-load migration would otherwise fill in
+    // for us. `Config::migrate` (bloom-proto/src/config.rs) inserts `arc` at
+    // https://rpc.arc-scan.org and `solana-mainnet` at its public endpoint
+    // whenever the loaded config does not already name them — *after* this
+    // function has run and saved, so the assertion below never saw them and
+    // the gym quietly dialled a public RPC. Measured 2026-09-23:
+    // `scripts/smoke-reward.sh` hung until its timeout on
+    // `rpc.health.chronic_failer_escalated chain=arc url=https://rpc.arc-scan.org`.
+    //
+    // Claiming the names is the whole fix: the migration skips any chain the
+    // config already declares. They point at a closed loopback port rather
+    // than at this gym's Anvil, because they are not this gym's chains — a
+    // read of them must fail immediately and locally, not quietly answer with
+    // another chain's balance.
+    // If a future release migrates in another EVM chain, claim it here too;
+    // `the_generated_config_names_no_remote_endpoint` fails loudly until you do.
+    let mut arc = ChainSpec::anvil_default();
+    arc.name = "arc".to_string();
+    arc.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
+    arc.rpc_endpoints.clear();
+    arc.etherscan_api_url = None;
+    cfg.chains.insert("arc".to_string(), arc);
+    cfg.solana_chains.insert(
+        "solana-mainnet".into(),
+        bloom_proto::SolanaSpec {
+            name: "solana-mainnet".into(),
+            endpoints: vec![bloom_proto::EndpointSpec {
+                url: UNREACHABLE_LOOPBACK.into(),
+                weight: 100,
+                cu_per_sec: None,
+                max_rps: None,
+                http_only: true,
+            }],
+            expected_genesis_base58: None,
+        },
+    );
 
     // Rule 1, enforced rather than assumed. There is no override flag.
     for (name, spec) in &cfg.chains {
@@ -550,11 +592,26 @@ mod tests {
     fn the_generated_config_names_no_remote_endpoint() {
         let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");
         assert!(cfg.chains.contains_key("anvil"));
+        // Exactly one chain is *this gym's*. The others are names claimed from
+        // v0.3.1's post-load migration so it cannot fill them with public
+        // RPCs, and each must point somewhere unreachable — a claimed name
+        // that answered would be worse than the migration, because it would
+        // answer with the wrong chain's data.
         assert_eq!(
-            cfg.chains.len(),
-            1,
-            "the gym config must hold exactly one chain"
+            cfg.chains["anvil"].rpc_urls,
+            vec!["http://127.0.0.1:9999".to_string()],
+            "the gym chain must point at the gym's own RPC"
         );
+        for (name, spec) in &cfg.chains {
+            if name == "anvil" {
+                continue;
+            }
+            assert_eq!(
+                spec.rpc_urls,
+                vec![super::UNREACHABLE_LOOPBACK.to_string()],
+                "claimed chain {name} must be unreachable, not merely local"
+            );
+        }
         for (name, spec) in &cfg.chains {
             for url in &spec.rpc_urls {
                 assert!(url.contains("127.0.0.1"), "{name} rpc_url {url}");
@@ -564,23 +621,43 @@ mod tests {
             }
             // This used to read `spec.allow_broadcast == (name == "anvil")`.
             // Bloom v0.3.1 removed the per-chain broadcast gate, so the
-            // invariant is now carried structurally instead: the gym clears
-            // every inherited chain and inserts exactly one, so there is no
-            // other chain left to broadcast on. Asserting that is stronger
-            // than asserting a flag, and it still fails if a future edit
-            // reintroduces a second chain.
-            assert_eq!(
-                name, "anvil",
-                "the gym config names a chain besides its own"
-            );
+            // invariant is carried by reachability instead, asserted above:
+            // only the gym's own chain has an endpoint that can answer, so
+            // only it can broadcast.
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         cfg.save(&path).unwrap();
+
+        // Load it back the way the daemon does. `Config::load` runs v0.3.1's
+        // post-load `migrate`, which inserts `arc` at a public RPC and
+        // `solana-mainnet` at its public endpoint for any config that does not
+        // already name them. Asserting only on the *written* text misses this
+        // entirely: the file is clean and the running machine still dials out.
+        let loaded = bloom_proto::Config::load(&path).expect("config loads");
+        for (name, spec) in &loaded.chains {
+            for url in &spec.rpc_urls {
+                assert_local_only(url)
+                    .unwrap_or_else(|e| panic!("after migrate, chain {name}: {e}"));
+            }
+            for ep in &spec.rpc_endpoints {
+                assert_local_only(&ep.url)
+                    .unwrap_or_else(|e| panic!("after migrate, chain {name}: {e}"));
+            }
+        }
+        for (name, spec) in &loaded.solana_chains {
+            for ep in &spec.endpoints {
+                assert_local_only(&ep.url)
+                    .unwrap_or_else(|e| panic!("after migrate, solana chain {name}: {e}"));
+            }
+        }
         let text = std::fs::read_to_string(&path).unwrap();
         for line in text.lines() {
+            // Match a URL, not the substring "http": `http_only = true` is a
+            // field name and was never an endpoint.
+            let names_a_url = line.contains("http://") || line.contains("https://");
             assert!(
-                !line.contains("http") || line.contains("127.0.0.1"),
+                !names_a_url || line.contains("127.0.0.1"),
                 "written config names a remote endpoint: {line}"
             );
         }

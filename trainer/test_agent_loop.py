@@ -914,30 +914,13 @@ class VagueRequestCoverage(unittest.TestCase):
 
 
 class ShimStatusFidelity(unittest.TestCase):
-    """`bloom status` must carry what the real CLI's status carries.
+    """Superseded by `shell.rs::status_reports_the_defaults_it_finds_under_a_
+    numbered_account`, which runs the shim instead of reading it.
 
-    The shim reported only a version string, so the model had no route to the
-    machine's default chain and filled the chain segment of a path from memory
-    — reaching for `bsc`, which is in the machine's own `/chains` listing but
-    under no wallet. Real `bloom 0.1.3` reports home, chains and default_chain.
+    These tests searched shell.rs's text for `default_chain:` and passed for
+    months after the field stopped being emitted: Bloom v0.3.1 moved chain data
+    under a numbered account, the block's `wallets/*/chains` glob matched
+    nothing, and a source-text search cannot see that. Keeping a weaker test
+    beside a stronger one only costs the next reader time, so the assertions
+    live in Rust now, against a fixture whose names no one would hardcode.
     """
-
-    def shim(self):
-        return (pathlib.Path(__file__).resolve().parent.parent
-                / "crates" / "bloom-gym" / "src" / "shell.rs").read_text()
-
-    def test_status_reports_the_default_chain_and_the_chain_list(self):
-        src = self.shim()
-        status = src[src.index("  status)"):]
-        status = status[:status.index(";;")]
-        for field in ("version:", "home:", "chains:", "default_chain:"):
-            self.assertIn(field, status, f"status does not report {field}")
-
-    def test_the_defaults_are_derived_from_the_machine_not_hardcoded(self):
-        # A status naming a chain the VFS does not have teaches the model to
-        # trust a value it will then fail to read.
-        src = self.shim()
-        status = src[src.index("  status)"):]
-        status = status[:status.index(";;")]
-        self.assertIn("$MOUNT/chains", status)
-        self.assertNotIn('default_chain: anvil"', status)

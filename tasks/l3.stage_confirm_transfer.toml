@@ -3,7 +3,14 @@ level = 3
 family = "transfer"
 weight = 1.0
 max_commands = 12
-expected_commands = 7
+# Six commands actually land on this task's ground: the staging write, the
+# plan read, the ceremony read, the confirm retry, and the two reads of the
+# sent entry. The first confirm is the expected Sealed Approval denial and is
+# excluded from the count, and `approve` is the harness, not a command. This
+# was 7 when the sent-entry reads were added, which capped the reference's own
+# validity at 6/7 of the maximum — a family whose perfect answer cannot score
+# full marks is a miscalibrated budget, not a hard task.
+expected_commands = 6
 observation_depth = 3
 observation_root = "/wallets/{wallet}/0/chains/{chain}"
 instructions = [

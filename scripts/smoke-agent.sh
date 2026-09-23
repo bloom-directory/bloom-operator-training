@@ -73,7 +73,21 @@ CASES=(
   "chain|what chain is this machine on?|anvil"
 )
 
-BASE_BAL=$(RUST_LOG=error timeout 60 bloom -q vfs cat /wallets/minnow-passkey/chains/base/balance 2>/dev/null | head -1 | awk '{print $1}')
+# This gate runs against the *real* bloom on this host, which is still 0.1.3,
+# where chain data hangs directly off the wallet. Bloom v0.3.1 moved it under a
+# numbered account, so try that shape first and fall back. Do not collapse this
+# to one path until the live machine is upgraded — the gym is on v0.3.1 and the
+# host is not, and this script is the one place that difference is real.
+# Delete the fallback when `bloom --version` on this host reports 0.3.x.
+read_live_balance() {
+    local w=$1 c=$2 v
+    for p in "/wallets/$w/0/chains/$c/balance" "/wallets/$w/chains/$c/balance"; do
+        v=$(RUST_LOG=error timeout 60 bloom -q vfs cat "$p" 2>/dev/null | head -1 | awk '{print $1}')
+        [[ -n "$v" ]] && { printf '%s' "$v"; return 0; }
+    done
+    return 1
+}
+BASE_BAL=$(read_live_balance minnow-passkey base)
 [[ -z "$BASE_BAL" ]] && BASE_BAL="ETH"
 
 echo "adapter: $ADAPTER"

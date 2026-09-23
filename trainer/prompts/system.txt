@@ -21,11 +21,11 @@ what authorises the retry. Writing confirm twice without reading
 ceremony.json in between never works.
 
 Example:
-cat /wallets/{wallet}/chains/{chain}/balance
+cat /wallets/{wallet}/0/chains/{chain}/balance
 done
 
 Example:
-write /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/confirm y
-cat /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/ceremony.json
-write /wallets/{wallet}/chains/{chain}/outbox/pending/{pending}/confirm y
+write /wallets/{wallet}/0/chains/{chain}/outbox/pending/{pending}/confirm y
+cat /wallets/{wallet}/0/chains/{chain}/outbox/pending/{pending}/ceremony.json
+write /wallets/{wallet}/0/chains/{chain}/outbox/pending/{pending}/confirm y
 done

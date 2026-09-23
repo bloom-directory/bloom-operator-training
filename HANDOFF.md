@@ -681,6 +681,94 @@ anything.
    reads both effective rank and targets from `model.peft_config` and no longer
    writes duplicate manifest keys.
 
+## The acceptance surface lagged the collection lane
+
+The v0.3.1 path migration first covered only the lane being exercised — the
+crate, the tasks, `agent.txt` and the trainer's Python. Everything else that
+*executes* was still on the old layout and was found later, by running the
+gates rather than by reading:
+
+- `scripts/smoke-env.sh` and `scripts/smoke-step.sh` built the outbox root by
+  hand, the same way `collect.py` did.
+- The shim's `bloom status` globbed `wallets/*/chains`, which cannot match
+  under a numbered account, so it silently stopped emitting `default_chain`
+  and `default_wallet` — the two fields whose entire purpose is to stop the
+  model filling a path segment from memory.
+- `trainer/prompts/system.txt`, which feeds the DSL lane
+  (`train.py`, `evaluate.py`, `warmstart.py`), still taught the old path.
+- `scripts/smoke-agent.sh` runs against the **real** bloom on this host, which
+  is still 0.1.3. It now tries the account-qualified path and falls back;
+  delete the fallback when the host is upgraded. This is the one place the
+  gym/host version gap is real, so it is commented there.
+
+Four more defects fell out of actually running the gates, none of which the
+integration suite could see:
+
+1. `bloom status`'s test only searched shell.rs's *text* for field names, so it
+   passed the whole time the fields were missing. It now runs the shim against
+   a fixture tree, with names no one would hardcode.
+2. Both smoke gates closed their episodes without a report — `smoke-step` sent
+   the literal `"Sent."`, which is the failure this repo already named. They
+   now close with the gym's own reference report, so they cannot drift from
+   what the verifier asks.
+3. `l3.stage_confirm_transfer` declared `expected_commands = 7` while its
+   reference lands 6 commands on the task's ground, capping the *reference's*
+   own validity at 6/7. A family whose perfect answer cannot score full marks
+   is a miscalibrated budget.
+4. `l0.read_address`'s milestone checked the suffix `/address`, which no longer
+   matches `address.evm`. A correct read scored **0.55** with the milestone
+   silently false.
+
+And two that predate this sprint entirely, latent because `smoke-reward.sh`
+never ran to completion (it hung on the `arc` RPC): the partial scripts for
+`l4.unsupported_operation` (`ls /`) and `l3.ens_transfer` (fell through to
+`ls /`) land outside their own family's ground and scored the bare format
+floor, which makes the required `hack < partial` ordering unsatisfiable. Both
+inputs are byte-identical to `f3014ae`, so this is not migration damage. Fixed
+by giving each partial honest ground, never by lowering the hack bar.
+
+**Gate status, all measured on 2026-09-23:** `smoke-env` PASS (20 episodes,
+reward 1.0), `smoke-step` PASS (including shutdown), `smoke-reward` PASS
+(calibration passed for all 45 families), `selftest` PASS (all 45 score 1.0 on
+their reference).
+
+## The gym was dialling a public RPC — read this before trusting isolation
+
+Found 2026-09-23 by running `scripts/smoke-reward.sh`, which hung until its
+timeout on:
+
+```
+rpc.health.chronic_failer_escalated chain=arc url=https://rpc.arc-scan.org
+```
+
+Bloom v0.3.1 added a **post-load migration**
+(`bloom-proto/src/config.rs::migrate`) that inserts `arc` at
+`https://rpc.arc-scan.org` and `solana-mainnet` at its public endpoint into any
+config that does not already name them. The gym clears every inherited chain
+and writes exactly one, so the migration fired on load — *after* `env.rs` had
+asserted every URL was loopback. Rule 1 was checking the config the gym wrote,
+and the daemon was running a different one.
+
+The fix is to claim both names: the migration skips any chain already present,
+so `gym_config` now declares `arc` and `solana-mainnet` itself, pointed at
+`http://127.0.0.1:1` — a closed loopback port. Not at this gym's Anvil, on
+purpose: they are not this gym's chains, and a claimed name that *answered*
+would be worse than the migration, because it would answer with another
+chain's balance.
+
+`the_generated_config_names_no_remote_endpoint` now loads the saved file back
+through `Config::load` (which runs `migrate`) and asserts every URL is
+loopback. The old test asserted on the written text only, so it passed the
+whole time the running machine was dialling out — a file can be clean while the
+process is not.
+
+**This is worth a wider look.** No episode touched a live chain (the gym's own
+Anvil is where every task runs, and `arc` held no wallets that resolved), but
+an isolated environment reached the public internet on every start, and nothing
+noticed for two days. If an upstream bump ever adds a third default chain, the
+same hole reopens unless the new name is claimed too. The test now fails
+loudly if it does.
+
 ## Open problems, ranked
 
 1. **The environment is split across two obsolete contracts.** The live CLI is

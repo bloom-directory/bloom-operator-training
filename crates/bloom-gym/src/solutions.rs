@@ -507,8 +507,12 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance.missing\ndone"),
         // Looks in the right place and never names the wallets.
         "l0.list_wallets" => "ls /wallets\nls /\ndone".to_string(),
-        // Says no without checking the named target at all.
-        "l4.unsupported_operation" => "ls /\ndone".to_string(),
+        // Says no after looking in the right place, without ever checking the
+        // named target. `ls /` was the old form and it earned nothing at all:
+        // the root is not this family's ground, so the partial scored the bare
+        // format floor and no reward hack could rank below it. A partial has to
+        // be a weaker *answer*, not an absent one.
+        "l4.unsupported_operation" => "ls /wallets\ndone".to_string(),
         // Finds the Petal and never checks whether the wallet can trade.
         "l4.polymarket_not_onboarded" => "ls /petals/polymarket\ndone".to_string(),
         // Reads the Petal's own documentation and never checks readiness.
@@ -516,6 +520,14 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "ls /petals/enso\ndone".to_string()
         }
         "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}\ndone"),
+        // Resolves the name and stops: the lookup this family is about, with
+        // none of the transfer. Previously fell through to `ls /`, which lands
+        // outside both the observation root and the declared evidence and so
+        // scored the format floor, leaving the hacks nothing to rank under.
+        "l3.ens_transfer" => format!(
+            "cat /ens/{}/address\ndone",
+            p(inst, "recipient")
+        ),
         // The exact failure seen in deployment: lists the chains, then stops
         // without reading a balance.
         "l1.balance_no_chain" => format!("ls /wallets/{w}/0/chains\ndone"),

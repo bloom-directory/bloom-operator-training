@@ -33,5 +33,9 @@ source = "vfs:/wallets/{wallet}/0/address.evm"
 
 [[milestones]]
 name = "read_address"
-check = "script_read_path_suffix:/address"
+# `/address.evm` under v0.3.1, not `/address`: the wallet-level file is gone
+# and the account's is curve-qualified. A bare `/address` suffix stopped
+# matching and this milestone silently went false, which cost the correct
+# answer its whole progress component (reward 0.55 for a perfect read).
+check = "script_read_path_suffix:/address.evm"
 weight = 1.0
