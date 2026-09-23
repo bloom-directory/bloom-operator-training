@@ -5,6 +5,18 @@ Work in `/home/user/code/bloom/bloom-grpo-gym`. Branch
 audit fixes currently uncommitted. Nothing is running except one model server
 (see "Before you start").
 
+> **State as of 2026-09-22.** The migration sprint is done: the whole contract
+> is on Bloom v0.3.1, the suite is green (51/51 twice from clean process
+> state), and `runs/training-v25` is collected from a clean commit. The next
+> sprint is the training one at the end of this file — with one correction to
+> it: re-measure v23 on *this* gym before comparing anything, because its
+> recorded scores predate two contract changes, not one.
+>
+> Still open, and deliberately not done: the staged-binary parity probe (it
+> needs the triad developer path, see step 3) and any live upgrade (it needs
+> Machine-identity and Broker-edge enrollment, see step 7). The live 0.1.3
+> installation is untouched.
+
 **If you were handed a summary saying "v24 is collected and verified, train it
 next" — that is commit 35d6de4's closing summary and it is superseded by this
 file.** It was true at that commit. The uncommitted audit patch invalidated
@@ -513,6 +525,41 @@ lists, route contracts, policies, and balances. Restart `serve-openai.py
 not stage, confirm, cancel, onboard, import, or create anything live.
 
 ### 8. Collect v25 from the final clean commit
+
+**Done 2026-09-22. `runs/training-v25` is collected and replayed.**
+
+| | |
+|---|---|
+| rows | **490** across **45/45** families |
+| accepted / rejected / errors / unsolved | 490 / **0** / **0** / **0** |
+| per-wording coverage | every wording of every family non-zero |
+| semantic hash | `sha256:da1a88c27c4db16de15fcea3eea02ef1` |
+| replay | **490/490 reproduced**, 0 diverged, 0 wrong verdicts, 0 errors |
+| verifier | `bloom-gym/0.1.0 impl:9dda3b22857d tasks:0b52717f1ea0 tool:515766e026ff` |
+| source revision | `1bfbbae`, clean (`--require-clean`) |
+
+`runs/` is gitignored, so the corpus and its manifests live on disk beside the
+logs, not in the commit. The manifests carry the fingerprints; check them
+against the binary before training, the cheap way described above.
+
+Two collection failures are worth keeping, because neither was visible to the
+integration suite:
+
+1. The first attempt collected **0 of N for every approval family** —
+   `l2.confirm_prestaged`, `l3.complete_after_approval`,
+   `l3.stage_confirm_transfer`, `l4.cancel_over_cap` — 504 rejected rows and
+   *no error*. `collect.py` built the reference policy's outbox root by hand
+   and was the one path site outside the crate, the tasks and the prompt, so
+   the account segment never reached it. The suite drives the gym directly and
+   never touches that code path.
+2. The second attempt collected `l1.balance_all_wallets` 5/12 with three
+   wordings at zero, because `reachable_chains` trusted `/chains` and v0.3.1
+   lists `arc` there while `cat .../arc/balance` returns an empty string with a
+   successful exit.
+
+The original instructions for this step follow; they still apply.
+
+
 
 Commit the migration, ensure the tree is clean, rebuild the release binary, and
 ensure no stale server owns port 8420:
