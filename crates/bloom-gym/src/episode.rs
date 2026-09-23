@@ -1211,7 +1211,7 @@ pub async fn list_wallet_chains(
     let mut out = BTreeMap::new();
     for wallet in machine.fixture.wallet_names() {
         let chains_path = format!("/wallets/{wallet}/0/chains");
-        let chains = crate::score::reachable_chains(machine, &chains_path).await;
+        let chains = crate::score::reachable_chains(machine, &chains_path, &ep.inst.chain).await;
         out.insert(wallet, chains);
     }
     Ok(out)

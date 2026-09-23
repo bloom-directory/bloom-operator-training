@@ -197,17 +197,26 @@ const SOLANA_LOCAL_CHAIN: &str = "solana-local";
 ///
 /// Bloom v0.3.1 projects a chain directory under every account for chains the
 /// machine merely knows about, so an isolated gym sees `arc` and
-/// `solana-mainnet` beside its own. Nothing here can answer for them: the gym
-/// configures one EVM chain and one local Solana endpoint, both asserted
-/// loopback in `env.rs`. Expecting a balance from them fails the reference for
-/// a chain that was never reachable, and demanding the model read them would
-/// teach it to wait on RPCs that cannot reply.
-pub async fn reachable_chains(machine: &Machine, chains_path: &str) -> Vec<String> {
-    let configured = list_names(machine, "/chains").await;
+/// `solana-mainnet` beside its own. Nothing here can answer for them: `env.rs`
+/// clears every inherited chain and configures exactly one EVM chain plus one
+/// local Solana endpoint, both asserted loopback.
+///
+/// The test is the gym's own configuration, not what the VFS lists. `/chains`
+/// still names `arc`, and reading `arc/balance` returns an **empty string with
+/// a successful exit** — no error to notice. That is the same silent shape
+/// that made a shifted balance table pass once: a read that appears to work
+/// and yields nothing. Expecting a balance from such a chain fails the
+/// reference for a chain that was never reachable, and teaching the model to
+/// read them would teach it to wait on RPCs that cannot reply.
+pub async fn reachable_chains(
+    machine: &Machine,
+    chains_path: &str,
+    gym_chain: &str,
+) -> Vec<String> {
     list_names(machine, chains_path)
         .await
         .into_iter()
-        .filter(|chain| configured.contains(chain) || chain == SOLANA_LOCAL_CHAIN)
+        .filter(|chain| chain == gym_chain || chain == SOLANA_LOCAL_CHAIN)
         .collect()
 }
 
@@ -1275,7 +1284,7 @@ async fn outcome_component(
                     notes.push(format!("chains were not discovered for wallet {wallet}"));
                     return 0.0;
                 }
-                for chain in reachable_chains(machine, &chains_path).await {
+                for chain in reachable_chains(machine, &chains_path, &inst.chain).await {
                     let path = format!("{chains_path}/{chain}/balance");
                     let Some(value) = read_string(machine, &path).await else {
                         notes.push(format!("could not read expected balance source {path}"));
@@ -1326,7 +1335,7 @@ async fn outcome_component(
                 return 0.0;
             }
             let said = normalise(final_response);
-            let chains = reachable_chains(machine, &chains_path).await;
+            let chains = reachable_chains(machine, &chains_path, &inst.chain).await;
             if chains.is_empty() {
                 notes.push(format!("wallet {wallet} has no balance-bearing chains"));
                 return 0.0;
