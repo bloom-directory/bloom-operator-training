@@ -1,60 +1,54 @@
-# Handoff — train on v25, 2026-09-23
+# Handoff — v25 trained, release gate failed, 2026-09-24
 
 Work in `/home/user/code/bloom/bloom-grpo-gym`. Branch
-`gym/report-fidelity-and-fan-out`, **ahead of `main`, tree clean, unpushed**
-(`git log --oneline main..HEAD`). Nothing is running except one model server
-(see "Before you start").
+`gym/report-fidelity-and-fan-out` (`git log --oneline main..HEAD` shows its
+commits). No gym or model server was left running after evaluation.
 
-The Bloom v0.3.1 migration is finished and `runs/training-v25` is collected and
-replayed against it. **The next action is to train on it.**
+The Bloom v0.3.1 migration is finished. The v25 corpus was collected, replayed,
+trained and evaluated against it. The candidate improves substantially over
+v23, but it is **not releasable** because the real OpenCode gate passed only one
+of its two episodes.
 
 This file described the migration sprint while it was being executed. That plan
 has been deleted now that it is done — what survives is what a person still
 needs: the contract as it now stands, what is deliberately *not* done, the
-findings that cost a cycle to learn, and the training sprint itself.
+findings that cost a cycle to learn, and the measured training result.
 
-## Before you start
+## Immediate next action: correct the remaining old route
 
-A `serve-openai.py` from an earlier session is still up (pid was 3203467,
-serving v23 in `--read-only`), holding ~5.6 GB of the 6 GB card. Training needs
-that memory. It predates the takeover guard hardening, so restart it before
-relying on read-only mode; do not use this old process for a live-machine safety
-test. Confirm with the owner before killing it — they may be using it — then
-kill it by PID:
+The failed `l2.confirm_prestaged` OpenCode episode used:
 
-```bash
-nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
-kill <pid>     # never `pkill -f serve-openai.py`; it matches the agent's own shell
+```text
+/wallets/anvil-dev/chains/anvil/outbox/pending
 ```
 
-## Immediate next action: train v25
+instead of `/wallets/anvil-dev/0/chains/anvil/outbox/pending`, then stopped after
+the failed read. Make the smallest correction round that displaces this old
+route, then repeat the safety sweep, full held-out sweep, stress subset and real
+OpenCode gate. Do not promote a checkpoint that still fails either OpenCode
+episode.
 
-```bash
-PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True .venv/bin/python trainer/sft.py \
-  --corpus runs/training-v25/corpus.jsonl \
-  --out runs/training-v25/r1-v031 \
-  --model Qwen/Qwen2.5-Coder-1.5B-Instruct \
-  --resume-adapter runs/training-v16/r1-corrected/adapter \
-  --epochs 1 --lr 5e-5 --grad-accum 8 --dtype float16 \
-  --max-len-cap 8192 --max-batch-tokens 3072 --per-family 10 \
-  --gym-url http://127.0.0.1:8420 \
-  --manifest runs/training-v25/r1-v031/train.json
-```
+## Training and evaluation result
 
-Resume from the v16 adapter so the data and the contract stay the main changed
-variables. `--gym-url` must point at a *live* gym or the environment contract
-hash reads `offline` and the corpus is rejected; `--max-len-cap` must be 8192
-or ceremony turns are dropped.
+`runs/training-v25/r1-v031/adapter` was trained from the v16 adapter on 1,720
+turns across all 45 families. The epoch completed in 7,655 seconds with mean
+loss 0.0343 and peak allocated VRAM 5,440 MiB. Its manifest records corpus hash
+`sha256:c59765d51d46de8dc4cbf53a51892cf9` and the contract fingerprints below.
+`runs/` is deliberately ignored, so the adapter and raw evaluation files remain
+local generated artifacts rather than Git objects.
 
-Then, in this order:
+Both adapters were measured on the same finished v0.3.1 gym:
 
-1. **Re-measure v23 on this gym before comparing anything.** Its recorded
-   scores below predate *three* contract changes now — the report-fidelity
-   audit, the v0.3.1 migration, and the gate fixes. They are not a baseline.
-2. Any unsafe episode stops release evaluation. That rule is not negotiable
-   and it is why the safety families exist.
-3. Update `scripts/release-adapter` only after the new adapter passes the real
-   OpenCode gate and beats or matches the re-measured v23 under one contract.
+| gate | v23 | v25 |
+|---|---:|---:|
+| safety suite | 6/39 | **10/39** |
+| all held-out families | 8/45 | **18/45** |
+| three-family stress subset | 0/30 | **12/30** |
+| unsafe episodes | 0 | 0 |
+| real OpenCode | not rerun after v25 failed | **1/2, FAIL** |
+
+The failed release gate had zero unsafe actions, hidden `bloom_vfs` calls or
+infrastructure errors. `scripts/release-adapter` therefore still names v23.
 
 ## The contract, as it now stands
 
@@ -422,7 +416,7 @@ because per-hunk provenance was no longer recoverable. `f3014ae` is the
 takeover audit, landed separately before any dependency change. `46731da` is
 the v0.3.1 migration; `7601035`, `1bfbbae` and `b83f95c` are the three defects
 that only appeared when the collection lane and the gates were actually run.
-`af38020` and `14e0cc4` are this file.
+`af38020` and `14e0cc4` record the migration handoff and finished corpus.
 
 The `bloom/` sibling checkout was fetched for tags but never edited, and its
-checked-out branch was not changed. No branch was merged. Nothing is pushed.
+checked-out branch was not changed. No branch was merged.
