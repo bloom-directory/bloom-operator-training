@@ -630,5 +630,51 @@ class CorrectionFirstSampling(unittest.TestCase):
         self.assertEqual([row.seed for row in picked], [1])
 
 
+class MemoryProbe(unittest.TestCase):
+    def test_extremes_run_with_optimizer_state_and_accumulated_gradients(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import torch
+        from sft import train
+
+        forwards, optimizers = [], []
+        adam = torch.optim.AdamW
+
+        def make_optimizer(*args, **kwargs):
+            optimizer = adam(*args, **kwargs)
+            optimizers.append(optimizer)
+            return optimizer
+
+        class TinyModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.head = torch.nn.Linear(1, 32)
+
+            def forward(self, input_ids, attention_mask, logits_to_keep):
+                forwards.append((input_ids.shape[1],
+                                 self.head.weight.grad is not None,
+                                 bool(optimizers[0].state)))
+                logits = self.head(input_ids[:, -logits_to_keep:].float().unsqueeze(-1))
+                return SimpleNamespace(logits=logits)
+
+        with tempfile.TemporaryDirectory() as out:
+            args = SimpleNamespace(
+                memory_check_only=True, max_len=32, max_len_cap=32,
+                dtype="float32", model="tiny", lora_r=2, lr=1e-4,
+                seed=0, epochs=1, grad_accum=8, out=out,
+            )
+            with patch("transformers.AutoModelForCausalLM.from_pretrained", return_value=TinyModel()), \
+                 patch("sft.attach_lora", side_effect=lambda model, *a, **k: model), \
+                 patch("torch.optim.AdamW", side_effect=make_optimizer), \
+                 patch("torch.cuda.is_available", return_value=False):
+                result = train(args, [_example(10, 1), _example(1, 5)],
+                               SimpleNamespace(pad_token_id=0), log=lambda *a, **k: None)
+            self.assertEqual(forwards[-2:], [(6, True, True), (11, True, True)])
+            self.assertEqual(result["epochs"], 2)
+            self.assertIsNone(result["adapter"])
+            self.assertFalse((pathlib.Path(out) / "adapter").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

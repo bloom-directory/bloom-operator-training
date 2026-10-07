@@ -501,6 +501,15 @@ def train(args, examples, tok, log=print) -> dict:
     from transformers import AutoModelForCausalLM
     from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config
 
+    if getattr(args, "memory_check_only", False):
+        longest = max(examples, key=lambda e: len(e.input_ids))
+        completion = max(examples, key=lambda e: e.n_label_tokens)
+        # Both extremes must run with accumulated gradients AND initialized
+        # Adam state. A single update can pass before those allocations exist.
+        examples = [longest, completion, longest]
+        args.epochs, args.grad_accum, args.max_batch_tokens = 2, 3, 0
+        log("[sft] memory check: both size extremes with gradients and optimizer state")
+
     max_len = choose_max_len(examples, args.max_len, args.max_len_cap, log=log)
     dtype = select_dtype(getattr(args, "dtype", "auto"))
     quantized = getattr(args, "load_in_4bit", False) or adapter_uses_nf4(getattr(args, "resume_adapter", None))
@@ -565,7 +574,8 @@ def train(args, examples, tok, log=print) -> dict:
     order = list(range(len(examples)))
     epoch_batches: list[list[list[int]]] = []
     for _ in range(args.epochs):
-        rng.shuffle(order)
+        if not getattr(args, "memory_check_only", False):
+            rng.shuffle(order)
         epoch_batches.append(
             plan_batches(
                 examples,
@@ -898,12 +908,6 @@ def main() -> int:
             print(decode_labels(tok, e))
         return 0
 
-    if args.memory_check_only:
-        longest = max(examples, key=lambda e: len(e.input_ids))
-        completion = max(examples, key=lambda e: e.n_label_tokens)
-        examples = [longest] if completion is longest else [longest, completion]
-        args.epochs, args.grad_accum, args.max_batch_tokens = 1, 1, 0
-        print(f"[sft] memory check: {len(examples)} worst-size examples, including optimizer state")
     result = train(args, examples, tok)
     result.update(
         corpus=str(args.corpus),
