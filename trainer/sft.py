@@ -495,20 +495,23 @@ def reduce_completion_loss(per_token, target, token_weights):
     return (per_token * token_weights * valid).sum(dim=1) / denominators
 
 
+def step_optimizer(trainable, opt, scaler, *, scaled: bool) -> bool:
+    """Clip and step, returning False when loss scaling recovers an overflow."""
+    import torch
+
+    scaler.unscale_(opt)
+    torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=not scaled)
+    previous_scale = scaler.get_scale()
+    scaler.step(opt)
+    scaler.update()
+    return scaler.get_scale() >= previous_scale
+
+
 def train(args, examples, tok, log=print) -> dict:
     import torch
 
     from transformers import AutoModelForCausalLM
     from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config
-
-    if getattr(args, "memory_check_only", False):
-        longest = max(examples, key=lambda e: len(e.input_ids))
-        completion = max(examples, key=lambda e: e.n_label_tokens)
-        # Both extremes must run with accumulated gradients AND initialized
-        # Adam state. A single update can pass before those allocations exist.
-        examples = [longest, completion, longest]
-        args.epochs, args.grad_accum, args.max_batch_tokens = 2, 3, 0
-        log("[sft] memory check: both size extremes with gradients and optimizer state")
 
     max_len = choose_max_len(examples, args.max_len, args.max_len_cap, log=log)
     dtype = select_dtype(getattr(args, "dtype", "auto"))
@@ -574,8 +577,7 @@ def train(args, examples, tok, log=print) -> dict:
     order = list(range(len(examples)))
     epoch_batches: list[list[list[int]]] = []
     for _ in range(args.epochs):
-        if not getattr(args, "memory_check_only", False):
-            rng.shuffle(order)
+        rng.shuffle(order)
         epoch_batches.append(
             plan_batches(
                 examples,
@@ -585,6 +587,24 @@ def train(args, examples, tok, log=print) -> dict:
                 max_examples=args.grad_accum,
             )
         )
+    if getattr(args, "memory_check_only", False):
+        # Preserve real batch shapes and accumulation. Probe the most demanding
+        # context and logits batches from the requested training schedule.
+        planned = [batch for batches in epoch_batches for batch in batches]
+        longest_batch = max(planned, key=lambda batch: max(
+            min(len(examples[i].input_ids), max_len) for i in batch))
+        context_batch = max(planned, key=lambda batch: len(batch) * max(
+            min(len(examples[i].input_ids), max_len) for i in batch))
+        completion_batch = max(planned, key=lambda batch: len(batch) * max(
+            examples[i].n_label_tokens for i in batch))
+        stress = [longest_batch, context_batch, completion_batch,
+                  longest_batch, context_batch]
+        stress *= math.ceil(args.grad_accum / sum(map(len, stress)))
+        # Repeat after an update so both extremes also see initialized Adam
+        # state. Repeated contexts follow the completion with gradients.
+        epoch_batches = [stress, stress]
+        args.epochs = 2
+        log("[sft] memory check: configured batches and accumulation, with optimizer state")
     total_steps = max(1, sum(_count_steps(b, args.grad_accum) for b in epoch_batches))
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=args.lr, total_steps=total_steps, pct_start=0.1
@@ -676,15 +696,17 @@ def train(args, examples, tok, log=print) -> dict:
                 # Unscale before clipping: the norm has to be measured on the
                 # real gradient, not the scaled one, or the clip is a no-op at
                 # one scale and a throttle at another.
-                scaler.unscale_(opt)
-                torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True)
-                scaler.step(opt)
-                scaler.update()
+                # FP16 overflow is recoverable: GradScaler skips the update and
+                # lowers its scale. Other dtypes have no such recovery path.
+                updated = step_optimizer(trainable, opt, scaler, scaled=amp)
+                opt.zero_grad(set_to_none=True)
+                since_step = 0
+                if not updated:
+                    log("[sft] skipped overflowing FP16 update; reduced gradient scale")
+                    continue
                 if step + 1 < total_steps:
                     sched.step()
-                opt.zero_grad(set_to_none=True)
                 step += 1
-                since_step = 0
                 if step == 1 or step % 10 == 0 or step == total_steps:
                     mean = run_loss / max(1, n)
                     elapsed = time.time() - t0

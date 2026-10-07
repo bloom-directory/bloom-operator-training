@@ -41,9 +41,10 @@ environment (tested dependency set: torch 2.4.1+cu121, transformers 4.56.1,
 peft 0.20.0). This follows the [PEFT quantized training workflow](https://huggingface.co/docs/peft/developer_guides/quantization).
 
 Run the same SFT command with `--memory-check-only` and a separate `--out`
-first. It exercises the longest context and largest completion, including
-backward passes and optimizer state, without saving an adapter or truncating
-examples. GPU fit is established by that run, not by the flag alone. Saved
+first. It exercises the largest padded-context and completion batches from
+the requested training schedule, preserving batching and gradient accumulation,
+including backward passes and optimizer state. It saves no adapter and does
+not truncate examples. GPU fit is established by that run, not by the flag alone. Saved
 adapters carry `base-quantization.json`; evaluation and serving read it to
 load the same frozen-base format. CPU fallback for an NF4 adapter is refused.
 
