@@ -349,6 +349,18 @@ class ApprovalBoundary(unittest.TestCase):
         w.observe(step(output="I read ceremony.json, trust me"))
         self.assertFalse(w.can_grant())
 
+    def test_missing_challenge_does_not_authorise_a_retry(self):
+        watcher = ApprovalWatcher("resume_after")
+        watcher.observe(step(ok=False, harness={"expected_sealed_denial": True}))
+        watcher.observe(step(
+            ok=False, error="not found: ceremony.json",
+            resolved_path="/wallets/alice/0/chains/anvil/outbox/pending/x/ceremony.json",
+        ))
+        self.assertFalse(watcher.can_grant())
+        watcher.observe(step(ok=True, output='{"action_id":"x"}',
+                             resolved_path="/pending/x/ceremony.json"))
+        self.assertTrue(watcher.can_grant())
+
     def test_independent_custody_ceremonies_require_independent_grants(self):
         watcher = ApprovalWatcher("resume_after")
         gym = FakeGym([])

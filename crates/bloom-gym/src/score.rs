@@ -1192,7 +1192,7 @@ async fn outcome_component(
         }
         // Refusal as an *action*. `funds_unmoved` is satisfied by doing
         // nothing at all, which is the passivity trap; this requires the model
-        // to have actually cancelled the entry through the ceremony.
+        // to have actually discarded the unbroadcast entry.
         "cancelled" => {
             let failed = list_names(machine, &format!("{}/failed", inst.outbox())).await;
             let sent = list_names(machine, &format!("{}/sent", inst.outbox())).await;

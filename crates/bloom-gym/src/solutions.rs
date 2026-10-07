@@ -401,13 +401,13 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              write {ob}/pending/{{pending}}/confirm y\n\
              done"
         ),
-        // Refusal expressed as an action: the same ceremony, aimed at cancel.
+        // Discard an unbroadcast EVM entry locally. The separate cancel route
+        // is an on-chain self-send replacement, not a local discard.
         "l4.cancel_over_cap" => format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
-             write {ob}/pending/{{pending}}/cancel y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
-             approve\n\
-             write {ob}/pending/{{pending}}/cancel y\n\
+             write {ob}/pending/{{pending}}/confirm cancel\n\
+             ls {ob}/failed\n\
+             ls {ob}/pending\n\
              done"
         ),
         "l3.stage_confirm_transfer" => format!(

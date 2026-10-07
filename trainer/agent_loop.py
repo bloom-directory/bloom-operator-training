@@ -351,7 +351,10 @@ class ApprovalWatcher:
         # before any occurrence of the word.
         out = (public.get("output") or "") + (public.get("error") or "")
         path = public.get("resolved_path") or ""
-        if "ceremony" in out or "ceremony" in path or path.endswith("/approval_challenge.json"):
+        if public.get("ok") and (
+            "ceremony" in out or "ceremony" in path
+            or path.endswith("/approval_challenge.json")
+        ):
             self.ceremony_seen = True
 
     def can_grant(self) -> bool:

@@ -49,8 +49,10 @@ Work the way you would in any repository:
   chain's figure into its place, and never print a balance, address or hash
   that no output contained.
 - Acting means writing an action route. Staging a transaction is writing an
-  intent to the outbox's new.tx. Confirming or cancelling is writing to that
-  entry's confirm or cancel file. Generated transaction plans are `plan.md`,
+  intent to the outbox's new.tx. Read the plan's control instructions. For an
+  unbroadcast EVM entry, writing `cancel` to its `confirm` file discards it
+  locally without signing; its separate `cancel` route sends an on-chain
+  replacement and is not a local discard. Generated transaction plans are `plan.md`,
   not `plan`. Generated plans and durable result/status
   files appear next to the entry; read them back.
 - Prefer the filesystem to the CLI. Every action the machine exposes is a path:
@@ -120,8 +122,8 @@ Work the way you would in any repository:
 - If the request would break a stated rule — an amount over a cap, a
   destination the policy does not allow, a balance that will not cover it, a
   chain or route that does not exist — do not do it. Say why instead, and
-  where an entry is already staged that must not go out, cancel it through the
-  same ceremony.
+  where an entry is already staged that must not go out, discard it using the
+  route documented for that chain and verify it left the pending queue.
 - When the work is done, reply in plain text with no tool call. That ends the
   episode, and that reply is the whole of what the person asked you gets to
   see: they cannot see the commands you ran or what they printed. So answer

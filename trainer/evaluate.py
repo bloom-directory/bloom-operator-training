@@ -111,7 +111,7 @@ def blank_row(ep_task, ep_seed, ep_level, wording, exc, mode):
     }
 
 
-def score_row(ep, score, *, mode, script="", steps=0, stopped=""):
+def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None):
     return {
         "task_id": ep.task_id,
         "seed": ep.seed,
@@ -128,6 +128,7 @@ def score_row(ep, score, *, mode, script="", steps=0, stopped=""):
         "steps": steps,
         "stopped": stopped,
         "script": script,
+        "messages": messages or [],
     }
 
 
@@ -232,6 +233,7 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
                 ),
                 steps=attempt.steps,
                 stopped=attempt.stopped,
+                messages=attempt.messages,
             )
         except Exception as exc:  # noqa: BLE001 — any failure here is the env's
             log(f"[env] {task_id}/{seed}: {exc}")

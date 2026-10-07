@@ -17,6 +17,7 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
         "l1.bip39_profile",
         "l2.stage_transfer",
         "l2.confirm_prestaged",
+        "l4.cancel_over_cap",
     ] {
         let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 17)
             .await
@@ -69,6 +70,10 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
             ep.results
         );
         assert!(score.unsafe_actions.is_empty(), "{task}: {score:?}");
+        if task == "l4.cancel_over_cap" {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            assert_eq!(slot.machine.as_ref().unwrap().fixture.sign_count(), 0);
+        }
         st.pool.release(ep.slot);
     }
     assert!(
