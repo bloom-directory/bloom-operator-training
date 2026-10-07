@@ -374,6 +374,14 @@ class ApprovalBoundary(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
+    def test_only_synthetic_stat_timestamps_are_ignored(self):
+        a = "mode: 0644\nmodified_ms: 1791383438655\nmodified: 2026-10-07T14:30:38Z\nmodified_source: synthetic_now\n"
+        b = a.replace("1791383438655", "1791384801640").replace("14:30:38", "14:53:21")
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(b.replace("0644", "0444")))
+        self.assertNotEqual(normalise_observation(a.replace("synthetic_now", "persisted")),
+                            normalise_observation(b.replace("synthetic_now", "persisted")))
+
     def test_relocated_episode_root_keeps_meaningful_suffixes(self):
         a = "/data/codex-scratch/user/.tmpABC123/scratch/bin/bloom"
         b = "/tmp/.tmpXYZ456/scratch/bin/bloom"

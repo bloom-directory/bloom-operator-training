@@ -394,6 +394,13 @@ _RUNTIME_IDS = (
     # Bloom data remain strict.
     ("stat-device", re.compile(r"(?m)^Device: [^\t\n]+")),
     ("stat-time", re.compile(r"(?m)^(?:Access|Modify|Change): \d{4}-[^\n]+$")),
+    # Production CLI stat reports a fresh clock value for synthetic entries.
+    # Only mask it when the accompanying source explicitly says synthetic_now;
+    # durable modification times and all permissions/sizes remain significant.
+    ("synthetic-stat-time", re.compile(
+        r"(?m)^modified_ms: \d+\nmodified: \d{4}-[^\n]+\n"
+        r"(?=modified_source: synthetic_now(?:\n|$))"
+    )),
     # Solana outbox entries use a fresh 128-bit nonce rather than the EVM
     # counter-shaped id. It has the explicit `sol-` namespace, so masking it
     # cannot hide an address, amount, signature, or transaction hash.
