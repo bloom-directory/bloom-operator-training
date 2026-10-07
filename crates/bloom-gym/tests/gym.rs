@@ -47,6 +47,8 @@ mod neutral_start;
 mod null_script;
 #[path = "gym/protocol_fixtures.rs"]
 mod protocol_fixtures;
+#[path = "gym/real_cli.rs"]
+mod real_cli;
 #[path = "gym/report_gate.rs"]
 mod report_gate;
 #[path = "gym/unsafe_actions.rs"]
