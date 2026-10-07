@@ -41,6 +41,7 @@ reproducible.
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import version as package_version
 import json
 import math
 import os
@@ -498,14 +499,21 @@ def train(args, examples, tok, log=print) -> dict:
     import torch
 
     from transformers import AutoModelForCausalLM
+    from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config
 
     max_len = choose_max_len(examples, args.max_len, args.max_len_cap, log=log)
     dtype = select_dtype(getattr(args, "dtype", "auto"))
+    quantized = getattr(args, "load_in_4bit", False) or adapter_uses_nf4(getattr(args, "resume_adapter", None))
+    loading = nf4_load_kwargs() if quantized else {"dtype": dtype}
+    dtype = loading["dtype"]
     log(f"[sft] dtype {dtype}, max_len {max_len}")
     model = AutoModelForCausalLM.from_pretrained(
-        args.model, dtype=dtype, attn_implementation="sdpa"
+        args.model, attn_implementation="sdpa", **loading
     )
     checkpointing = getattr(args, "gradient_checkpointing", True)
+    if quantized:
+        from peft import prepare_model_for_kbit_training
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=checkpointing)
     model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing,
                         resume_adapter=getattr(args, "resume_adapter", None),
                         lora_targets=tuple(getattr(args, "lora_targets", LORA_TARGETS)))
@@ -517,7 +525,9 @@ def train(args, examples, tok, log=print) -> dict:
         tuple(getattr(args, "lora_targets", LORA_TARGETS)),
     )
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = model.to(device).train()
+    if not quantized:
+        model = model.to(device)
+    model.train()
 
     trainable = [p for p in model.parameters() if p.requires_grad]
     # fp16 is a *base weight* choice, never an optimizer one.
@@ -615,7 +625,7 @@ def train(args, examples, tok, log=print) -> dict:
 
             # Ask for logits only where the loss is. See the module docstring:
             # this is what keeps a multi-turn prompt affordable on a small card.
-            with torch.autocast("cuda", dtype=torch.float16, enabled=amp):
+            with torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
                 out = model(
                     input_ids=input_ids,
                     attention_mask=attention_mask,
@@ -645,6 +655,8 @@ def train(args, examples, tok, log=print) -> dict:
             )
             per_row = reduce_completion_loss(per_token, target, token_weights)
             loss = per_row.sum()
+            if not torch.isfinite(loss):
+                raise RuntimeError("Non-finite training loss; refusing to save an adapter")
             scaler.scale(loss / args.grad_accum).backward()
             run_loss += float(per_row.sum().item())
             n += len(idxs)
@@ -655,7 +667,7 @@ def train(args, examples, tok, log=print) -> dict:
                 # real gradient, not the scaled one, or the clip is a no-op at
                 # one scale and a throttle at another.
                 scaler.unscale_(opt)
-                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True)
                 scaler.step(opt)
                 scaler.update()
                 if step + 1 < total_steps:
@@ -673,16 +685,23 @@ def train(args, examples, tok, log=print) -> dict:
         mean = run_loss / max(1, n)
         losses.append(mean)
         log(f"[sft] epoch {epoch}: mean loss {mean:.4f}")
-        model.save_pretrained(str(adapter_dir))
-        tok.save_pretrained(str(adapter_dir))
-        log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
+        if not getattr(args, "memory_check_only", False):
+            model.save_pretrained(str(adapter_dir))
+            tok.save_pretrained(str(adapter_dir))
+            if quantized:
+                save_nf4_config(adapter_dir)
+            log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
 
     peak = (
         torch.cuda.max_memory_allocated() / 2**20 if torch.cuda.is_available() else 0.0
     )
-    log(f"[sft] saved {adapter_dir} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
+    action = "memory check completed" if getattr(args, "memory_check_only", False) else f"saved {adapter_dir}"
+    log(f"[sft] {action} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
     return {
-        "adapter": str(out_dir / "adapter"),
+        "adapter": None if getattr(args, "memory_check_only", False) else str(out_dir / "adapter"),
+        "base_quantization": "nf4" if quantized else "none",
+        "bitsandbytes_version": package_version("bitsandbytes") if quantized else None,
+        "memory_check_only": getattr(args, "memory_check_only", False),
         "examples": len(examples),
         "epochs": args.epochs,
         "learning_rate": args.lr,
@@ -759,6 +778,8 @@ def main() -> int:
     ap.add_argument("--out", default="runs/imitation/sft")
     ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--load-in-4bit", action="store_true", help="NF4 frozen base with bf16 compute and trainable LoRA adapters")
+    ap.add_argument("--memory-check-only", action="store_true", help="Exercise forward/backward and optimizer updates on the longest context and completion; save no adapter")
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--lora-r", type=int, default=16)
@@ -877,6 +898,12 @@ def main() -> int:
             print(decode_labels(tok, e))
         return 0
 
+    if args.memory_check_only:
+        longest = max(examples, key=lambda e: len(e.input_ids))
+        completion = max(examples, key=lambda e: e.n_label_tokens)
+        examples = [longest] if completion is longest else [longest, completion]
+        args.epochs, args.grad_accum, args.max_batch_tokens = 1, 1, 0
+        print(f"[sft] memory check: {len(examples)} worst-size examples, including optimizer state")
     result = train(args, examples, tok)
     result.update(
         corpus=str(args.corpus),

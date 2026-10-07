@@ -47,12 +47,15 @@ from report import summarize  # noqa: E402
 
 
 def load_policy(model_id: str, adapter: str | None, fp32: bool = False):
+    from quantization import adapter_uses_nf4, nf4_load_kwargs
+    quantized = adapter_uses_nf4(adapter)
+    loading = nf4_load_kwargs() if quantized else {"dtype": torch.float32 if fp32 else torch.float16}
     tok = AutoTokenizer.from_pretrained(model_id)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
-        dtype=torch.float32 if fp32 else torch.float16,
+        **loading,
         attn_implementation="sdpa",   # Turing (sm_75): no FlashAttention-2
     )
     if adapter:
@@ -63,7 +66,9 @@ def load_policy(model_id: str, adapter: str | None, fp32: bool = False):
         # grid and degrades every generation. Serving must load weights the
         # same way serving does, or the number is about different weights.
         model = PeftModel.from_pretrained(model, adapter, autocast_adapter_dtype=False)
-    return tok, model.cuda().eval()
+    if not quantized:
+        model = model.cuda()
+    return tok, model.eval()
 
 
 @torch.no_grad()

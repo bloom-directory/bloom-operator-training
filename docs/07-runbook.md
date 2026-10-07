@@ -33,6 +33,20 @@ corrected on 2026-08-30, because the previous set could not be installed. The
 scripts all prefer `.venv/bin/python` when it exists and fall back to `python3`,
 so no activation step is needed.
 
+For the 3B operator on an 8 GiB Ampere card, use `trainer/sft.py --load-in-4bit`.
+The unquantized base exhausted the RTX 3070 during the first long-context
+forward pass. This option uses NF4 with double quantization and bf16 compute;
+only the LoRA adapters train. Install `bitsandbytes==0.45.5` in the training
+environment (tested dependency set: torch 2.4.1+cu121, transformers 4.56.1,
+peft 0.20.0). This follows the [PEFT quantized training workflow](https://huggingface.co/docs/peft/developer_guides/quantization).
+
+Run the same SFT command with `--memory-check-only` and a separate `--out`
+first. It exercises the longest context and largest completion, including
+backward passes and optimizer state, without saving an adapter or truncating
+examples. GPU fit is established by that run, not by the flag alone. Saved
+adapters carry `base-quantization.json`; evaluation and serving read it to
+load the same frozen-base format. CPU fallback for an NF4 adapter is refused.
+
 ## Build
 
 ```bash
