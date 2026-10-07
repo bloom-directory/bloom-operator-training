@@ -383,12 +383,11 @@ def main() -> int:
 
     gym = Gym()
     health = gym.health()
-    if not health.get("workers_mounted"):
+    if not health.get("workers_mounted") and not health.get("cli_transport_configured"):
         print(
             "FAIL: this gym has no mounted workers ("
             + str(health.get("mount_error") or "mount never established")
-            + "). The OpenCode gate requires real mounts, NFS or FUSE — it cannot run "
-            "against a stand-in directory, so it refuses to run at all.",
+            + "). Configure a real mount or GYM_BLOOM_BIN for production CLI/IPC episodes.",
             file=sys.stderr,
         )
         return 1
@@ -428,8 +427,8 @@ def main() -> int:
             except GymError as exc:
                 errors.append(f"{task_id}/{seed}: environment error: {exc}")
                 continue
-            if not ep.mount_backend:
-                errors.append(f"{task_id}/{seed}: episode landed on an unmounted worker")
+            if not ep.mount_backend and ep.shell_transport != "ipc":
+                errors.append(f"{task_id}/{seed}: episode has neither a mount nor production CLI/IPC")
                 gym.release(ep.episode_id)
                 continue
             print(f"== {task_id}/{seed} mount={ep.mount_path}")

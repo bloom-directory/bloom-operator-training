@@ -93,6 +93,7 @@ struct Health {
     /// last mount failure seen. A host that cannot mount reports 0 here and
     /// the reason — the mounted lane refuses to run rather than fake itself.
     workers_mounted: usize,
+    cli_transport_configured: bool,
     mount_error: Option<String>,
     opencode_version: &'static str,
 }
@@ -112,6 +113,7 @@ async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
         episode_ttl_s: crate::episode::EPISODE_TTL.as_secs(),
         episode_max_lifetime_s: crate::episode::EPISODE_MAX_LIFETIME.as_secs(),
         workers_mounted: st.pool.mounted_count(),
+        cli_transport_configured: std::env::var_os("GYM_BLOOM_BIN").is_some(),
         mount_error: st.pool.last_mount_error(),
         opencode_version: crate::shell::OPENCODE_VERSION,
     })
@@ -176,6 +178,7 @@ struct EpisodeView {
     /// `"nfs"` or `"fuse"` when the mount is real; `None` when this host can
     /// do neither. The shell endpoint refuses `None` loudly.
     mount_backend: Option<&'static str>,
+    shell_transport: &'static str,
     /// The human-approval boundary this task sits on. Harness metadata for
     /// the collector; the model learns the boundary from the instruction
     /// wording and the mounted files, not from this field.
@@ -221,6 +224,13 @@ async fn create_episode(
             start: ep.inst.start.as_str(),
             mount_path: Some(launch_dir.to_string_lossy().into_owned()),
             mount_backend: slot.mount_backend(),
+            shell_transport: if slot.cli_transport.is_some() {
+                "ipc"
+            } else if slot.mount_backend().is_some() {
+                "mount"
+            } else {
+                "unavailable"
+            },
             approval_flow: ep.inst.approval_flow.as_str(),
         }
     };

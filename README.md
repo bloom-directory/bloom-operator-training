@@ -7,8 +7,15 @@ Bloom machine through its VFS.
 OpenCode's `bash` tool runs `bloom vfs` commands from an ordinary scratch
 directory, with state-verified teacher turns and prompt-masked SFT plus
 on-policy correction. Tasks default to `start = "neutral"`.
-The CLI shim still uses a private NFS/FUSE worker mount internally; shell
-collection requires a mount-capable host. The model never creates a mount.
+By default, the CLI shim uses a private NFS/FUSE worker mount internally.
+The model never creates a mount. Alternatively, set `GYM_BLOOM_BIN` to an
+absolute path to the production Bloom 0.3.1 CLI built from the pinned Bloom
+revision. Each episode then uses the real VFS over Bloom IPC with its own
+socket and home; no mount is needed. Endpoint overrides are rejected.
+The transport implementation and CLI binary digest enter the corpus contract,
+so these trajectories cannot silently mix with the mount-backed wrapper's
+data. Wallet custody still uses the offline Broker fixture, with approval
+supplied only by the harness.
 `bloom_vfs` remains the internal `/step` representation for calibration.
 `PLAN.md` and docs 11/13 retain historical design and gate context; GRPO is
 dormant and is not part of the current training path.
@@ -76,6 +83,13 @@ bloom-grpo-gym/
 ```
 
 ## Building
+
+With the pinned CLI available, verify the IPC transport explicitly:
+
+```sh
+GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom cargo test -p bloom-gym --test gym real_cli:: -- --ignored
+GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom cargo test -p bloom-gym --test gym neutral_start::
+```
 
 The gym consumes Bloom as **git dependencies pinned to a single commit**, so a
 fresh clone builds anywhere:

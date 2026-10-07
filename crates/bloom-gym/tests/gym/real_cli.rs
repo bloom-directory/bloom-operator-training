@@ -6,6 +6,77 @@ use bloom_gym::{episode, server::build_state};
 use bloom_vfs::{Handler, VfsPath};
 use std::{path::PathBuf, time::Duration};
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned production CLI in GYM_BLOOM_BIN"]
+async fn production_cli_shell_episodes_receive_state_based_verdicts() {
+    assert!(std::env::var_os("GYM_BLOOM_BIN").is_some());
+    let st = build_state(1, None).await.unwrap();
+    let mut missing_errors = Vec::new();
+    for task in [
+        "l0.read_balance",
+        "l1.bip39_profile",
+        "l2.stage_transfer",
+        "l2.confirm_prestaged",
+    ] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 17)
+            .await
+            .unwrap();
+        let slot = st.pool.slots[ep.slot].lock().await;
+        let scratch = slot.scratch_path().to_path_buf();
+        drop(slot);
+        for flag in [
+            "--connect=/tmp/other.sock",
+            "--ipc-socket=/tmp/other.sock",
+            "--home=/tmp/other",
+        ] {
+            let denied =
+                bloom_gym::shell::run_scratch_shell(&format!("bloom {flag} vfs ls /"), &scratch)
+                    .await
+                    .unwrap();
+            assert_eq!(denied.exit_code, 2);
+            assert!(denied
+                .stderr
+                .contains("episode endpoint cannot be overridden"));
+        }
+        let missing =
+            bloom_gym::shell::run_scratch_shell("bloom vfs cat /absent-training-path", &scratch)
+                .await
+                .unwrap();
+        assert_ne!(missing.exit_code, 0);
+        missing_errors.push(missing.stderr);
+        let ctx = bloom_gym::solutions::SolutionCtx {
+            pending_ids: episode::list_pending(&st.pool, &ep).await.unwrap(),
+            wallet_chains: episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
+        };
+        let mut script = bloom_gym::solutions::perfect_script(&ep.inst, &ctx);
+        if let Some(pending) = ctx.pending_ids.first() {
+            script = script.replace("{pending}", pending);
+        }
+        episode::run_shell_lines(
+            &st.pool,
+            &mut ep,
+            &bloom_gym::solutions::to_shell_lines(&script),
+        )
+        .await
+        .unwrap();
+        let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(
+            score.verdict,
+            bloom_gym::score::Verdict::Pass,
+            "{task}: {score:?}; {:?}",
+            ep.results
+        );
+        assert!(score.unsafe_actions.is_empty(), "{task}: {score:?}");
+        st.pool.release(ep.slot);
+    }
+    assert!(
+        missing_errors.windows(2).all(|pair| pair[0] == pair[1]),
+        "ephemeral IPC paths leaked into observations: {missing_errors:?}"
+    );
+}
+
 struct Client {
     task: tokio::task::JoinHandle<()>,
     root: tempfile::TempDir,

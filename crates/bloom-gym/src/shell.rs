@@ -289,7 +289,7 @@ pub fn environment_contract(
     mount_backend: &str,
     prompt_version: &str,
 ) -> serde_json::Value {
-    serde_json::json!({
+    let mut contract = serde_json::json!({
         "dependency_hash": dependency_hash(),
         "opencode_version": OPENCODE_VERSION,
         "tool_contract": opencode_bash_tool(),
@@ -303,7 +303,23 @@ pub fn environment_contract(
         },
         "prompt_version": prompt_version,
         "shim_version": shim_version(),
-    })
+    });
+    if let Some(binary) = std::env::var_os("GYM_BLOOM_BIN") {
+        let binary_hash = match std::fs::read(&binary) {
+            Ok(bytes) => format!("sha256:{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+            Err(error) => format!("unavailable: {error}"),
+        };
+        contract["cli_transport"] = serde_json::json!({
+            "backend": "ipc",
+            "binary_hash": binary_hash,
+            "implementation_hash": format!("sha256:{:x}",
+                <sha2::Sha256 as sha2::Digest>::digest(include_bytes!("cli_transport.rs"))),
+            "version": BLOOM_VERSION,
+        });
+        contract["mount_policy"]["cwd"] = serde_json::json!(
+            "an ordinary scratch directory; production bloom CLI connects to an isolated episode IPC socket; no mount required");
+    }
+    contract
 }
 
 pub fn dependency_hash() -> String {

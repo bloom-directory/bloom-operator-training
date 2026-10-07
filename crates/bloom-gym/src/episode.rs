@@ -431,20 +431,28 @@ async fn arrange(
     crate::shell::write_bloom_shim(&scratch, slot.mount_path())
         .map_err(|e| anyhow!("write bloom shim: {e}"))?;
     machine.wallet_cli.write_bridge(&scratch)?;
-    if inst.start.is_bootstrap() {
-        let observation = scratch_listing(&scratch);
-        return Ok((pre, inst.instruction.clone(), observation));
+    let observation = if inst.start.is_bootstrap() {
+        scratch_listing(&scratch)
+    } else {
+        render(
+            machine.vfs(),
+            &inst.observation_root,
+            &ObsOptions {
+                depth: inst.def.observation_depth,
+                ..Default::default()
+            },
+        )
+        .await
+    };
+    if let Some(binary) = std::env::var_os("GYM_BLOOM_BIN") {
+        let transport = crate::cli_transport::CliTransport::start(
+            machine,
+            &scratch,
+            std::path::Path::new(&binary),
+        )
+        .await?;
+        slot.cli_transport = Some(transport);
     }
-
-    let observation = render(
-        machine.vfs(),
-        &inst.observation_root,
-        &ObsOptions {
-            depth: inst.def.observation_depth,
-            ..Default::default()
-        },
-    )
-    .await;
     Ok((pre, inst.instruction.clone(), observation))
 }
 
@@ -961,7 +969,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     }
     let slot = pool.slots[ep.slot].lock().await;
     let mount_path = slot.mount_path().to_path_buf();
-    if slot.mount_backend().is_none() {
+    if slot.mount_backend().is_none() && slot.cli_transport.is_none() {
         let why = slot
             .mount_failure()
             .unwrap_or("mount was never established");

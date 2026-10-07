@@ -100,8 +100,8 @@ start_server() {
 # Pre-flight one server so that is discovered in seconds, not an hour in.
 if [[ "$MODE" == "agent" ]]; then
     start_server
-    if ! curl -sf "$GYM_URL/healthz" | "$PY" -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("workers_mounted") else 1)'; then
-        echo "MODE=agent needs mounted workers (docs/13, contract 2); this host can mount neither by NFS nor by FUSE" >&2
+    if ! curl -sf "$GYM_URL/healthz" | "$PY" -c 'import json,sys; h=json.load(sys.stdin); sys.exit(0 if h.get("workers_mounted") or h.get("cli_transport_configured") else 1)'; then
+        echo "MODE=agent needs mounted workers or GYM_BLOOM_BIN pointing to the pinned production CLI" >&2
         stop_server
         exit 1
     fi
