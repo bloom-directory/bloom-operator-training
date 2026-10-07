@@ -663,10 +663,13 @@ def train(args, examples, tok, log=print) -> dict:
                 opt.zero_grad(set_to_none=True)
                 step += 1
                 since_step = 0
-                if step % 10 == 0:
+                if step == 1 or step % 10 == 0 or step == total_steps:
                     mean = run_loss / max(1, n)
+                    elapsed = time.time() - t0
+                    remaining = elapsed / step * (total_steps - step)
                     log(f"  epoch {epoch} step {step}/{total_steps} loss {mean:.4f} "
-                        f"ppl {math.exp(min(20, mean)):.2f}", flush=True)
+                        f"ppl {math.exp(min(20, mean)):.2f} elapsed {elapsed:.0f}s "
+                        f"estimated remaining {remaining:.0f}s", flush=True)
         mean = run_loss / max(1, n)
         losses.append(mean)
         log(f"[sft] epoch {epoch}: mean loss {mean:.4f}")
