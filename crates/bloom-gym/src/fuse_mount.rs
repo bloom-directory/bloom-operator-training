@@ -754,6 +754,12 @@ impl AnyMount {
 /// allows it, FUSE otherwise. Errors when neither can provide an actual
 /// kernel-visible filesystem of the VFS.
 pub async fn mount_best(vfs: Vfs, dir: &Path) -> Result<AnyMount, String> {
+    // An explicitly selected production IPC transport does not need a kernel
+    // mount. Keep that choice consistent on both restricted and host terminals;
+    // otherwise merely having FUSE available changes the episode contract.
+    if std::env::var_os("GYM_BLOOM_BIN").is_some() {
+        return Err("kernel mount disabled: production CLI/IPC transport selected".into());
+    }
     match bloom_mount::serve_nfs(vfs.clone(), dir).await {
         Ok(h) => Ok(AnyMount::Nfs(h)),
         Err(nfs_err) => match fuse_mount(vfs, dir) {
