@@ -387,7 +387,7 @@ _RUNTIME_IDS = (
     # The confined shell lives under a fresh tempfile on every episode.  Keep
     # the meaningful suffix (`scratch/bin/bloom` or the VFS path below
     # `bloom/`) comparable while discarding only that random root.
-    ("episode-root", re.compile(r"/tmp/\.tmp[A-Za-z0-9]+(?=/(?:scratch|bloom)(?:/|$))")),
+    ("episode-root", re.compile(r"/(?:[^/\s\"'<>]+/)*\.tmp[A-Za-z0-9]+(?=/(?:scratch|bloom)(?:/|$))")),
     # GNU stat reports mount/device allocation and wall-clock inode times.
     # Neither is part of the VFS contract, and both change on a clean replay.
     # Anchor these to stat's exact line format so ordinary numbers and dates in

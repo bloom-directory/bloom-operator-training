@@ -374,6 +374,15 @@ class ApprovalBoundary(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
+    def test_relocated_episode_root_keeps_meaningful_suffixes(self):
+        a = "/data/codex-scratch/user/.tmpABC123/scratch/bin/bloom"
+        b = "/tmp/.tmpXYZ456/scratch/bin/bloom"
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(
+            "/tmp/.tmpXYZ456/scratch/bin/other"))
+        wallet_path = "/wallets/alice/0/chains/anvil/balance"
+        self.assertEqual(normalise_observation(wallet_path), wallet_path)
+
     def recorded(self):
         """A two-turn prefix: list the pending dir, then read that entry."""
         return [
