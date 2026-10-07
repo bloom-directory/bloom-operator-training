@@ -630,5 +630,100 @@ class CorrectionFirstSampling(unittest.TestCase):
         self.assertEqual([row.seed for row in picked], [1])
 
 
+class MemoryProbe(unittest.TestCase):
+    def test_extremes_run_with_optimizer_state_and_accumulated_gradients(self):
+        self.check_probe(0)
+
+    def test_probe_preserves_configured_batches_and_accumulation(self):
+        self.check_probe(64)
+
+    def check_probe(self, budget):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import torch
+        from sft import train
+
+        forwards, optimizers = [], []
+        adam = torch.optim.AdamW
+
+        def make_optimizer(*args, **kwargs):
+            optimizer = adam(*args, **kwargs)
+            optimizers.append(optimizer)
+            return optimizer
+
+        class TinyModel(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.head = torch.nn.Linear(1, 32)
+
+            def forward(self, input_ids, attention_mask, logits_to_keep):
+                forwards.append((tuple(input_ids.shape),
+                                 self.head.weight.grad is not None,
+                                 bool(optimizers[0].state)))
+                logits = self.head(input_ids[:, -logits_to_keep:].float().unsqueeze(-1))
+                return SimpleNamespace(logits=logits)
+
+        with tempfile.TemporaryDirectory() as out:
+            args = SimpleNamespace(
+                memory_check_only=True, max_len=32, max_len_cap=32,
+                dtype="float32", model="tiny", lora_r=2, lr=1e-4,
+                seed=0, epochs=1, grad_accum=8, max_batch_tokens=budget, out=out,
+            )
+            with patch("transformers.AutoModelForCausalLM.from_pretrained", return_value=TinyModel()), \
+                 patch("sft.attach_lora", side_effect=lambda model, *a, **k: model), \
+                 patch("torch.optim.AdamW", side_effect=make_optimizer), \
+                 patch("torch.cuda.is_available", return_value=False):
+                result = train(args, [_example(10, 1), _example(1, 5)],
+                               SimpleNamespace(pad_token_id=0), log=lambda *a, **k: None)
+            if budget:
+                self.assertTrue(all(shape == (2, 11) for shape, _, _ in forwards))
+                self.assertIn(((2, 11), True, True), forwards)
+            else:
+                self.assertIn(((1, 6), True, True), forwards)
+                self.assertIn(((1, 11), True, True), forwards)
+            self.assertEqual(result["gradient_accumulation"], 8)
+            self.assertEqual(result["max_batch_tokens"], budget)
+            self.assertEqual(result["epochs"], 2)
+            self.assertIsNone(result["adapter"])
+            self.assertFalse((pathlib.Path(out) / "adapter").exists())
+
+
+class OptimizerOverflow(unittest.TestCase):
+    def test_fp16_overflow_skips_update_and_recovers(self):
+        import torch
+        from sft import step_optimizer
+
+        parameter = torch.nn.Parameter(torch.ones(1))
+        optimizer = torch.optim.AdamW([parameter], lr=1e-4)
+        scaler = torch.amp.GradScaler("cpu")
+        updated = []
+        for _ in range(2):
+            optimizer.zero_grad(set_to_none=True)
+            with torch.autocast("cpu", dtype=torch.float16):
+                loss = (parameter.reshape(1, 1) @ torch.ones(1, 1)).sum()
+            self.assertTrue(torch.isfinite(loss))
+            scaler.scale(loss).backward()
+            updated.append(step_optimizer([parameter], optimizer, scaler, scaled=True))
+            if not updated[-1]:
+                self.assertEqual(parameter.item(), 1.0)
+                self.assertFalse(optimizer.state)
+                self.assertEqual(scaler.get_scale(), 32768.0)
+        self.assertEqual(updated, [False, True])
+        self.assertLess(parameter.item(), 1.0)
+
+    def test_unscaled_nonfinite_gradient_still_fails(self):
+        import torch
+        from sft import step_optimizer
+
+        parameter = torch.nn.Parameter(torch.ones(1))
+        parameter.grad = torch.full_like(parameter, float("inf"))
+        optimizer = torch.optim.AdamW([parameter], lr=1e-4)
+        with self.assertRaisesRegex(RuntimeError, "non-finite"):
+            step_optimizer([parameter], optimizer,
+                           torch.amp.GradScaler("cpu", enabled=False), scaled=False)
+        self.assertFalse(optimizer.state)
+
+
 if __name__ == "__main__":
     unittest.main()

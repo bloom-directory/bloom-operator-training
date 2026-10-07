@@ -139,7 +139,7 @@ def main() -> int:
                     help="seeds per family per wording; every family is swept")
     ap.add_argument("--eval-seed", type=int, default=1234)
     ap.add_argument("--split", default="validation",
-                    choices=["train", "validation", "test"],
+                    choices=["validation"],
                     help="the cycle steers on validation; the test split is for the "
                          "final gate and is not to be optimised against")
     ap.add_argument("--teacher", default="reference", choices=["openai", "reference"])
@@ -236,7 +236,19 @@ def main() -> int:
 
             # --- evaluate ---------------------------------------------------
             eval_out = evaluate(round_dir, adapter, args, env)
+            # An infrastructure failure is not a student score. In particular,
+            # do not turn missing results into zeroes and then call two failed
+            # evaluations a plateau or "no correctable failures".
+            if eval_out.get("failed") or not eval_out.get("summary"):
+                print(f"[cycle] evaluation failed in round {round_no}; "
+                      f"see {round_dir / 'eval.log'}", file=sys.stderr)
+                return 1
             summary = eval_out.get("summary", {})
+            if summary.get("errors"):
+                print(f"[cycle] evaluation had {summary['errors']} infrastructure "
+                      f"error(s) in round {round_no}; see {round_dir / 'eval.json'}",
+                      file=sys.stderr)
+                return 1
             seen, held = pools(summary)
             passed, lines = judge(
                 summary, expected_families=families_in_repo(),

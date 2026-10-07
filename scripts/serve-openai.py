@@ -184,9 +184,12 @@ def build(model_id: str, adapter: str | None):
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     cuda = torch.cuda.is_available()
+    from quantization import adapter_uses_nf4, nf4_load_kwargs
+    quantized = adapter_uses_nf4(adapter)
+    loading = nf4_load_kwargs() if quantized else {"dtype": torch.float16 if cuda else torch.float32}
     model = AutoModelForCausalLM.from_pretrained(
         model_id,
-        dtype=torch.float16 if cuda else torch.float32,
+        **loading,
         attn_implementation="sdpa",
     )
     if adapter:
@@ -197,7 +200,9 @@ def build(model_id: str, adapter: str | None):
         # rounding, and every served generation degrades (measured 2026-09-11:
         # trained `<tool_call>` envelopes serving as bare JSON in garbage).
         model = PeftModel.from_pretrained(model, adapter, autocast_adapter_dtype=False)
-    return tok, model.to("cuda" if cuda else "cpu").eval()
+    if not quantized:
+        model = model.to("cuda" if cuda else "cpu")
+    return tok, model.eval()
 
 
 def load(model_id: str, adapter: str | None) -> None:

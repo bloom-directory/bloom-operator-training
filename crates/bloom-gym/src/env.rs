@@ -158,6 +158,7 @@ impl Machine {
 }
 
 pub struct EnvSlot {
+    pub cli_transport: Option<crate::cli_transport::CliTransport>,
     solana: crate::fixtures::SolanaFixture,
     #[allow(dead_code)]
     anvil: AnvilGuard,
@@ -381,6 +382,7 @@ impl EnvSlot {
         let scratch_dir = home_root.path().join("scratch");
         std::fs::create_dir_all(&scratch_dir)?;
         Ok(Self {
+            cli_transport: None,
             solana: crate::fixtures::SolanaFixture::spawn().await?,
             anvil,
             rpc,
@@ -466,6 +468,7 @@ impl EnvSlot {
         block_time: u64,
     ) -> Result<()> {
         // Drop the old daemon (and its write permit) before touching the home.
+        self.cli_transport = None;
         self.machine = None;
 
         if self.scratch_dir.exists() {

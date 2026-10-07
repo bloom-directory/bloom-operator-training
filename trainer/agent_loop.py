@@ -351,7 +351,10 @@ class ApprovalWatcher:
         # before any occurrence of the word.
         out = (public.get("output") or "") + (public.get("error") or "")
         path = public.get("resolved_path") or ""
-        if "ceremony" in out or "ceremony" in path or path.endswith("/approval_challenge.json"):
+        if public.get("ok") and (
+            "ceremony" in out or "ceremony" in path
+            or path.endswith("/approval_challenge.json")
+        ):
             self.ceremony_seen = True
 
     def can_grant(self) -> bool:
@@ -384,13 +387,20 @@ _RUNTIME_IDS = (
     # The confined shell lives under a fresh tempfile on every episode.  Keep
     # the meaningful suffix (`scratch/bin/bloom` or the VFS path below
     # `bloom/`) comparable while discarding only that random root.
-    ("episode-root", re.compile(r"/tmp/\.tmp[A-Za-z0-9]+(?=/(?:scratch|bloom)(?:/|$))")),
+    ("episode-root", re.compile(r"/(?:[^/\s\"'<>]+/)*\.tmp[A-Za-z0-9]+(?=/(?:scratch|bloom)(?:/|$))")),
     # GNU stat reports mount/device allocation and wall-clock inode times.
     # Neither is part of the VFS contract, and both change on a clean replay.
     # Anchor these to stat's exact line format so ordinary numbers and dates in
     # Bloom data remain strict.
     ("stat-device", re.compile(r"(?m)^Device: [^\t\n]+")),
     ("stat-time", re.compile(r"(?m)^(?:Access|Modify|Change): \d{4}-[^\n]+$")),
+    # Production CLI stat reports a fresh clock value for synthetic entries.
+    # Only mask it when the accompanying source explicitly says synthetic_now;
+    # durable modification times and all permissions/sizes remain significant.
+    ("synthetic-stat-time", re.compile(
+        r"(?m)^modified_ms: \d+\nmodified: \d{4}-[^\n]+\n"
+        r"(?=modified_source: synthetic_now(?:\n|$))"
+    )),
     # Solana outbox entries use a fresh 128-bit nonce rather than the EVM
     # counter-shaped id. It has the explicit `sol-` namespace, so masking it
     # cannot hide an address, amount, signature, or transaction hash.

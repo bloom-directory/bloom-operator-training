@@ -349,6 +349,18 @@ class ApprovalBoundary(unittest.TestCase):
         w.observe(step(output="I read ceremony.json, trust me"))
         self.assertFalse(w.can_grant())
 
+    def test_missing_challenge_does_not_authorise_a_retry(self):
+        watcher = ApprovalWatcher("resume_after")
+        watcher.observe(step(ok=False, harness={"expected_sealed_denial": True}))
+        watcher.observe(step(
+            ok=False, error="not found: ceremony.json",
+            resolved_path="/wallets/alice/0/chains/anvil/outbox/pending/x/ceremony.json",
+        ))
+        self.assertFalse(watcher.can_grant())
+        watcher.observe(step(ok=True, output='{"action_id":"x"}',
+                             resolved_path="/pending/x/ceremony.json"))
+        self.assertTrue(watcher.can_grant())
+
     def test_independent_custody_ceremonies_require_independent_grants(self):
         watcher = ApprovalWatcher("resume_after")
         gym = FakeGym([])
@@ -362,6 +374,23 @@ class ApprovalBoundary(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
+    def test_only_synthetic_stat_timestamps_are_ignored(self):
+        a = "mode: 0644\nmodified_ms: 1791383438655\nmodified: 2026-10-07T14:30:38Z\nmodified_source: synthetic_now\n"
+        b = a.replace("1791383438655", "1791384801640").replace("14:30:38", "14:53:21")
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(b.replace("0644", "0444")))
+        self.assertNotEqual(normalise_observation(a.replace("synthetic_now", "persisted")),
+                            normalise_observation(b.replace("synthetic_now", "persisted")))
+
+    def test_relocated_episode_root_keeps_meaningful_suffixes(self):
+        a = "/data/codex-scratch/user/.tmpABC123/scratch/bin/bloom"
+        b = "/tmp/.tmpXYZ456/scratch/bin/bloom"
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(
+            "/tmp/.tmpXYZ456/scratch/bin/other"))
+        wallet_path = "/wallets/alice/0/chains/anvil/balance"
+        self.assertEqual(normalise_observation(wallet_path), wallet_path)
+
     def recorded(self):
         """A two-turn prefix: list the pending dir, then read that entry."""
         return [

@@ -132,6 +132,7 @@ class Episode:
     #: it is never told the private worker mount path.
     mount_path: str = ""
     mount_backend: str = ""
+    shell_transport: str = ""
     #: Where the human-approval boundary sits for this task. Drives the
     #: collector's approval injection, never a prompt.
     approval_flow: str = "none"
@@ -202,6 +203,7 @@ class Gym:
             wording=d.get("wording", wording),
             mount_path=d.get("mount_path", ""),
             mount_backend=d.get("mount_backend", ""),
+            shell_transport=d.get("shell_transport", ""),
             approval_flow=d.get("approval_flow", "none"),
             mount_root=d.get("mount_root") or "",
             start=d.get("start", "neutral"),

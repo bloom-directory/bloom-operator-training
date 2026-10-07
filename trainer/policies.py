@@ -254,9 +254,12 @@ class StudentPolicy:
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token
         cuda = torch.cuda.is_available()
+        from quantization import adapter_uses_nf4, nf4_load_kwargs
+        quantized = adapter_uses_nf4(adapter)
+        loading = nf4_load_kwargs() if quantized else {"dtype": torch.float16 if cuda else torch.float32}
         model = AutoModelForCausalLM.from_pretrained(
             model_id,
-            dtype=torch.float16 if cuda else torch.float32,
+            **loading,
             # Turing (sm_75) has no FlashAttention-2; SDPA is the portable path
             # and PLAN.md's target card needs it.
             attn_implementation="sdpa",
@@ -275,7 +278,9 @@ class StudentPolicy:
             model = PeftModel.from_pretrained(
                 model, adapter, autocast_adapter_dtype=False
             )
-        model = model.to("cuda" if cuda else "cpu").eval()
+        if not quantized:
+            model = model.to("cuda" if cuda else "cpu")
+        model.eval()
         return StudentPolicy(tok, model, tools, adapter=adapter, **kw)
 
     @property
