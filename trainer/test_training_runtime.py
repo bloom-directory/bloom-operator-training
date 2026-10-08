@@ -79,6 +79,19 @@ class TrainingRuntime(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "disagrees"):
                 load_runtime(directory)
 
+    def test_script_evaluation_uses_the_saved_runtime(self):
+        from evaluate import load_policy
+        with patch("quantization.load_runtime", return_value={"base_dtype": "float32"}), \
+             patch("quantization.load_inference_model") as load, \
+             patch("evaluate.AutoTokenizer.from_pretrained") as tokenizer:
+            tok, model = load_policy("base", "adapter")
+            self.assertIs(model, load.return_value)
+            self.assertIs(tok, tokenizer.return_value)
+            load.assert_called_once_with("base", "adapter")
+            tokenizer.assert_called_once_with("adapter")
+            with self.assertRaisesRegex(ValueError, "cannot be overridden"):
+                load_policy("base", "adapter", fp32=True)
+
     def test_strict_frames_reject_repairs_prose_and_wrong_schema(self):
         call = {"name": "bash", "arguments": {"command": "command -v bloom"}}
         frame = "<tool_call>" + json.dumps(call) + "</tool_call>"
