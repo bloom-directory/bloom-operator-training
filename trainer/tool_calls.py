@@ -33,6 +33,27 @@ def parse_tagged_call(text: str) -> dict | None:
         return None
 
 
+def parse_strict_call(text: str) -> dict | None:
+    """One complete tagged bash call, without prose, extra calls or repairs."""
+    match = re.fullmatch(r"\s*<tool_call>\s*(\{.*\})\s*</tool_call>\s*", text or "", re.S)
+    if not match:
+        return None
+    try:
+        call = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(call, dict) or set(call) != {"name", "arguments"} or call["name"] != "bash":
+        return None
+    arguments = call["arguments"]
+    if (not isinstance(arguments, dict) or not isinstance(arguments.get("command"), str)
+            or set(arguments) - {"command", "timeout", "workdir"}
+            or ("workdir" in arguments and not isinstance(arguments["workdir"], str))
+            or ("timeout" in arguments and (type(arguments["timeout"]) not in {int, float}
+                                            or arguments["timeout"] <= 0))):
+        return None
+    return call
+
+
 _LOOSE_COMMAND = re.compile(
     r"<tool_call>\s*\{.*?\"command\"\s*:\s*\""
     r"(?P<command>.*?)"

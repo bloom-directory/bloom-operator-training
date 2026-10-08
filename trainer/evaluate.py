@@ -47,7 +47,12 @@ from report import summarize  # noqa: E402
 
 
 def load_policy(model_id: str, adapter: str | None, fp32: bool = False):
-    from quantization import adapter_uses_nf4, nf4_load_kwargs
+    from quantization import adapter_uses_nf4, nf4_load_kwargs, load_runtime, load_inference_model
+    if load_runtime(adapter):
+        if fp32:
+            raise ValueError("A saved training runtime cannot be overridden by fp32")
+        tok = AutoTokenizer.from_pretrained(adapter)
+        return tok, load_inference_model(model_id, adapter)
     quantized = adapter_uses_nf4(adapter)
     loading = nf4_load_kwargs() if quantized else {"dtype": torch.float32 if fp32 else torch.float16}
     tok = AutoTokenizer.from_pretrained(model_id)
@@ -84,7 +89,9 @@ def generate(tok, model, prompts, max_new_tokens=256, temperature=0.0, batch_siz
             kwargs.update(do_sample=True, temperature=temperature, top_p=0.95)
         else:
             kwargs.update(do_sample=False)
-        gen = model.generate(**enc, **kwargs)
+        from quantization import inference_context
+        with inference_context(model):
+            gen = model.generate(**enc, **kwargs)
         for j in range(len(chunk)):
             outs.append(
                 tok.decode(gen[j][enc.input_ids.shape[-1] :], skip_special_tokens=True)

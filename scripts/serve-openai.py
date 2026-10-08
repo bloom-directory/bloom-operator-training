@@ -180,29 +180,12 @@ def resolve_model(model: str | None, adapter: str | None) -> str:
 
 def build(model_id: str, adapter: str | None):
     """Load tokenizer + model onto the device. Nothing touches `state`."""
-    tok = AutoTokenizer.from_pretrained(model_id)
+    from quantization import load_runtime
+    tok = AutoTokenizer.from_pretrained(adapter if load_runtime(adapter) else model_id)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    cuda = torch.cuda.is_available()
-    from quantization import adapter_uses_nf4, nf4_load_kwargs
-    quantized = adapter_uses_nf4(adapter)
-    loading = nf4_load_kwargs() if quantized else {"dtype": torch.float16 if cuda else torch.float32}
-    model = AutoModelForCausalLM.from_pretrained(
-        model_id,
-        **loading,
-        attn_implementation="sdpa",
-    )
-    if adapter:
-        from peft import PeftModel
-
-        # Unmerged, for the same reason `policies.StudentPolicy.load` is: a
-        # LoRA merged into an fp16 base loses its small deltas to fp16
-        # rounding, and every served generation degrades (measured 2026-09-11:
-        # trained `<tool_call>` envelopes serving as bare JSON in garbage).
-        model = PeftModel.from_pretrained(model, adapter, autocast_adapter_dtype=False)
-    if not quantized:
-        model = model.to("cuda" if cuda else "cpu")
-    return tok, model.eval()
+    from quantization import load_inference_model
+    return tok, load_inference_model(model_id, adapter)
 
 
 def load(model_id: str, adapter: str | None) -> None:
@@ -212,6 +195,8 @@ def load(model_id: str, adapter: str | None) -> None:
     state["device"] = "cuda" if torch.cuda.is_available() else "cpu"
     state["base_model"] = model_id
     state["adapter"] = adapter
+    from quantization import load_runtime
+    state["strict_frames"] = load_runtime(adapter) is not None
 
 
 # --------------------------------------------------------------------------
@@ -269,6 +254,8 @@ def watch_and_reload(model_id: str, adapter: str | None) -> None:
             continue
         with gen_lock:
             state["tok"], state["model"] = tok, model
+            from quantization import load_runtime
+            state["strict_frames"] = load_runtime(adapter) is not None
             state["fingerprint"] = fp
         loaded = fp
         print(f"[reload] weights swapped in (fingerprint {fp})", flush=True)
@@ -413,7 +400,8 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
         kwargs.update(do_sample=True, temperature=req.temperature, top_p=0.95)
     else:
         kwargs.update(do_sample=False)
-    with gen_lock:
+    from quantization import inference_context
+    with gen_lock, inference_context(model):
         gen = model.generate(**enc, **kwargs)
         # Decode inside the lock and drop both tensors before releasing the
         # cache: `empty_cache()` can only return blocks nothing still refers
@@ -439,7 +427,11 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
 
 def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, list | None]:
     """`(content, tool_calls)` for one raw generation: parse, rewrite, guard."""
-    candidate, call, kind = parse_model_tool_call(out)
+    if state.get("strict_frames"):
+        call = tool_calls.parse_strict_call(out)
+        candidate, call, kind = (tool_calls.guard_call(out, call, "tagged") if call else (out, None, "none"))
+    else:
+        candidate, call, kind = parse_model_tool_call(out)
     envelope_counts[kind] = envelope_counts.get(kind, 0) + 1
     if call is None:
         return candidate, None
@@ -600,7 +592,8 @@ def generate_script(text: str) -> str:
     """Greedy completion capped like evaluation (evaluate.generate, 256)."""
     tok, model = state["tok"], state["model"]
     enc = tok(text, return_tensors="pt").to(state["device"])
-    with gen_lock:
+    from quantization import inference_context
+    with gen_lock, inference_context(model):
         gen = model.generate(
             **enc,
             max_new_tokens=256,

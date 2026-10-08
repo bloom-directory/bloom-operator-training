@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import random
 import subprocess
 import threading
 from dataclasses import asdict, dataclass, field
@@ -643,7 +644,8 @@ class Corpus:
 
     def balanced_sample(self, per_family: int | None = None, floor_families=(),
                         refusal_floor: int = 0,
-                        prefer_corrections: bool = False) -> list[Trajectory]:
+                        prefer_corrections: bool = False,
+                        sampling_seed: int | None = None) -> list[Trajectory]:
         """Sample families evenly, with an optional floor under named families.
 
         Even sampling is the mechanism: every family contributes exactly
@@ -663,7 +665,9 @@ class Corpus:
         deliberate ``per_family`` cap would otherwise select the oldest demos
         and exclude the reason the correction round exists.
 
-        Deterministic: rows retain corpus order within each source class.
+        A sampling seed shuffles within each family before applying the cap.
+        Correction priority, when requested, is preserved after shuffling.
+        Without a seed, legacy callers retain corpus order.
         """
         by_family: dict[str, list[Trajectory]] = {}
         for t in self._rows:
@@ -672,7 +676,11 @@ class Corpus:
             per_family = max((len(v) for v in by_family.values()), default=0)
 
         out: list[Trajectory] = []
+        rng = random.Random(sampling_seed)
         for task_id, rows in sorted(by_family.items()):
+            rows = list(rows)
+            if sampling_seed is not None:
+                rng.shuffle(rows)
             if prefer_corrections:
                 rows = sorted(rows, key=lambda row: row.source != CORRECTION)
             take = per_family
