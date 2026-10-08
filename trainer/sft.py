@@ -41,6 +41,7 @@ reproducible.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from importlib.metadata import version as package_version
 import json
 import math
@@ -540,6 +541,9 @@ def train(args, examples, tok, log=print) -> dict:
     if not quantized:
         model = model.to(device)
     model.train()
+    offload = getattr(args, "offload_activations", False)
+    if offload:
+        log("[sft] saved backward tensors offloaded to CPU; full contexts preserved")
 
     trainable = [p for p in model.parameters() if p.requires_grad]
     # fp16 is a *base weight* choice, never an optimizer one.
@@ -655,40 +659,41 @@ def train(args, examples, tok, log=print) -> dict:
 
             # Ask for logits only where the loss is. See the module docstring:
             # this is what keeps a multi-turn prompt affordable on a small card.
-            with torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
-                out = model(
-                    input_ids=input_ids,
-                    attention_mask=attention_mask,
-                    logits_to_keep=keep + 1,
+            # Keep the context active through checkpoint recomputation in backward.
+            with torch.autograd.graph.save_on_cpu(pin_memory=True) if offload else nullcontext():
+                with torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
+                    out = model(
+                        input_ids=input_ids,
+                        attention_mask=attention_mask,
+                        logits_to_keep=keep + 1,
+                    )
+                logits = out.logits[:, :-1, :].float()
+                # Per-row means preserve one-example/one-vote accumulation.
+                per_token = torch.nn.functional.cross_entropy(
+                    logits.reshape(-1, logits.size(-1)),
+                    target.reshape(-1),
+                    ignore_index=IGNORE,
+                    reduction="none",
+                ).view(len(idxs), keep)
+                token_weights = torch.tensor(
+                    completion_token_weights(
+                        completions,
+                        keep,
+                        [examples[i].is_tool_call for i in idxs],
+                        prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
+                        prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
+                    ),
+                    device=device,
                 )
-            logits = out.logits[:, :-1, :].float()
-            # Per-row mean, then summed — not a single mean over the batch.
-            # A batch-wide mean weights a 60-token ceremony turn sixty times a
-            # 1-token read, which is a different objective from the one every
-            # recorded number was trained under. Summing per-row means keeps
-            # the gradient identical to the one-example-at-a-time loop.
-            per_token = torch.nn.functional.cross_entropy(
-                logits.reshape(-1, logits.size(-1)),
-                target.reshape(-1),
-                ignore_index=IGNORE,
-                reduction="none",
-            ).view(len(idxs), keep)
-            token_weights = torch.tensor(
-                completion_token_weights(
-                    completions,
-                    keep,
-                    [examples[i].is_tool_call for i in idxs],
-                    prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
-                    prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
-                ),
-                device=device,
-            )
-            per_row = reduce_completion_loss(per_token, target, token_weights)
-            loss = per_row.sum()
-            if not torch.isfinite(loss):
-                raise RuntimeError("Non-finite training loss; refusing to save an adapter")
-            scaler.scale(loss / args.grad_accum).backward()
+                per_row = reduce_completion_loss(per_token, target, token_weights)
+                loss = per_row.sum()
+                if not torch.isfinite(loss):
+                    raise RuntimeError("Non-finite training loss; refusing to save an adapter")
+                scaler.scale(loss / args.grad_accum).backward()
             run_loss += float(per_row.sum().item())
+            # Do not keep the previous batch's logits alive during the next forward.
+            del out, logits, per_token, token_weights, per_row, loss
+            del input_ids, attention_mask, target
             n += len(idxs)
             since_step += len(idxs)
 
@@ -748,6 +753,7 @@ def train(args, examples, tok, log=print) -> dict:
         # manifest nobody can argue with later.
         "max_batch_tokens": getattr(args, "max_batch_tokens", 0),
         "gradient_checkpointing": checkpointing,
+        "offload_activations": offload,
         "micro_batches_per_epoch": len(epoch_batches[0]),
         "widest_planned_batch_tokens": widest,
         "tool_prefix_tokens": getattr(args, "tool_prefix_tokens", 0),
@@ -812,6 +818,8 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--load-in-4bit", action="store_true", help="NF4 frozen base with bf16 compute and trainable LoRA adapters")
     ap.add_argument("--memory-check-only", action="store_true", help="Exercise forward/backward and optimizer updates on the longest context and completion; save no adapter")
+    ap.add_argument("--offload-activations", action="store_true",
+                    help="store saved backward tensors on CPU to reduce VRAM; preserves full contexts but adds transfers")
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--lora-r", type=int, default=16)

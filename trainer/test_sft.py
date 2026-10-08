@@ -637,15 +637,32 @@ class MemoryProbe(unittest.TestCase):
     def test_probe_preserves_configured_batches_and_accumulation(self):
         self.check_probe(64)
 
-    def check_probe(self, budget):
+    def test_offloading_preserves_checkpointed_optimizer_updates(self):
+        import torch
+
+        for budget in (0, 64):
+            with self.subTest(budget=budget):
+                baseline, plain = self.check_probe(budget, checkpoint=True)
+                offloaded, moved = self.check_probe(budget, offload=True, checkpoint=True)
+                self.assertEqual(plain["epoch_loss"], moved["epoch_loss"])
+                self.assertFalse(plain["offload_activations"])
+                self.assertTrue(moved["offload_activations"])
+                for name in baseline:
+                    torch.testing.assert_close(baseline[name], offloaded[name], rtol=0, atol=0)
+
+    def check_probe(self, budget, *, offload=False, checkpoint=False):
         import tempfile
+        import weakref
         from types import SimpleNamespace
         from unittest.mock import patch
         import torch
+        from torch.utils.checkpoint import checkpoint as checkpoint_fn
         from sft import train
 
         forwards, optimizers = [], []
+        previous_logits = []
         adam = torch.optim.AdamW
+        torch.manual_seed(7)
 
         def make_optimizer(*args, **kwargs):
             optimizer = adam(*args, **kwargs)
@@ -658,19 +675,29 @@ class MemoryProbe(unittest.TestCase):
                 self.head = torch.nn.Linear(1, 32)
 
             def forward(self, input_ids, attention_mask, logits_to_keep):
+                if previous_logits:
+                    # The previous output must be released before allocating another.
+                    assert previous_logits[-1]() is None
                 forwards.append((tuple(input_ids.shape),
                                  self.head.weight.grad is not None,
                                  bool(optimizers[0].state)))
-                logits = self.head(input_ids[:, -logits_to_keep:].float().unsqueeze(-1))
+                inputs = input_ids[:, -logits_to_keep:].float().unsqueeze(-1)
+                if checkpoint:
+                    logits = checkpoint_fn(self.head, inputs.requires_grad_(), use_reentrant=True)
+                else:
+                    logits = self.head(inputs)
+                previous_logits.append(weakref.ref(logits))
                 return SimpleNamespace(logits=logits)
 
         with tempfile.TemporaryDirectory() as out:
+            model = TinyModel()
             args = SimpleNamespace(
                 memory_check_only=True, max_len=32, max_len_cap=32,
                 dtype="float32", model="tiny", lora_r=2, lr=1e-4,
                 seed=0, epochs=1, grad_accum=8, max_batch_tokens=budget, out=out,
+                offload_activations=offload,
             )
-            with patch("transformers.AutoModelForCausalLM.from_pretrained", return_value=TinyModel()), \
+            with patch("transformers.AutoModelForCausalLM.from_pretrained", return_value=model), \
                  patch("sft.attach_lora", side_effect=lambda model, *a, **k: model), \
                  patch("torch.optim.AdamW", side_effect=make_optimizer), \
                  patch("torch.cuda.is_available", return_value=False):
@@ -687,6 +714,7 @@ class MemoryProbe(unittest.TestCase):
             self.assertEqual(result["epochs"], 2)
             self.assertIsNone(result["adapter"])
             self.assertFalse((pathlib.Path(out) / "adapter").exists())
+            return {name: value.detach().clone() for name, value in model.state_dict().items()}, result
 
 
 class OptimizerOverflow(unittest.TestCase):
