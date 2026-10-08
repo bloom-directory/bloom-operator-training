@@ -1,5 +1,6 @@
 """Regression tests for storage ownership, reload precision and strict frames."""
 import json
+import importlib.util
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -130,6 +131,62 @@ class TrainingRuntime(unittest.TestCase):
         corpus._rows.append(correction)
         self.assertIs(corpus.balanced_sample(per_family=1, sampling_seed=42,
                                            prefer_corrections=True)[0], correction)
+
+
+class PreparedRun(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).resolve().parents[1] / "scripts/prepare-operator-run.py"
+        spec = importlib.util.spec_from_file_location("prepare_operator_run", path)
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.run = Path(self.directory.name)
+        (self.run / "memory-check").mkdir()
+        (self.run / "overfit-gate.json").write_text('{"passed":true}')
+        (self.run / "memory-check/train.json").write_text('{"peak_vram_mib":5000}')
+        self.ready = {"gates_passed": True, "preflight_fingerprint": {"sources": "same"},
+                      "corpus_hash": "corpus", "gpu": "fixture GPU",
+                      "memory_check": {"peak_vram_mib": 5000},
+                      "overfit_gate_sha256": self.launcher.file_hash(self.run / "overfit-gate.json"),
+                      "memory_check_sha256": self.launcher.file_hash(self.run / "memory-check/train.json")}
+        self.args = SimpleNamespace(corpus="corpus.jsonl", bloom_bin="bloom", verify_ready=True)
+
+    def verify(self, free_mib=7000):
+        (self.run / "ready.json").write_text(json.dumps(self.ready))
+        with patch.object(self.launcher, "preflight_fingerprint", return_value={"sources": "same"}), \
+             patch("trajectory.Corpus") as corpus, \
+             patch("torch.cuda.get_device_name", return_value="fixture GPU"), \
+             patch("torch.cuda.mem_get_info", return_value=(free_mib * 2**20, 8192 * 2**20)), \
+             patch.object(self.launcher, "full_run") as full:
+            corpus.return_value.content_hash.return_value = "corpus"
+            self.launcher.start_prepared(self.args, self.run)
+            full.assert_not_called()
+
+    def test_matching_evidence_is_verified_without_training(self):
+        self.verify()
+
+    def test_changed_source_refuses_launch(self):
+        self.ready["preflight_fingerprint"] = {"sources": "changed"}
+        with self.assertRaisesRegex(AssertionError, "changed"):
+            self.verify()
+
+    def test_changed_report_refuses_launch(self):
+        (self.run / "overfit-gate.json").write_text('{"passed":false}')
+        with self.assertRaisesRegex(AssertionError, "evidence changed"):
+            self.verify()
+
+    def test_insufficient_memory_refuses_launch(self):
+        with self.assertRaisesRegex(AssertionError, "Insufficient"):
+            self.verify(free_mib=5100)
+
+    def test_existing_full_adapter_is_preserved(self):
+        (self.run / "full/adapter").mkdir(parents=True)
+        with self.assertRaisesRegex(AssertionError, "Preserve"):
+            self.verify()
 
 
 if __name__ == "__main__":
