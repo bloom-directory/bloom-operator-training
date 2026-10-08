@@ -72,3 +72,29 @@ per-request write-authority boundary remain separate requirements.
 Do not merge these independent-head adapters into the tied base or export them
 to another format without a new parity test. This experiment loads unmerged
 safetensors adapters against the original frozen base.
+
+## Verified preflight, 2026-10-08
+
+The framing configuration at `a00d0df4f2d48553e980a6ed6c598b830aa22ee3`
+passed on the RTX 3070 with Torch 2.4.1+cu121, Transformers 4.56.1, PEFT 0.20.0,
+and bitsandbytes 0.45.5. Frozen base revision:
+`488639f1ff808d1d3d0ba301aef8c11461451ec5`.
+
+- All 190 Python tests passed, including refusal of stale preflight sources,
+  changed reports, insufficient free VRAM and existing full adapters.
+- Tiny overfit: all 60 updates completed in 526.6 seconds, peak allocated VRAM
+  4,264 MiB. All three generated calls were exact strictly tagged bash calls.
+  Both read-only episodes passed; discovery performed two calls before answering.
+- Save/reload logits were identical at all four checked contexts: 3,431,
+  3,454, 4,778 and 4,800 tokens. No repairs or constrained decoding were used.
+- The full-configuration stress probe completed two epochs and four optimizer
+  updates in 299.7 seconds, peak allocated VRAM 4,853 MiB. It used the selected
+  972 teacher turns and exercised 7,269-token contexts with initialized Adam state.
+- `--verify-ready` passed against the preserved ready state. All six committed
+  Cargo/release dependency groups passed the workspace pin checker.
+
+These gates authorize the next experiment; they do not establish broader task
+success or production suitability. The full run has not started. It will use
+246 seeded trajectories across all 41 families, with a fresh adapter, and end
+with strict validation on 164 episodes across both wording pools. Losses with
+delimiter weighting describe that objective, not ordinary token perplexity.
