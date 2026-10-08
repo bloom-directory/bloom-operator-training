@@ -39,11 +39,11 @@ def save_nf4_config(adapter):
 RUNTIME_FILENAME = "training-runtime.json"
 
 
-def save_runtime(adapter, *, dtype, quantized, autocast):
+def save_runtime(adapter, *, dtype, quantized, autocast, base_revision=None):
     config = {"version": 1, "base_dtype": str(dtype).removeprefix("torch."),
               "prepare_kbit": bool(quantized),
               "autocast_dtype": str(dtype).removeprefix("torch.") if autocast else None,
-              "adapter_dtype": "float32"}
+              "adapter_dtype": "float32", "base_revision": base_revision}
     (Path(adapter) / RUNTIME_FILENAME).write_text(json.dumps(config, indent=2) + "\n")
 
 
@@ -73,6 +73,8 @@ def load_inference_model(model_id, adapter):
     dtype = getattr(torch, runtime["base_dtype"]) if runtime else (
         torch.float16 if torch.cuda.is_available() else torch.float32)
     loading = nf4_load_kwargs() if quantized else {"dtype": dtype}
+    if runtime and runtime.get("base_revision"):
+        loading["revision"] = runtime["base_revision"]
     model = AutoModelForCausalLM.from_pretrained(model_id, attn_implementation="sdpa", **loading)
     if runtime and runtime["prepare_kbit"]:
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=False)

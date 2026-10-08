@@ -482,6 +482,9 @@ def completion_token_weights(
     *,
     prefix_tokens: int,
     prefix_weight: float,
+    targets=None,
+    frame_ids=(),
+    frame_weight: float = 1.0,
 ) -> list[list[float]]:
     """Weight the framing prefix of tool-call completions.
 
@@ -496,12 +499,16 @@ def completion_token_weights(
     weight = max(1.0, float(prefix_weight))
     n_prefix = max(0, int(prefix_tokens))
     rows: list[list[float]] = []
-    for n_completion, is_tool_call in zip(completions, tool_calls):
+    for index, (n_completion, is_tool_call) in enumerate(zip(completions, tool_calls)):
         row = [1.0] * keep
         if is_tool_call and n_prefix and weight > 1.0:
             start = keep - n_completion
             for i in range(start, min(keep, start + n_prefix)):
                 row[i] = weight
+        if is_tool_call and targets is not None and frame_weight > 1:
+            for i, token in enumerate(targets[index]):
+                if token in frame_ids:
+                    row[i] = max(row[i], frame_weight)
         rows.append(row)
     return rows
 
@@ -511,6 +518,19 @@ def reduce_completion_loss(per_token, target, token_weights):
     valid = target.ne(IGNORE)
     denominators = (token_weights * valid).sum(dim=1).clamp(min=1.0)
     return (per_token * token_weights * valid).sum(dim=1) / denominators
+
+
+def optimizer_groups(model, trainable, lr, head_lr=None):
+    """Give the independent vocabulary head a deliberate learning rate."""
+    if head_lr is None:
+        return [{"params": trainable, "lr": lr}]
+    head_ids = {id(p) for name, p in model.named_parameters()
+                if p.requires_grad and "lm_head.lora_" in name}
+    if not head_ids:
+        raise ValueError("--head-lr requires an independent lm_head adapter")
+    groups = [{"params": [p for p in trainable if id(p) not in head_ids], "lr": lr},
+              {"params": [p for p in trainable if id(p) in head_ids], "lr": head_lr}]
+    return [group for group in groups if group["params"]]
 
 
 def step_optimizer(trainable, opt, scaler, *, scaled: bool, normalization: float = 1.0) -> bool:
@@ -543,6 +563,7 @@ def train(args, examples, tok, log=print) -> dict:
     model = AutoModelForCausalLM.from_pretrained(
         args.model, attn_implementation="sdpa", **loading
     )
+    base_revision = getattr(getattr(model, "config", None), "_commit_hash", None)
     checkpointing = getattr(args, "gradient_checkpointing", True)
     if quantized:
         from peft import prepare_model_for_kbit_training
@@ -589,8 +610,15 @@ def train(args, examples, tok, log=print) -> dict:
             p.data = p.data.float()
         log("[sft] fp16 base with fp32 LoRA master weights, autocast + GradScaler")
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
-    opt = torch.optim.AdamW(trainable, lr=args.lr)
+    groups = optimizer_groups(model, trainable, args.lr, getattr(args, "head_lr", None))
+    opt = torch.optim.AdamW(groups)
     pad_id = tok.pad_token_id if tok.pad_token_id is not None else 0
+    frame_ids = ()
+    if getattr(args, "tool_frame_weight", 1.0) > 1:
+        frames = [tok.encode(tag, add_special_tokens=False) for tag in ("<tool_call>", "</tool_call>")]
+        if any(len(ids) != 1 for ids in frames):
+            raise ValueError("--tool-frame-weight requires single-token tool delimiters")
+        frame_ids = tuple(ids[0] for ids in frames)
 
     # Plan every epoch's batches up front. The optimizer steps once per
     # `grad_accum` *examples* whatever the batching does, so the schedule has
@@ -631,7 +659,7 @@ def train(args, examples, tok, log=print) -> dict:
         log("[sft] memory check: configured batches and accumulation, with optimizer state")
     total_steps = max(1, sum(_count_steps(b, args.grad_accum) for b in epoch_batches))
     sched = torch.optim.lr_scheduler.OneCycleLR(
-        opt, max_lr=args.lr, total_steps=total_steps, pct_start=0.1
+        opt, max_lr=[group["lr"] for group in groups], total_steps=total_steps, pct_start=0.1
     )
     widest = max(
         (len(b) * max(len(examples[i].input_ids[:max_len]) for i in b))
@@ -702,6 +730,8 @@ def train(args, examples, tok, log=print) -> dict:
                         [examples[i].is_tool_call for i in idxs],
                         prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
                         prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
+                        targets=targets, frame_ids=frame_ids,
+                        frame_weight=getattr(args, "tool_frame_weight", 1.0),
                     ),
                     device=device,
                 )
@@ -751,7 +781,7 @@ def train(args, examples, tok, log=print) -> dict:
             if quantized:
                 save_nf4_config(adapter_dir)
             save_runtime(adapter_dir, dtype=dtype, quantized=quantized,
-                         autocast=amp or quantized)
+                         autocast=amp or quantized, base_revision=base_revision)
             log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
 
     peak = (
@@ -763,22 +793,27 @@ def train(args, examples, tok, log=print) -> dict:
         # Check a short prompt and the longest training context. Capture logits
         # before releasing this model; loading two 3B models would exceed VRAM.
         for index in dict.fromkeys([0, max(range(len(examples)), key=lambda i: len(examples[i].input_ids))]):
-            ids = torch.tensor([examples[index].input_ids], device=device)
-            with torch.no_grad(), torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
-                logits = model(input_ids=ids, logits_to_keep=1).logits.detach().float().cpu()
-            references.append({"input_ids": ids.cpu(), "logits": logits})
-            del ids, logits
+            example = examples[index]
+            prompt_length = len(example.input_ids) - example.n_label_tokens
+            for context in (example.input_ids[:prompt_length], example.input_ids):
+                ids = torch.tensor([context], device=device)
+                with torch.no_grad(), torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
+                    logits = model(input_ids=ids, logits_to_keep=1).logits.detach().float().cpu()
+                references.append({"input_ids": ids.cpu(), "logits": logits})
+                del ids, logits
         torch.save(references, out_dir / "reload-reference.pt")
     action = "memory check completed" if getattr(args, "memory_check_only", False) else f"saved {adapter_dir}"
     log(f"[sft] {action} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
     return {
         "adapter": None if getattr(args, "memory_check_only", False) else str(out_dir / "adapter"),
         "base_quantization": "nf4" if quantized else "none",
+        "base_revision": base_revision,
         "bitsandbytes_version": package_version("bitsandbytes") if quantized else None,
         "memory_check_only": getattr(args, "memory_check_only", False),
         "examples": len(examples),
         "epochs": args.epochs,
         "learning_rate": args.lr,
+        "head_learning_rate": getattr(args, "head_lr", None),
         "lora_rank": effective_rank,
         "resume_adapter": getattr(args, "resume_adapter", None),
         "dtype": str(dtype).removeprefix("torch."),
@@ -796,6 +831,7 @@ def train(args, examples, tok, log=print) -> dict:
         "widest_planned_batch_tokens": widest,
         "tool_prefix_tokens": getattr(args, "tool_prefix_tokens", 0),
         "tool_prefix_weight": getattr(args, "tool_prefix_weight", 1.0),
+        "tool_frame_weight": getattr(args, "tool_frame_weight", 1.0),
         "tool_calls_only": getattr(args, "tool_calls_only", False),
         "prefer_corrections": getattr(args, "prefer_corrections", False),
         "lora_targets": list(effective_targets),
@@ -862,6 +898,8 @@ def main() -> int:
                     help="store saved backward tensors on CPU to reduce VRAM; preserves full contexts but adds transfers")
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--head-lr", type=float, default=None,
+                    help="separate learning rate for the independent output-head adapter")
     ap.add_argument("--lora-r", type=int, default=16)
     ap.add_argument("--tool-prefix-tokens", type=int, default=0,
                     help="number of opening tool-call completion tokens to "
@@ -869,6 +907,8 @@ def main() -> int:
     ap.add_argument("--tool-prefix-weight", type=float, default=1.0,
                     help="loss multiplier for --tool-prefix-tokens; values "
                          "below 1 are treated as the neutral weight 1")
+    ap.add_argument("--tool-frame-weight", type=float, default=1.0,
+                    help="weight both single-token tool-call delimiters in the completion loss")
     ap.add_argument("--tool-calls-only", action="store_true",
                     help="train only tool-call completions; useful for a bounded "
                          "repair pass after final-answer behavior is already learned")

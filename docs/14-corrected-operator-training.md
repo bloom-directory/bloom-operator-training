@@ -22,6 +22,11 @@ valid autoregressive tool use comes before reward optimization.
   next run uses six trajectories per family, seed 42, three epochs, accumulation
   eight, microbatch one, 8192 context cap, and CPU activation offloading.
 - Normalize the final partial accumulation group by its actual example count.
+- Weight both tool delimiters by 16 and train the independent head at 1e-3,
+  against 1e-4 for the other adapters. The first tiny run had exact reload
+  parity but immediately generated EOS: opening-tag probabilities remained
+  around 0.016–0.018% despite mean loss falling to 0.449. These settings address
+  that observed failure and must pass the same autoregressive gate.
 - New adapters use strict complete tagged bash calls in evaluation and serving.
   Malformed outputs are not repaired into calls. Legacy artifacts retain their
   existing loading and repair behavior; they do not inherit a parity claim.
@@ -43,7 +48,13 @@ examples, batching and accumulation as the proposed full run. Any failed gate
 stops the launcher and leaves its evidence and adapter for diagnosis.
 
 Use a fresh `--out` to preserve prior experiments. `--train` requests the full
-run after preflight and then a strict 164-episode validation sweep. An overfit
+run after preflight and then a strict 164-episode validation sweep.
+After a successful standalone preflight, `--verify-ready` checks that its code,
+packages, base revision, binaries, corpus, reports and GPU still match;
+`--start-prepared` performs those checks and starts the full run without
+repeating overfit training. Adapters carry the actual base revision and saved
+tokenizer, so inference reconstructs those rather than a newer cache entry.
+An overfit
 pass demonstrates learnability and pipeline behavior, not generalization.
 
 ## Remaining data and capability work

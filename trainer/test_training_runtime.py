@@ -11,7 +11,7 @@ from peft import LoraConfig, get_peft_model
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from quantization import load_inference_model, load_runtime, save_runtime
-from sft import attach_lora, unique_trainable_parameters, step_optimizer
+from sft import attach_lora, unique_trainable_parameters, step_optimizer, optimizer_groups, completion_token_weights
 from tool_calls import parse_strict_call
 from trajectory import Corpus
 
@@ -25,6 +25,22 @@ def tiny_base():
 
 
 class TrainingRuntime(unittest.TestCase):
+    def test_frame_weight_covers_both_delimiters_only_in_labeled_tool_calls(self):
+        weights = completion_token_weights([4, 2], 4, [True, False], prefix_tokens=0,
+                                          prefix_weight=1, targets=[[100, 5, 6, 101], [-100, -100, 100, 101]],
+                                          frame_ids=(100, 101), frame_weight=16)
+        self.assertEqual(weights, [[16, 1, 1, 16], [1, 1, 1, 1]])
+
+    def test_independent_head_rate_keeps_every_parameter_once(self):
+        model = attach_lora(tiny_base(), 4, gradient_checkpointing=False,
+                            lora_targets=("q_proj", "lm_head"))
+        parameters = unique_trainable_parameters(model)
+        groups = optimizer_groups(model, parameters, 1e-4, 1e-3)
+        ids = [id(p) for g in groups for p in g["params"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(set(ids), {id(p) for p in parameters})
+        self.assertEqual([g["lr"] for g in groups], [1e-4, 1e-3])
+
     def test_partial_accumulation_uses_the_actual_example_count(self):
         parameter = torch.nn.Parameter(torch.tensor([0.0]))
         reference = torch.nn.Parameter(torch.tensor([0.0]))

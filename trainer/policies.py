@@ -250,10 +250,9 @@ class StudentPolicy:
 
     @staticmethod
     def load(model_id: str, adapter: str | None, tools: list[dict], **kw) -> "StudentPolicy":
-        import torch
-        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from transformers import AutoTokenizer
 
-        tok = AutoTokenizer.from_pretrained(model_id)
+        tok = AutoTokenizer.from_pretrained(adapter if load_runtime(adapter) else model_id)
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token
         model = load_inference_model(model_id, adapter)

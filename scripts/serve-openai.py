@@ -180,7 +180,8 @@ def resolve_model(model: str | None, adapter: str | None) -> str:
 
 def build(model_id: str, adapter: str | None):
     """Load tokenizer + model onto the device. Nothing touches `state`."""
-    tok = AutoTokenizer.from_pretrained(model_id)
+    from quantization import load_runtime
+    tok = AutoTokenizer.from_pretrained(adapter if load_runtime(adapter) else model_id)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     from quantization import load_inference_model
@@ -253,6 +254,8 @@ def watch_and_reload(model_id: str, adapter: str | None) -> None:
             continue
         with gen_lock:
             state["tok"], state["model"] = tok, model
+            from quantization import load_runtime
+            state["strict_frames"] = load_runtime(adapter) is not None
             state["fingerprint"] = fp
         loaded = fp
         print(f"[reload] weights swapped in (fingerprint {fp})", flush=True)
