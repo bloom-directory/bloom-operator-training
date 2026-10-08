@@ -218,10 +218,10 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
                 bias="none",
                 task_type="CAUSAL_LM",
                 target_modules=list(lora_targets),
-                # Qwen ties `lm_head` to `embed_tokens`. Keep PEFT's adapter
-                # metadata explicit so save/load and any later conversion do
-                # not silently lose that relationship.
-                ensure_weight_tying="lm_head" in lora_targets,
+                # Adapt the output head independently. PEFT 0.20 creates
+                # distinct Parameters sharing transposed storage when tying
+                # embedding/head adapters; AdamW then updates that storage twice.
+                ensure_weight_tying=False,
             ),
         )
     model.print_trainable_parameters()
@@ -229,6 +229,22 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
     return model
+
+
+def unique_trainable_parameters(model):
+    """Refuse shared trainable storage rather than discard either gradient."""
+    seen = {}
+    parameters = []
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        key = (parameter.device, parameter.untyped_storage().data_ptr())
+        if key in seen:
+            raise RuntimeError(f"Aliased trainable storage: {seen[key]} and {name}; "
+                               "start a fresh independent-head adapter")
+        seen[key] = name
+        parameters.append(parameter)
+    return parameters
 
 
 def effective_lora_settings(model, fallback_rank: int,
@@ -312,12 +328,13 @@ def decode_labels(tok, example: Example) -> str:
 
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
                          floor_families=(), refusal_floor=0,
-                         prefer_corrections=False, log=print) -> list[Example]:
+                         prefer_corrections=False, sampling_seed=None, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
         per_family=per_family,
         floor_families=floor_families,
         refusal_floor=refusal_floor,
         prefer_corrections=prefer_corrections,
+        sampling_seed=sampling_seed,
     )
     examples: list[Example] = []
     for traj in rows:
@@ -496,10 +513,13 @@ def reduce_completion_loss(per_token, target, token_weights):
     return (per_token * token_weights * valid).sum(dim=1) / denominators
 
 
-def step_optimizer(trainable, opt, scaler, *, scaled: bool) -> bool:
+def step_optimizer(trainable, opt, scaler, *, scaled: bool, normalization: float = 1.0) -> bool:
     """Clip and step, returning False when loss scaling recovers an overflow."""
     import torch
 
+    for parameter in trainable:
+        if parameter.grad is not None:
+            parameter.grad.mul_(normalization)
     scaler.unscale_(opt)
     torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=not scaled)
     previous_scale = scaler.get_scale()
@@ -512,7 +532,7 @@ def train(args, examples, tok, log=print) -> dict:
     import torch
 
     from transformers import AutoModelForCausalLM
-    from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config
+    from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config, save_runtime
 
     max_len = choose_max_len(examples, args.max_len, args.max_len_cap, log=log)
     dtype = select_dtype(getattr(args, "dtype", "auto"))
@@ -545,7 +565,7 @@ def train(args, examples, tok, log=print) -> dict:
     if offload:
         log("[sft] saved backward tensors offloaded to CPU; full contexts preserved")
 
-    trainable = [p for p in model.parameters() if p.requires_grad]
+    trainable = unique_trainable_parameters(model)
     # fp16 is a *base weight* choice, never an optimizer one.
     #
     # Keeping the LoRA parameters in fp16 too, and stepping plain AdamW on
@@ -703,7 +723,8 @@ def train(args, examples, tok, log=print) -> dict:
                 # one scale and a throttle at another.
                 # FP16 overflow is recoverable: GradScaler skips the update and
                 # lowers its scale. Other dtypes have no such recovery path.
-                updated = step_optimizer(trainable, opt, scaler, scaled=amp)
+                updated = step_optimizer(trainable, opt, scaler, scaled=amp,
+                                         normalization=args.grad_accum / since_step)
                 opt.zero_grad(set_to_none=True)
                 since_step = 0
                 if not updated:
@@ -723,15 +744,31 @@ def train(args, examples, tok, log=print) -> dict:
         losses.append(mean)
         log(f"[sft] epoch {epoch}: mean loss {mean:.4f}")
         if not getattr(args, "memory_check_only", False):
-            model.save_pretrained(str(adapter_dir))
+            # The frozen base is loaded separately; saving its embedding/head
+            # matrices duplicates hundreds of MiB and obscures provenance.
+            model.save_pretrained(str(adapter_dir), save_embedding_layers=False)
             tok.save_pretrained(str(adapter_dir))
             if quantized:
                 save_nf4_config(adapter_dir)
+            save_runtime(adapter_dir, dtype=dtype, quantized=quantized,
+                         autocast=amp or quantized)
             log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
 
     peak = (
         torch.cuda.max_memory_allocated() / 2**20 if torch.cuda.is_available() else 0.0
     )
+    if getattr(args, "verify_reload", False) and not getattr(args, "memory_check_only", False):
+        model.eval()
+        references = []
+        # Check a short prompt and the longest training context. Capture logits
+        # before releasing this model; loading two 3B models would exceed VRAM.
+        for index in dict.fromkeys([0, max(range(len(examples)), key=lambda i: len(examples[i].input_ids))]):
+            ids = torch.tensor([examples[index].input_ids], device=device)
+            with torch.no_grad(), torch.autocast("cuda", dtype=dtype, enabled=amp or quantized):
+                logits = model(input_ids=ids, logits_to_keep=1).logits.detach().float().cpu()
+            references.append({"input_ids": ids.cpu(), "logits": logits})
+            del ids, logits
+        torch.save(references, out_dir / "reload-reference.pt")
     action = "memory check completed" if getattr(args, "memory_check_only", False) else f"saved {adapter_dir}"
     log(f"[sft] {action} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
     return {
@@ -747,6 +784,7 @@ def train(args, examples, tok, log=print) -> dict:
         "dtype": str(dtype).removeprefix("torch."),
         "gradient_accumulation": args.grad_accum,
         "seed": args.seed,
+        "sampling_seed": args.seed,
         "max_len": max_len,
         # Recorded because they change what a run costs and how it batched, and
         # a manifest that cannot explain a moved peak or a moved wall time is a
@@ -816,6 +854,8 @@ def main() -> int:
     ap.add_argument("--out", default="runs/imitation/sft")
     ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--verify-reload", action="store_true",
+                    help="compare saved-adapter logits with the training model on short and longest contexts")
     ap.add_argument("--load-in-4bit", action="store_true", help="NF4 frozen base with bf16 compute and trainable LoRA adapters")
     ap.add_argument("--memory-check-only", action="store_true", help="Exercise forward/backward and optimizer updates on the longest context and completion; save no adapter")
     ap.add_argument("--offload-activations", action="store_true",
@@ -833,10 +873,9 @@ def main() -> int:
                     help="train only tool-call completions; useful for a bounded "
                          "repair pass after final-answer behavior is already learned")
     ap.add_argument("--lora-targets", default=",".join(LORA_TARGETS),
-                    help="comma-separated modules to adapt. The default includes "
-                         "`lm_head`, which was required for this tied-embedding "
-                         "model to learn the rare `<tool_call>` delimiter "
-                         "reliably. Ignored when resuming, which takes its "
+                    help="comma-separated modules to adapt; the default includes "
+                         "an independent `lm_head` adapter to learn tool delimiters. "
+                         "Ignored when resuming, which takes its "
                          "targets from the saved adapter config.")
     ap.add_argument("--resume-adapter", default=None,
                     help="continue this adapter instead of starting a fresh "
@@ -924,6 +963,7 @@ def main() -> int:
         tok, tools, corpus, per_family=args.per_family,
         floor_families=REFUSAL_FAMILIES, refusal_floor=args.refusal_floor,
         prefer_corrections=args.prefer_corrections,
+        sampling_seed=args.seed,
     )
     if args.tool_calls_only:
         examples = [example for example in examples if example.is_tool_call]
@@ -939,6 +979,9 @@ def main() -> int:
         return 0
 
     result = train(args, examples, tok)
+    if args.verify_reload and not args.memory_check_only:
+        from quantization import verify_reload
+        result["reload_verification"] = verify_reload(args.model, Path(args.out))
     result.update(
         corpus=str(args.corpus),
         corpus_size=len(corpus),

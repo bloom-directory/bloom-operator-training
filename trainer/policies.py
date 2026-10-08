@@ -29,7 +29,8 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_loop import TOOL_NAME, render_for_model  # noqa: E402
-from tool_calls import parse_model_tool_call, parse_tagged_call  # noqa: E402
+from tool_calls import parse_model_tool_call, parse_tagged_call, parse_strict_call  # noqa: E402
+from quantization import load_inference_model, inference_context, load_runtime  # noqa: E402
 
 # One lock per underlying model object, shared by every policy that wraps it.
 #
@@ -230,7 +231,8 @@ class StudentPolicy:
     """
 
     def __init__(self, tok, model, tools: list[dict], *, max_new_tokens: int = 160,
-                 temperature: float = 0.0, adapter: str | None = None):
+                 temperature: float = 0.0, adapter: str | None = None,
+                 strict_frames: bool = False):
         self.tok = tok
         self.model = model
         self.tools = tools
@@ -238,6 +240,7 @@ class StudentPolicy:
         self.temperature = temperature
         self.base_temperature = temperature
         self.adapter = adapter
+        self.strict_frames = strict_frames
         #: Envelope-quality counter, by parse kind from `tool_calls`. A policy
         #: whose calls mostly arrive as "bare"/"loose" is being held up by the
         #: repair layer, and that belongs in every report this policy feeds.
@@ -253,34 +256,8 @@ class StudentPolicy:
         tok = AutoTokenizer.from_pretrained(model_id)
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token
-        cuda = torch.cuda.is_available()
-        from quantization import adapter_uses_nf4, nf4_load_kwargs
-        quantized = adapter_uses_nf4(adapter)
-        loading = nf4_load_kwargs() if quantized else {"dtype": torch.float16 if cuda else torch.float32}
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id,
-            **loading,
-            # Turing (sm_75) has no FlashAttention-2; SDPA is the portable path
-            # and PLAN.md's target card needs it.
-            attn_implementation="sdpa",
-        )
-        if adapter:
-            from peft import PeftModel
-
-            # Unmerged on purpose. Merging the LoRA into an fp16 base rounds
-            # the delta onto the fp16 weight grid and quietly deletes much of
-            # what training learned — measured 2026-09-11 as reliable
-            # `<tool_call>` envelopes in training that served as bare JSON
-            # wrapped in garbage tokens. Applying the adapter per forward
-            # keeps the delta off the weight grid. `autocast_adapter_dtype`
-            # stays default-off for the same reason: casting fp32 LoRA
-            # weights down to fp16 reintroduces the loss at a smaller scale.
-            model = PeftModel.from_pretrained(
-                model, adapter, autocast_adapter_dtype=False
-            )
-        if not quantized:
-            model = model.to("cuda" if cuda else "cpu")
-        model.eval()
+        model = load_inference_model(model_id, adapter)
+        kw.setdefault("strict_frames", load_runtime(adapter) is not None)
         return StudentPolicy(tok, model, tools, adapter=adapter, **kw)
 
     @property
@@ -303,13 +280,18 @@ class StudentPolicy:
         with self._lock:
             enc = self.tok(text, return_tensors="pt", add_special_tokens=False)
             enc = {k: v.to(self.model.device) for k, v in enc.items()}
-            with torch.no_grad():
+            with torch.no_grad(), inference_context(self.model):
                 gen = self.model.generate(**enc, **kwargs)
             out = self.tok.decode(
                 gen[0][enc["input_ids"].shape[-1] :], skip_special_tokens=True
             ).strip()
 
-        candidate, call, kind = parse_model_tool_call(out)
+        if self.strict_frames:
+            from tool_calls import guard_call
+            call = parse_strict_call(out)
+            candidate, call, kind = (guard_call(out, call, "tagged") if call else (out, None, "none"))
+        else:
+            candidate, call, kind = parse_model_tool_call(out)
         self.envelope[kind] = self.envelope.get(kind, 0) + 1
         if call is not None:
             return {"tool_call": call}

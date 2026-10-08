@@ -1,0 +1,107 @@
+"""Regression tests for storage ownership, reload precision and strict frames."""
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import Qwen2Config, Qwen2ForCausalLM
+
+from quantization import load_inference_model, load_runtime, save_runtime
+from sft import attach_lora, unique_trainable_parameters, step_optimizer
+from tool_calls import parse_strict_call
+from trajectory import Corpus
+
+
+def tiny_base():
+    return Qwen2ForCausalLM(Qwen2Config(
+        vocab_size=128, hidden_size=32, intermediate_size=64,
+        num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2,
+        tie_word_embeddings=True,
+    ))
+
+
+class TrainingRuntime(unittest.TestCase):
+    def test_partial_accumulation_uses_the_actual_example_count(self):
+        parameter = torch.nn.Parameter(torch.tensor([0.0]))
+        reference = torch.nn.Parameter(torch.tensor([0.0]))
+        optimizer = torch.optim.SGD([parameter], lr=1.0)
+        expected_optimizer = torch.optim.SGD([reference], lr=1.0)
+        # Two examples in a planned group of eight; each loss was divided by eight.
+        parameter.grad = torch.tensor([0.2 / 8 + 0.6 / 8])
+        reference.grad = torch.tensor([(0.2 + 0.6) / 2])
+        scaler = torch.amp.GradScaler("cuda", enabled=False)
+        step_optimizer([parameter], optimizer, scaler, scaled=False, normalization=8 / 2)
+        expected_optimizer.step()
+        torch.testing.assert_close(parameter, reference, rtol=0, atol=0)
+
+    def test_independent_head_updates_and_reloads_exactly(self):
+        torch.manual_seed(42)
+        with tempfile.TemporaryDirectory() as directory:
+            base_path = Path(directory) / "base"
+            adapter_path = Path(directory) / "adapter"
+            base = tiny_base()
+            base.save_pretrained(base_path)
+            model = attach_lora(base, 4, gradient_checkpointing=False,
+                                lora_targets=("q_proj", "lm_head"))
+            parameters = unique_trainable_parameters(model)
+            self.assertFalse(any("lora_embedding" in n for n, _ in model.named_parameters()))
+            optimizer = torch.optim.AdamW(parameters, lr=0.01)
+            tokens = torch.tensor([[1, 2, 3, 4]])
+            for _ in range(2):
+                model(tokens, labels=tokens).loss.backward()
+                optimizer.step()
+                optimizer.zero_grad()
+            model.eval()
+            expected = model(tokens).logits.detach()
+            model.save_pretrained(adapter_path)
+            save_runtime(adapter_path, dtype=torch.float32, quantized=False, autocast=False)
+            with patch("torch.cuda.is_available", return_value=False):
+                restored = load_inference_model(str(base_path), str(adapter_path))
+            unique_trainable_parameters(restored)
+            torch.testing.assert_close(restored(tokens).logits, expected, rtol=0, atol=0)
+            self.assertTrue(all(p.dtype == torch.float32 for n, p in restored.named_parameters()
+                                if "lora_" in n))
+
+    def test_tied_adapter_is_refused_before_optimizer_construction(self):
+        model = get_peft_model(tiny_base(), LoraConfig(
+            r=4, task_type="CAUSAL_LM", target_modules=["q_proj", "lm_head"],
+            ensure_weight_tying=True))
+        with self.assertRaisesRegex(RuntimeError, "Aliased trainable storage"):
+            unique_trainable_parameters(model)
+
+    def test_runtime_rejects_mismatched_quantization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            save_runtime(directory, dtype=torch.bfloat16, quantized=True, autocast=True)
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                load_runtime(directory)
+
+    def test_strict_frames_reject_repairs_prose_and_wrong_schema(self):
+        call = {"name": "bash", "arguments": {"command": "command -v bloom"}}
+        frame = "<tool_call>" + json.dumps(call) + "</tool_call>"
+        self.assertEqual(parse_strict_call(frame), call)
+        for invalid in [json.dumps(call), "prose " + frame, frame + frame,
+                        frame.replace("</tool_call>", "<tool_call>"),
+                        '<tool_call>{"name":"bash","arguments":[]}</tool_call>',
+                        '<tool_call>{"name":"bash","arguments":{"command":"ls","timeout":true}}</tool_call>']:
+            self.assertIsNone(parse_strict_call(invalid), invalid)
+
+    def test_seeded_selection_is_reproducible_and_keeps_correction_priority(self):
+        corpus = Corpus.__new__(Corpus)
+        corpus._rows = [SimpleNamespace(task_id="a", source="demonstration", seed=i)
+                        for i in range(20)]
+        selected = corpus.balanced_sample(per_family=3, sampling_seed=42)
+        self.assertEqual(selected, corpus.balanced_sample(per_family=3, sampling_seed=42))
+        self.assertNotEqual(selected, corpus._rows[:3])
+        self.assertNotEqual(selected, corpus.balanced_sample(per_family=3, sampling_seed=43))
+        correction = SimpleNamespace(task_id="a", source="correction", seed=99)
+        corpus._rows.append(correction)
+        self.assertIs(corpus.balanced_sample(per_family=1, sampling_seed=42,
+                                           prefer_corrections=True)[0], correction)
+
+
+if __name__ == "__main__":
+    unittest.main()
