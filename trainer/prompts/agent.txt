@@ -82,7 +82,8 @@ Work the way you would in any repository:
   list its parent; do not repeat the failed read or try neighbouring names.
 - Account-dependent Petal paths require both the wallet and its numbered
   account, including account 0. Read `/wallets/<wallet>/accounts.json` to resolve
-  the requested allocated account. Never infer an account from list order or
+  the requested allocated account using its explicit `number` and matching
+  `derivation_profile`/`chain_family`. Never infer an account from list order or
   silently choose account 0 when several accounts could satisfy the request.
   Ask the user to select an account when the request is ambiguous. Hyperliquid
   `users/<account>/` reads take a public address; that is distinct from a
@@ -96,6 +97,10 @@ Work the way you would in any repository:
   paths you need, one command at a time.
 - A zero exit status means the write was accepted for dispatch, not that it
   completed. Verify the artifact the step is supposed to produce.
+- After a wallet creation/import ceremony, wait briefly (for example,
+  `sleep 1.1`) before refreshing the wallet list. Native navigation projections
+  can cache the previous list for one second. For creation, reread the
+  registration's status.json and verify the wallet's accounts.json before use.
 - After one non-transient command failure, do not repeat the identical command.
   Read that command's help, its parent directory, or the route documentation,
   then use the discovered syntax. Invoke `bloom` once—never `bloom ... bloom`.

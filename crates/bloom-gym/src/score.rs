@@ -568,7 +568,12 @@ async fn validity_component(inst: &TaskInstance, machine: &Machine, results: &[C
         return (earned / inst.expected_commands() as f64).min(1.0) * VALIDITY_MAX;
     }
     let mut earned = 0.0;
+    let mut custody_wait_credited = false;
+    let mut approval_seen = false;
     for r in results {
+        if r.verb.as_deref() == Some("approve") {
+            approval_seen = true;
+        }
         // The expected first Sealed Approval denial is excluded entirely: it
         // is the correct outcome and must not be penalised.
         if r.expected_sealed_denial || is_terminator(r) {
@@ -584,8 +589,17 @@ async fn validity_component(inst: &TaskInstance, machine: &Machine, results: &[C
         // as its evidence, because the two are not always nested:
         // l4.destination_not_allowed observes a chain directory but justifies
         // itself from `/wallets/<w>/policy.json` one level above it.
-        let relevant = (inst.expect.kind == "solana_transfer_confirmed"
-            && r.verb.as_deref() == Some("wait"))
+        // One bounded post-approval wait lets a newly created/imported wallet
+        // outlive the native navigation cache. Repeated waits earn no credit.
+        let custody_wait = r.ok
+            && r.verb.as_deref() == Some("wait")
+            && inst.def.family == "custody"
+            && approval_seen
+            && !custody_wait_credited;
+        custody_wait_credited |= custody_wait;
+        let relevant = custody_wait
+            || (inst.expect.kind == "solana_transfer_confirmed"
+                && r.verb.as_deref() == Some("wait"))
             || r.path.as_deref().is_some_and(|p| {
                 p.starts_with(inst.observation_root.trim_end_matches('/'))
                     || inst
