@@ -28,6 +28,20 @@ def check_dependency_contract(contract: dict) -> None:
             "gym dependency pins differ from this checkout; rebuild bloom-gym, "
             "restart the environment, and collect fresh trajectories before training"
         )
+    # Follow the verifier's authoritative ordered source list, including its
+    # own server and shell boundary. Matching pins alone do not identify a
+    # rebuilt verifier after task generation or safety checks change.
+    import re
+    source_root = root / "crates/bloom-gym/src"
+    server_source = (source_root / "server.rs").read_text()
+    sources = server_source.split("const SOURCES: &[&str] = &[", 1)[1].split("];", 1)[0]
+    implementation = hashlib.sha256()
+    for match in re.finditer(r'include_str!\("([^\"]+)"\)|crate::fixtures::PETAL_PINS', sources):
+        path = source_root / match[1] if match[1] else root / "fixtures/petals.toml"
+        implementation.update(path.read_bytes())
+    revision = contract.get("verifier_revision", "")
+    if "impl:" + implementation.hexdigest()[:12] not in revision.split():
+        raise GymError("gym verifier sources differ from this checkout; rebuild and restart bloom-gym")
     # The prompt the model is shown is rendered on this side of the wire from
     # `trainer/prompts/agent.txt`, but the server's `prompt_version` is the
     # hash of the file it was built from. Measured 2026-09-06: a bullet added

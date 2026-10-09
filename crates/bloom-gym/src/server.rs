@@ -535,6 +535,11 @@ async fn opencode_contract_endpoint(State(st): State<Arc<AppState>>) -> Json<ser
 /// which is the correct direction to err in.
 fn implementation_hash() -> String {
     const SOURCES: &[&str] = &[
+        include_str!("server.rs"),
+        include_str!("main.rs"),
+        include_str!("shell.rs"),
+        include_str!("cli_transport.rs"),
+        include_str!("fuse_mount.rs"),
         include_str!("score.rs"),
         include_str!("action.rs"),
         include_str!("exec.rs"),

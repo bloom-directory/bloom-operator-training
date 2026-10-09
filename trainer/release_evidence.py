@@ -21,6 +21,9 @@ def operator_identity():
              "scripts/check-operator-generalization.py", "trainer/generalization_evidence.py",
              "Cargo.lock", "fixtures/petals.toml"]
     names += sorted(path.relative_to(root).as_posix() for path in (root / "tasks").glob("*.toml"))
+    names += sorted(path.relative_to(root).as_posix()
+                    for path in (root / "crates/bloom-gym/src").iterdir()
+                    if path.suffix in {".rs", ".py"})
     return {"sources": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names},
             "packages": {name: version(name) for name in ["torch", "transformers", "peft", "bitsandbytes",
                                                          "tokenizers", "accelerate", "safetensors"]}}
