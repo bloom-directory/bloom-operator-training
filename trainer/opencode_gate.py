@@ -118,6 +118,7 @@ def opencode_config(
                 "description": "Operates a Bloom machine through the Bloom CLI",
                 "prompt": system,
                 "model": f"bloom/{model_name}",
+                "temperature": 0,
                 "tools": {
                     "edit": False,
                     "write": False,
@@ -239,7 +240,7 @@ def last_assistant_text(raw: str) -> str:
 
 
 def run_opencode(mount: str, instruction: str, cfg_path: str, model: str,
-                 continue_session: bool, timeout: float) -> str:
+                 continue_session: bool, timeout: float, *, inline_config: dict | None = None) -> str:
     cmd = [
         "opencode", "run", "--format", "json", "--dir", mount,
         "--model", model, "--agent", AGENT_NAME, "--pure", "--print-logs",
@@ -248,6 +249,12 @@ def run_opencode(mount: str, instruction: str, cfg_path: str, model: str,
         cmd.append("--continue")
     cmd.append(instruction)
     env = {**os.environ, "OPENCODE_CONFIG": cfg_path}
+    # Ambient inline configuration has higher precedence than this gate's
+    # file and can silently replace permissions, models or system prompts.
+    env.pop("OPENCODE_CONFIG_CONTENT", None)
+    env.pop("OPENCODE_CONFIG_DIR", None)
+    if inline_config is not None:
+        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(inline_config)
     # The Bloom agent has a complete, contract-hashed prompt of its own.
     # OpenCode's legacy Claude compatibility otherwise appends the user's
     # unrelated ~/.claude/CLAUDE.md to every request, making deployment depend

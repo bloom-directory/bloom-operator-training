@@ -10,6 +10,7 @@ class DeploymentCommands(unittest.TestCase):
     def test_read_inspection(self):
         self.assertEqual(canonical_command("bloom vfs cat /wallets"),
                          "bloom -q vfs cat /wallets")
+        self.assertEqual(canonical_command("bloom wallet --help"), "bloom -q wallet --help")
 
     def test_shell_and_native_escape_refused(self):
         for command in ["bloom status; id", "bloom status > /tmp/x", "env bloom status",

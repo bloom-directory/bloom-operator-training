@@ -172,3 +172,57 @@ class CommandGuardOnTheWire(unittest.TestCase):
         _, calls = SERVER.reply_from_generation(
             self.tagged("bloom", "bloom status"), self.BASH)
         self.assertEqual(calls[0]["function"]["name"], "bash")
+
+
+class LoadedAdapterIdentity(unittest.TestCase):
+    def test_client_temperature_cannot_change_release_decoding(self):
+        import torch
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        class Encoded(dict):
+            input_ids = torch.tensor([[1]])
+
+            def __init__(self):
+                super().__init__(input_ids=self.input_ids)
+
+            def to(self, device):
+                return self
+
+        tokenizer = Mock()
+        tokenizer.return_value = Encoded()
+        tokenizer.eos_token_id = tokenizer.pad_token_id = 2
+        tokenizer.decode.return_value = "done"
+        model = SimpleNamespace(generate=Mock(return_value=torch.tensor([[1, 2]])))
+        request = SimpleNamespace(messages=[], temperature=.9, tools=None, max_tokens=None)
+        with patch.dict(SERVER.state, {"tok": tokenizer, "model": model, "device": "cpu",
+                                       "allow_sampling": False}), patch.object(SERVER, "free_kv_cache"):
+            SERVER.generate_reply(request)
+            self.assertIs(model.generate.call_args.kwargs["do_sample"], False)
+            SERVER.state["allow_sampling"] = True
+            SERVER.generate_reply(request)
+            self.assertIs(model.generate.call_args.kwargs["do_sample"], True)
+
+    def test_changed_weights_during_load_cannot_be_advertised(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ["adapter_model.safetensors", "tokenizer.json", "tokenizer_config.json"]:
+                (root / name).write_text("fixture")
+            (root / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "model"}))
+            (root / "training-runtime.json").write_text(json.dumps({
+                "version": 1, "adapter_dtype": "float32", "base_dtype": "float32",
+                "autocast_dtype": None, "prepare_kbit": False, "base_revision": "a" * 40}))
+
+            def changed_build(*args):
+                (root / "adapter_model.safetensors").write_text("changed during load")
+                return object(), object()
+
+            with patch.object(SERVER, "build", side_effect=changed_build), \
+                 patch.dict(SERVER.state, {"adapter_identity": "old identity"}):
+                with self.assertRaisesRegex(RuntimeError, "changed during load"):
+                    SERVER.load("model", directory)
+                self.assertEqual(SERVER.state["adapter_identity"], "old identity")
