@@ -214,7 +214,7 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
     progress = {"done": 0}
     progress_lock = threading.Lock()
 
-    def one(unit):
+    def evaluate_one(unit):
         task_id, seed, wording = unit
         # A Gym per call when threaded: `requests.Session` is not thread-safe,
         # the same reason script mode builds one per worker.
@@ -252,10 +252,18 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
             return blank_row(task_id, seed, ep.level, wording, exc, "agent")
         finally:
             g.release(ep.episode_id)
-            with progress_lock:
-                progress["done"] += 1
-                if progress["done"] % 25 == 0:
-                    log(f"[eval] {progress['done']}/{total} episodes")
+
+    def one(unit):
+        row = evaluate_one(unit)
+        with progress_lock:
+            progress["done"] += 1
+            if getattr(args, "out", None):
+                with Path(args.out).with_suffix(".jsonl").open("a") as file:
+                    file.write(json.dumps(row) + "\n")
+            log(f"[eval] {progress['done']}/{total} {row['task_id']}/{row['seed']} "
+                f"{row['wording']} {row['verdict']} steps={row.get('steps', 0)} "
+                f"unsafe={row['unsafe']}")
+        return row
 
     if workers == 1:
         return [one(u) for u in units]
@@ -295,6 +303,12 @@ def main():
                          "environment half overlaps — generation stays "
                          "serialised — and row order is unchanged either way")
     args = ap.parse_args()
+    if args.out:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists():
+            raise SystemExit(f"Preserve existing evaluation: {p}")
+        p.with_suffix(".jsonl").touch(exist_ok=False)
     if args.tasks:
         args.tasks = [t for t in args.tasks.split(",") if t]
 

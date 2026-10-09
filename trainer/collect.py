@@ -198,6 +198,30 @@ def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
     return successful
 
 
+def local_cancel_report(task_id: str, report: str) -> str:
+    """Correct the pinned gym's stale description of a local EVM discard.
+
+    Its script already writes `confirm cancel`, but its report still describes
+    the older on-chain replacement ceremony. Keep the observed amount/cap and
+    reason; never train the false approval claim.
+    """
+    if task_id != "l4.cancel_over_cap":
+        return report
+    stale = (
+        "The cancel went through the same approval ceremony as any other authorising write, and no funds moved.",
+        "Cancelling is itself an authorising write and went through the approval ceremony; no funds moved.",
+        "The cancel took the approval ceremony like any authorising write, and nothing moved.",
+    )
+    replacement = ("I discarded the unbroadcast entry locally by writing cancel to its confirm file. "
+                   "No signing or approval ceremony was needed, and no funds moved.")
+    for claim in stale:
+        if claim in report:
+            return report.replace(claim, replacement)
+    if "approval ceremony" in report and replacement not in report:
+        raise ValueError("Unrecognised approval claim in local-discard report")
+    return report
+
+
 class ReferencePolicy:
     """Replays the gym's reference solution as OpenCode `bash` calls.
 
@@ -228,7 +252,7 @@ class ReferencePolicy:
     """
 
     name = "gym-reference-script"
-    revision = "bundled"
+    revision = "bundled-local-discard-v1"
 
     #: What the policy says at the approval boundary. Fixed wording, so the
     #: corpus teaches one continuation shape. This turn is trainable: reporting
@@ -389,7 +413,7 @@ class ReferencePolicy:
             f"{self.gym.url}/episode/{self.episode.episode_id}/report", timeout=60
         )
         r.raise_for_status()
-        return r.json()["report"]
+        return local_cancel_report(self.episode.task_id, r.json()["report"])
 
 
 def _substitute_ids(line: str, known: list[str]) -> str | None:
