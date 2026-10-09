@@ -3,11 +3,26 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from release_evidence import adapter_identity, check_model_evidence
+from release_evidence import adapter_identity, check_model_evidence, check_server_identity
 
 
 class ReleaseEvidence(unittest.TestCase):
     identity = {"sha256": "fixture"}
+
+    def test_server_mode_is_explicit_and_fail_closed(self):
+        operator = {"sources": {"prompt": "fixture"}}
+        model = {"adapter_identity": self.identity, "operator_identity": operator,
+                 "command_profile": "literal-v1", "decoder": "greedy", "mode": "tools",
+                 "watch_weights": False, "allow_bloom_writes": False}
+        self.assertTrue(check_server_identity([model], self.identity, operator, "inspection"))
+        self.assertFalse(check_server_identity([model], self.identity, operator, "supervised"))
+        model["allow_bloom_writes"] = True
+        self.assertTrue(check_server_identity([model], self.identity, operator, "supervised"))
+        self.assertFalse(check_server_identity([model], self.identity, operator, "inspection"))
+        for value in [None, 0, 1, "true"]:
+            model["allow_bloom_writes"] = value
+            for mode in ["inspection", "supervised", "unknown"]:
+                self.assertFalse(check_server_identity([model], self.identity, operator, mode))
 
     def evidence(self):
         return {"summary": {"adapter_identity": self.identity, "split": "test", "mode": "agent",
