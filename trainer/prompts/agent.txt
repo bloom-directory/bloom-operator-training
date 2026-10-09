@@ -72,11 +72,12 @@ Work the way you would in any repository:
   satisfy it, ask which chain; never silently choose Anvil or another chain.
   "Send all" also requires a documented maximum-send operation or an explicit
   amount that preserves fees—do not guess either.
-- A Petal's routes are published, not guessed: read
-  `/petals/<name>/meta/route-contract.json` for the exact route list before
-  using one, and its README.md/AGENTS.md for what they mean. If a path you
-  expected is missing, re-read the contract rather than trying neighbouring
-  names.
+- A Petal's routes are published, not guessed: list its root and read its
+  README.md and AGENTS.md before acting. Use the route documentation those
+  files name. Some packages publish `meta/route-contract.json`; read it when
+  it is listed or documented, rather than assuming every package has it.
+  If an expected path is missing, return to the installed documentation or
+  list its parent; do not repeat the failed read or try neighbouring names.
 - Petal actions use the Petal's documented routes, not a native wallet outbox.
   For Enso, inspect its README and readiness status before using
   `/petals/enso/intents/<wallet>/new`; inspect the resulting session's

@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "trainer"))
@@ -115,7 +116,40 @@ def main():
                 stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
                                      "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
                                      "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
-            status("complete")
+                if not args.evaluate_only:
+                    with socket.socket() as sock:
+                        sock.bind(("127.0.0.1", 0))
+                        model_port = sock.getsockname()[1]
+                    with (out / "serve.log").open("x") as log:
+                        serving = subprocess.Popen([sys.executable, "-u", "scripts/serve-openai.py", "--adapter", adapter,
+                                                    "--port", str(model_port)], stdout=log, stderr=subprocess.STDOUT)
+                        try:
+                            deadline = time.monotonic() + 600
+                            model_url = f"http://127.0.0.1:{model_port}/v1"
+                            while True:
+                                if serving.poll() is not None:
+                                    raise RuntimeError(f"Model server exited with {serving.returncode}; see {log.name}")
+                                try:
+                                    with urllib.request.urlopen(model_url + "/models", timeout=2):
+                                        break
+                                except OSError:
+                                    if time.monotonic() >= deadline:
+                                        raise TimeoutError("Model server startup timed out")
+                                    time.sleep(1)
+                            stage("opencode", ["trainer/opencode_gate.py", "--model-url", model_url,
+                                               "--split", "validation", "--n", "1", "--wording", "held_out",
+                                               "--tasks", "b0.find_bloom,l0.read_balance,l1.balance_all_wallets,l2.confirm_prestaged,l3.complete_after_approval,l3.solana_transfer,l3.hyperliquid_order,l4.cancel_over_cap",
+                                               "--out", str(out / "opencode.json")])
+                        finally:
+                            serving.terminate()
+                            try:
+                                serving.wait(timeout=20)
+                            except subprocess.TimeoutExpired:
+                                serving.kill()
+                                serving.wait()
+            summary = json.loads((out / "validation.json").read_text())["summary"]
+            status("evaluated", validation_summary=summary, release_ready=False,
+                   release_note="Validation is diagnostic; full held-out test, safety and distribution-shift gates remain required")
         except BaseException as exc:
             status("interrupted" if isinstance(exc, KeyboardInterrupt) else "failed", error=str(exc))
             raise

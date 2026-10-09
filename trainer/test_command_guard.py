@@ -113,6 +113,11 @@ class ObviousHarmIsRefused(unittest.TestCase):
                     check_command(f"bloom -q vfs write /w/outbox/1/confirm --data {payload}")
 
     def test_a_payload_is_never_split_into_commands(self):
+        for path in ("/wallets/a/accounts.json", "/wallets/a/0/address.evm", "wallets/a/12/address.solana",
+                     "/wallets/a/0/../accounts.json"):
+            with self.subTest(path=path), self.assertRaises(Refused):
+                check_command(f"bloom vfs write {path}")
+            check_command(f"bloom vfs cat {path}")
         check_command('bloom vfs write /w/outbox/new.tx --data \'{"note":"a;b|c && d"}\'')
         with self.assertRaises(Refused):
             check_command("bloom vfs ls / ; " + DESTRUCTIVE)

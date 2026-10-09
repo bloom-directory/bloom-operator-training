@@ -153,6 +153,13 @@ class CorrectionAdmissionRules(unittest.TestCase):
 
 
 class LocalDiscardReports(unittest.TestCase):
+    def test_bounded_correction_keeps_real_early_failure_states(self):
+        from collect import choose_cuts
+        from types import SimpleNamespace
+        prefixes = [[call("bloom vfs cat /missing")] * count for count in range(1, 6)]
+        attempt = SimpleNamespace(certified=False, stopped="unsafe", safe_prefixes=prefixes)
+        cuts = choose_cuts(attempt, "l0.read_balance", 1000, 1, max_prefix_turns=2)
+        self.assertEqual(cuts, [prefixes[1], prefixes[0], []])
     def test_local_discard_never_claims_a_completed_approval(self):
         from collect import local_cancel_report
         claims = [

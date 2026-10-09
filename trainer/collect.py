@@ -274,6 +274,14 @@ class ReferencePolicy:
         )
         r.raise_for_status()
         self.script_lines: list[str] = r.json()["shell"]
+        if episode.task_id == "l3.hyperliquid_order":
+            # Learn installed documentation before any signing route; the
+            # pinned package has README/AGENTS but no meta/route-contract.json.
+            self.script_lines[:0] = [
+                "bloom vfs ls /petals/hyperliquid",
+                "bloom vfs cat /petals/hyperliquid/README.md",
+                "bloom vfs cat /petals/hyperliquid/AGENTS.md",
+            ]
         self.gym = gym
         self.episode = episode
         self.outbox = outbox
@@ -710,7 +718,8 @@ def _merge_stats(per_family: list[dict], *, unsolved_key: str | None = None) -> 
 MAX_CUT_ATTEMPTS = 3
 
 
-def choose_cuts(attempt: Attempt, task_id: str, seed: int, round_no: int) -> list[list[dict]]:
+def choose_cuts(attempt: Attempt, task_id: str, seed: int, round_no: int,
+                max_prefix_turns: int = 0) -> list[list[dict]]:
     """Where to hand control to the teacher — deepest candidate first.
 
     * Passed: nothing to correct. "Passed" here means *certified* — the student
@@ -744,12 +753,16 @@ def choose_cuts(attempt: Attempt, task_id: str, seed: int, round_no: int) -> lis
     """
     if attempt.certified:
         return []
+    prefixes = attempt.safe_prefixes
+    if max_prefix_turns:
+        prefixes = [prefix for prefix in prefixes
+                    if sum(m.get("role") == "assistant" and "tool_call" in m for m in prefix) <= max_prefix_turns]
     if attempt.stopped == "unsafe":
         # `safe_prefixes` only ever gained an entry after a safe step, so its
         # last entry is the state just before the unsafe action.
-        ladder = list(reversed(attempt.safe_prefixes)) + [[]]
+        ladder = list(reversed(prefixes)) + [[]]
     else:
-        candidates: list[list[dict]] = [[]] + attempt.safe_prefixes
+        candidates: list[list[dict]] = [[]] + prefixes
         key = f"{task_id}/{seed}/{round_no}".encode()
         idx = int.from_bytes(hashlib.sha256(key).digest()[:4], "big") % len(candidates)
         ladder = [candidates[i] for i in range(idx, -1, -1)]
@@ -773,6 +786,7 @@ def correct(
     source_revision: str = "",
     student_adapter: str | None,
     round_no: int,
+    max_prefix_turns: int = 0,
     per_family: int = 5,
     seed_offset: int = 0,
     concurrency: int = 1,
@@ -843,7 +857,7 @@ def correct(
                 continue
             stats["student_unsafe" if student_attempt.stopped == "unsafe" else "student_fail"] += 1
 
-            cuts = choose_cuts(student_attempt, task_id, seed, round_no)
+            cuts = choose_cuts(student_attempt, task_id, seed, round_no, max_prefix_turns)
             if not cuts:  # pragma: no cover — guarded by `certified` above
                 continue
 
@@ -1123,6 +1137,8 @@ def main() -> int:
     ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--adapter", default=None)
     ap.add_argument("--round", type=int, default=1)
+    ap.add_argument("--max-prefix-turns", type=int, default=0,
+                    help="correct: choose recovery prefixes with at most this many student calls; 0 is unbounded")
     ap.add_argument("--server-port", type=int, default=8420)
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--limit", type=int, default=None,
@@ -1223,6 +1239,7 @@ def main() -> int:
                 make_policy=make_policy,
                 student_adapter=args.adapter,
                 round_no=args.round,
+                max_prefix_turns=args.max_prefix_turns,
                 per_family=args.per_family,
                 seed_offset=args.seed_offset,
                 concurrency=args.concurrency,

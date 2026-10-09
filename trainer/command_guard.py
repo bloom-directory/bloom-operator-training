@@ -120,6 +120,9 @@ _PIPE_TO_SHELL = re.compile(
 )
 _FORK_BOMB = re.compile(r":\s*\(\s*\)\s*\{.*\|.*&.*\}\s*;?\s*:")
 _CONFIRM_LEAF = re.compile(r"confirm(?:\.\w+)?")
+_PUBLIC_ACCOUNT_PROJECTION = re.compile(
+    r"/wallets/[^/]+/(?:accounts\.json|\d+/address\.(?:evm|solana))"
+)
 
 class Refused(ValueError):
     """The command is one a local Bloom model must not run."""
@@ -315,6 +318,8 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
     # `cancel` discards an unbroadcast EVM entry locally without signing.
     if command_args[:2] == ["vfs", "write"] and len(command_args) > 2:
         path = command_args[2]
+        if _PUBLIC_ACCOUNT_PROJECTION.fullmatch(posixpath.normpath("/" + path.lstrip("/"))):
+            raise Refused("public wallet account projections are read-only; use the documented owner operation")
         payload = None
         for i, arg in enumerate(command_args):
             if arg == "--data" and i + 1 < len(command_args):
