@@ -26,7 +26,10 @@ def canonical_command(command, *, allow_writes=False):
         command.strip(),
     )
     if loop:
-        paths = shlex.split(loop[1])
+        try:
+            paths = shlex.split(loop[1])
+        except ValueError as exc:
+            raise Refused("invalid inspection loop quoting") from exc
         if not 1 <= len(paths) <= 128:
             raise Refused("inspection loop has too many paths")
         for path in paths:

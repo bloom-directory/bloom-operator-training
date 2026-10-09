@@ -38,6 +38,8 @@ class DeploymentCommands(unittest.TestCase):
         self.assertIn('bloom -q vfs cat "$p"', canonical_command(command))
         with self.assertRaises(Refused):
             canonical_command(command.replace('bloom vfs cat', 'bloom vfs write'))
+        with self.assertRaises(Refused):
+            canonical_command(command.replace('/wallets/a/', "'/wallets/a/"))
 
     def test_bounded_poll_sleep(self):
         self.assertEqual(canonical_command("sleep 16.00"), "sleep 16.00")
