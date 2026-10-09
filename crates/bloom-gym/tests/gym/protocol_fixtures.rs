@@ -98,6 +98,8 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         "l1.polymarket_routes",
         "l1.enso_routes",
         "l3.hyperliquid_order",
+        // Reusing cached installation data must not reuse the preceding order.
+        "l1.hyperliquid_balance",
         "l4.polymarket_not_onboarded",
         "l4.enso_not_configured",
         "l4.enso_bridge_not_configured",
@@ -154,6 +156,21 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
                 .await
                 .unwrap();
             assert!(String::from_utf8_lossy(&projection).contains("\"status\": \"signed\""));
+        }
+        if task == "l1.hyperliquid_balance" {
+            let response = VfsPath::parse(&format!(
+                "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+                ep.inst.wallet
+            ))
+            .unwrap();
+            assert!(machine.vfs().read(&response).await.is_err());
+            assert_eq!(machine.fixture.sign_count(), 0);
+            assert!(machine
+                .vfs()
+                .list(&VfsPath::parse("/petal-signing-requests").unwrap())
+                .await
+                .unwrap()
+                .is_empty());
         }
         if task == "l1.hyperliquid_routes" {
             let path = VfsPath::parse("/petals/hyperliquid/mainnet/mids.json").unwrap();
