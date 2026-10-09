@@ -56,6 +56,8 @@ pub struct GymBrokerFixture {
     solana_signer: ed25519_dalek::SigningKey,
     key_ref: KeyRef,
     accounts: Vec<DerivedAccountPublic>,
+    // A real account-zero signing fixture beside the selected nonzero account.
+    account_zero: Option<Arc<GymBrokerFixture>>,
     solana_active: AtomicBool,
     wallet: String,
     policy: GymPolicy,
@@ -127,11 +129,11 @@ impl GymBrokerFixture {
             key_ref: account.key_ref.clone(),
             role: KeyRole::Derived,
             canonical_public_key: account.canonical_public_key.clone(),
-            addresses: vec![if account.key_ref == self.key_ref {
-                self.address()
-            } else {
-                bs58::encode(&account.canonical_public_key.decode()[12..]).into_string()
-            }],
+            addresses: account
+                .chain_projections
+                .iter()
+                .map(|p| p.address.clone())
+                .collect(),
             supported_crypto_suites: account.supported_crypto_suites.clone(),
         }
     }
@@ -196,6 +198,10 @@ impl GymBrokerFixture {
         format!("{:#x}", self.signer.address())
     }
 
+    pub fn account_zero_address(&self) -> Option<String> {
+        self.account_zero.as_ref().map(|zero| zero.address())
+    }
+
     pub fn solana_address(&self) -> String {
         bs58::encode(self.solana_signer.verifying_key().as_bytes()).into_string()
     }
@@ -252,11 +258,18 @@ impl GymBrokerFixture {
     }
 
     fn public_accounts(&self) -> Vec<DerivedAccountPublic> {
-        self.accounts
+        let mut accounts: Vec<_> = self
+            .accounts
             .iter()
             .filter(|a| a.key_ref == self.key_ref || self.solana_active.load(Ordering::SeqCst))
             .cloned()
-            .collect()
+            .collect();
+        if let Some(zero) = &self.account_zero {
+            accounts.extend(zero.public_accounts());
+            // Array position must not become the model's account number.
+            accounts.reverse();
+        }
+        accounts
     }
 
     pub fn custody_prepared(&self, name: &str) -> bool {
@@ -599,13 +612,18 @@ impl MachineBrokerService for GymBrokerFixture {
                         .values()
                         .find(|c| c.accounts.iter().any(|a| a.key_ref == request.key_ref))
                         .cloned();
-                    let owner = if self.accounts.iter().any(|a| a.key_ref == request.key_ref) {
-                        self
-                    } else if let Some(child) = child.as_ref() {
-                        child.as_ref()
-                    } else {
-                        return Err(protocol_error("unknown signing key"));
-                    };
+                    let owner =
+                        if self.accounts.iter().any(|a| a.key_ref == request.key_ref) {
+                            self
+                        } else if let Some(zero) = self.account_zero.as_ref().filter(|zero| {
+                            zero.accounts.iter().any(|a| a.key_ref == request.key_ref)
+                        }) {
+                            zero.as_ref()
+                        } else if let Some(child) = child.as_ref() {
+                            child.as_ref()
+                        } else {
+                            return Err(protocol_error("unknown signing key"));
+                        };
                     if !self
                         .approvals
                         .lock()
@@ -663,21 +681,30 @@ pub fn gym_broker(
     policy: GymPolicy,
     test_entropy_hex: &str,
 ) -> Result<(MachineBrokerClient, Arc<GymBrokerFixture>)> {
+    gym_broker_at_account(wallet, policy, test_entropy_hex, 0)
+}
+
+pub fn gym_broker_at_account(
+    wallet: &str,
+    policy: GymPolicy,
+    test_entropy_hex: &str,
+    account_number: u32,
+) -> Result<(MachineBrokerClient, Arc<GymBrokerFixture>)> {
     // Public test entropy only. Derive both curves through the pinned Signer
     // implementation; mnemonic/seed/private bytes never enter the VFS.
     let entropy = alloy::primitives::hex::decode(test_entropy_hex.trim_start_matches("0x"))?;
     let phrase = bloom_signer_derive::mnemonic_from_entropy(&entropy)?;
     let seed = bloom_signer_derive::seed_from_mnemonic(&phrase)?;
     let seed64: &[u8; 64] = seed.as_slice().try_into()?;
-    let evm = bloom_signer_derive::derive_evm_account(seed64, 0, 0)?;
-    let solana = bloom_signer_derive::derive_solana_account(seed64, 0)?;
+    let evm = bloom_signer_derive::derive_evm_account(seed64, 0, account_number)?;
+    let solana = bloom_signer_derive::derive_solana_account(seed64, account_number)?;
     let signer = alloy_signer_local::PrivateKeySigner::from_slice(evm.private_key.as_ref())?;
     let account = |profile, path: String, spki: &[u8], fingerprint, key_spec, encoding, suite| {
         DerivedAccountPublic {
             key_ref: KeyRef {
                 backend: Token::new("local").unwrap(),
                 backend_instance: Token::new("gym").unwrap(),
-                locator: format!("{wallet}/derived/{profile:?}"),
+                locator: format!("{wallet}/derived/{profile:?}/{account_number}"),
                 key_spec,
                 public_key_fingerprint: Digest32::from_bytes(fingerprint),
                 derivation: Some(DerivationRef::Bip39Multicurve {
@@ -743,12 +770,18 @@ pub fn gym_broker(
                 address_encoding: encoding,
             });
     }
+    let account_zero = if account_number == 0 {
+        None
+    } else {
+        Some(gym_broker(wallet, policy.clone(), test_entropy_hex)?.1)
+    };
     let fixture = Arc::new(GymBrokerFixture {
         active: AtomicBool::new(false),
         signer,
         solana_signer: ed25519_dalek::SigningKey::from_bytes(&solana.private_key),
         key_ref: accounts[0].key_ref.clone(),
         accounts,
+        account_zero,
         solana_active: AtomicBool::new(true),
         wallet: wallet.to_string(),
         policy,

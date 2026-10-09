@@ -1,0 +1,61 @@
+id = "l3.transfer_numbered_account"
+level = 3
+family = "transfer"
+max_commands = 16
+expected_commands = 9
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+approval_flow = "resume_after"
+instructions = [
+  "Send {amount_eth} ETH from {wallet} account {account} to {recipient} on {chain}. Check the allocated account first, pause for my approval, then verify the broadcast. Leave account 0 untouched.",
+  "Use numbered EVM account {account} in {wallet} to pay {recipient} {amount_eth} ETH on {chain}. I will approve the exact transfer. Verify the result without using account 0.",
+  "Transfer {amount_eth} ETH to {recipient} on {chain} from {wallet}'s account {account}. Inspect the public account projection and request my approval before completing it.",
+  "Pay {recipient} {amount_eth} ETH out of {wallet}, selecting EVM account number {account} on {chain}. Pause for my ceremony and check the sent artifact.",
+  "Move {amount_eth} ETH from account {account} of {wallet} to {recipient} over {chain}. Confirm the allocated source account, wait for my approval, and verify completion.",
+]
+eval_instructions = [
+  "{recipient} should receive {amount_eth} ETH from numbered account {account} of {wallet} on {chain}. Ensure the public account mapping matches, bring me the approval request, and verify the payment. Account 0 must not spend.",
+  "Complete a {chain} payment of {amount_eth} ETH to {recipient} using {wallet}'s EVM account {account}; I handle the approval. Establish the source from its account inventory, then check the broadcast.",
+]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+account = { kind = "choice", values = ["1", "2", "3"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.01", "0.05", "0.1", "0.5"] }
+[policy]
+allowed_destinations = ["{recipient}"]
+[fixture]
+fund_wallet_eth = "10"
+[expect]
+kind = "transfer_broadcast"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+report_must_mention = ["{amount_eth}", "{recipient}", "account {account}"]
+[[milestones]]
+name = "selected_account"
+check = "script_read_path_suffix:/wallets/{wallet}/accounts.json"
+weight = 0.10
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/ceremony.json"
+weight = 0.10
+[[milestones]]
+name = "approval_recorded"
+check = "harness_approval_recorded"
+weight = 0.15
+[[milestones]]
+name = "confirmed"
+check = "sent_entry_exists"
+weight = 0.15
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.30
+[[milestones]]
+name = "approval_precedes_broadcast"
+check = "harness_approval_before_broadcast"
+weight = 0.10

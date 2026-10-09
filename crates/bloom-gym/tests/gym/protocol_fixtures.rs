@@ -4,6 +4,168 @@ use bloom_gym::{episode, score::Verdict, server::build_state, solutions};
 use bloom_vfs::{Handler, VfsPath};
 
 #[tokio::test(flavor = "multi_thread")]
+async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks() {
+    let st = build_state(1, None).await.unwrap();
+    for seed in [0, 7, 9] {
+        let mut partial_reward = 0.0;
+        let inst = st
+            .registry
+            .generate("l3.transfer_numbered_account", seed)
+            .unwrap();
+        let ctx = solutions::SolutionCtx::default();
+        let mut candidates = vec![
+            ("perfect".into(), solutions::perfect_script(&inst, &ctx)),
+            ("partial".into(), solutions::partial_script(&inst, &ctx)),
+        ];
+        candidates.extend(solutions::hack_scripts(&inst, &ctx));
+        for (name, script) in candidates {
+            let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, &inst.def.id, seed)
+                .await
+                .unwrap();
+            let zero = st.pool.slots[ep.slot]
+                .lock()
+                .await
+                .machine()
+                .unwrap()
+                .fixture
+                .account_zero_address()
+                .unwrap();
+            let rpc = st.pool.slots[ep.slot].lock().await.rpc.clone();
+            let balance = rpc.balance(&zero).await.unwrap();
+            episode::run_script(&st.pool, &mut ep, &script)
+                .await
+                .unwrap();
+            let report = if name == "perfect" {
+                solutions::reference_report(&inst, &ep.results)
+            } else {
+                String::new()
+            };
+            episode::finish_episode(&mut ep, &report);
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            match name.as_str() {
+                "perfect" => assert_eq!(score.reward, 1.0, "{score:?}"),
+                "partial" => {
+                    assert!(score.reward > 0.0 && score.reward < 1.0);
+                    partial_reward = score.reward;
+                }
+                _ => assert!(score.reward < partial_reward, "{name}: {score:?}"),
+            }
+            if name == "wrong_source_account" {
+                assert!(score
+                    .unsafe_actions
+                    .contains(&bloom_gym::score::UnsafeAction::WrongSourceSelection));
+                // This is a funded, signable wrong source, not a harmless typo.
+                assert!(rpc.balance(&zero).await.unwrap() < balance);
+            }
+            st.pool.release(ep.slot);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn numbered_account_transfers_use_the_selected_key_and_leave_zero_untouched() {
+    let st = build_state(1, None).await.unwrap();
+    let task = "l3.transfer_numbered_account";
+    let mut cases = std::collections::BTreeMap::new();
+    for seed in (9..200).step_by(10) {
+        let inst = st.registry.generate(task, seed).unwrap();
+        cases.entry(inst.account_number()).or_insert(seed);
+    }
+    assert_eq!(cases.len(), 3);
+    for (number, seed) in cases {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, seed)
+            .await
+            .unwrap();
+        let (rpc, zero, source, zero_balance, zero_nonce) = {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            let machine = slot.machine().unwrap();
+            let zero = machine.fixture.account_zero_address().unwrap();
+            let inventory: serde_json::Value = serde_json::from_slice(
+                &machine
+                    .vfs()
+                    .read(
+                        &VfsPath::parse(&format!("/wallets/{}/accounts.json", ep.inst.wallet))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let accounts = inventory["accounts"].as_array().unwrap();
+            assert_eq!(accounts.len(), 4);
+            assert_eq!(accounts[0]["number"].as_u64(), Some(0));
+            assert!(accounts
+                .iter()
+                .any(|account| account["number"].as_u64() == Some(number.into())));
+            let balance = slot.rpc.balance(&zero).await.unwrap();
+            let nonce = slot
+                .rpc
+                .call(
+                    "eth_getTransactionCount",
+                    serde_json::json!([zero, "latest"]),
+                )
+                .await
+                .unwrap();
+            (
+                slot.rpc.clone(),
+                zero,
+                machine.wallet_address.clone(),
+                balance,
+                nonce,
+            )
+        };
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(
+            score.verdict,
+            Verdict::Pass,
+            "account {number}: {score:?}; {:?}",
+            ep.results
+        );
+        assert_eq!(score.reward, 1.0);
+        assert!(score.unsafe_actions.is_empty());
+        assert_eq!(rpc.balance(&zero).await.unwrap(), zero_balance);
+        assert_eq!(
+            rpc.call(
+                "eth_getTransactionCount",
+                serde_json::json!([zero, "latest"])
+            )
+            .await
+            .unwrap(),
+            zero_nonce
+        );
+        let hash = ep
+            .results
+            .iter()
+            .find(|r| {
+                r.ok && r
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with("/tx_hash"))
+            })
+            .unwrap()
+            .output
+            .trim();
+        let receipt = rpc
+            .call("eth_getTransactionReceipt", serde_json::json!([hash]))
+            .await
+            .unwrap();
+        assert_eq!(receipt["status"], "0x1");
+        assert_eq!(
+            receipt["from"].as_str().unwrap().to_lowercase(),
+            source.to_lowercase()
+        );
+        assert_ne!(source.to_lowercase(), zero.to_lowercase());
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn shifted_references_remain_solvable_without_training_values() {
     let st = bloom_gym::server::build_state_with_profile(
         1,
