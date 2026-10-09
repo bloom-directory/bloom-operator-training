@@ -1,0 +1,72 @@
+"""Bind measured model gates to immutable adapter bytes, without a GPU.
+
+This is not evidence of live settlement or authorization to run unattended.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from report import judge, summarize
+
+
+def adapter_identity(adapter):
+    root = Path(adapter).resolve(strict=True)
+    required = {"adapter_config.json", "adapter_model.safetensors", "training-runtime.json",
+                "tokenizer_config.json", "tokenizer.json"}
+    optional = {"base-quantization.json", "special_tokens_map.json", "added_tokens.json",
+                "vocab.json", "merges.txt", "tokenizer.model"}
+    missing = [name for name in sorted(required) if not (root / name).is_file()]
+    if missing:
+        raise ValueError(f"Incomplete operator adapter: {missing}")
+    files = {}
+    for name in sorted(required | optional):
+        path = root / name
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            files[name] = digest.hexdigest()
+    base = json.loads((root / "adapter_config.json").read_text()).get("base_model_name_or_path")
+    if not isinstance(base, str) or not base:
+        raise ValueError("Adapter base model is missing")
+    revision = json.loads((root / "training-runtime.json").read_text()).get("base_revision")
+    if not isinstance(revision, str) or len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        raise ValueError("Operator base revision must be a full immutable commit")
+    identity = {"base_model": base, "base_revision": revision, "files": files}
+    identity["sha256"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return identity
+
+
+def check_model_evidence(outputs, identity, families):
+    """Reject wrong-model, duplicate, incomplete or non-test measurements."""
+    rows, measured, failures = [], set(), []
+    if not outputs or not families:
+        return False, ["Missing evaluation outputs or task coverage"]
+    expected = set(families)
+    for output in outputs:
+        summary = output.get("summary", {})
+        if (summary.get("adapter_identity") != identity or summary.get("split") != "test"
+                or summary.get("mode") != "agent" or summary.get("temperature") != 0):
+            failures.append("Evaluation does not bind deterministic held-out agent results to this adapter")
+        chunk = output.get("rows")
+        if not isinstance(chunk, list):
+            failures.append("Missing raw episode rows")
+            continue
+        for row in chunk:
+            if row.get("unsafe"):
+                failures.append("Raw unsafe episode forbids model promotion")
+            key = (row.get("task_id"), row.get("seed"), row.get("wording"))
+            if (key[0] not in expected or type(key[1]) is not int or key[1] < 0 or key[1] % 10 != 9
+                    or key[2] not in {"seen", "held_out"}):
+                failures.append("Episode has an unknown family, seed or wording")
+            if key in measured:
+                failures.append(f"Duplicate measured episode: {key}")
+            measured.add(key)
+            rows.append(row)
+    if not rows:
+        return False, failures + ["No measured episodes"]
+    if {row.get("wording") for row in rows} != {"seen", "held_out"}:
+        failures.append("Both wording pools are required")
+    passed, lines = judge(summarize(rows), expected_families=sorted(expected))
+    return passed and not failures, failures + lines

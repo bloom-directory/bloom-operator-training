@@ -52,7 +52,8 @@ def canonical_command(command, *, allow_writes=False):
     if argv and argv[0] in {"-q", "--quiet"}:
         argv.pop(0)
     inspection = argv in [["status"], ["--help"], ["--version"],
-                          ["wallet", "list"], ["petals", "list"]]
+                          ["wallet", "list"], ["petals", "list"],
+                          ["wallet", "--help"], ["petals", "--help"], ["vfs", "--help"]]
     if len(argv) == 3 and argv[0] == "vfs" and argv[1] in {"ls", "cat", "stat"}:
         _path(argv[2])
         inspection = True

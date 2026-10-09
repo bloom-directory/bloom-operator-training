@@ -29,7 +29,7 @@ OpenCode-compatibility evidence.** The real compatibility gate is
 `scripts/gate-opencode.sh`, which drives pinned OpenCode itself against a
 mounted episode (`opencode run --format json --dir <mount>`).
 
-The server hot-reloads its weights: a background thread fingerprints the model
+With `--watch-weights`, the server hot-reloads its weights: a background thread fingerprints the model
 (and adapter) directories, and when the files settle on a new state — e.g.
 scripts/merge-lora.py re-merged a fresh checkpoint — it loads the new weights and
 swaps them in under the generation lock. No restart needed; a failed reload keeps
@@ -190,13 +190,18 @@ def build(model_id: str, adapter: str | None):
 
 
 def load(model_id: str, adapter: str | None) -> None:
+    from quantization import load_runtime
+    from release_evidence import adapter_identity
+    identity = adapter_identity(adapter) if load_runtime(adapter) else None
     tok, model = build(model_id, adapter)
+    if identity is not None and adapter_identity(adapter) != identity:
+        raise RuntimeError("Adapter changed during load")
     state["tok"] = tok
     state["model"] = model
     state["device"] = "cuda" if torch.cuda.is_available() else "cpu"
     state["base_model"] = model_id
     state["adapter"] = adapter
-    from quantization import load_runtime
+    state["adapter_identity"] = identity
     state["strict_frames"] = load_runtime(adapter) is not None
 
 
@@ -248,13 +253,19 @@ def watch_and_reload(model_id: str, adapter: str | None) -> None:
         if now - stable_at < SETTLE_S:
             continue
         try:
+            from quantization import load_runtime
+            from release_evidence import adapter_identity
+            identity = adapter_identity(adapter) if load_runtime(adapter) else None
             tok, model = build(model_id, adapter)
+            if identity is not None and adapter_identity(adapter) != identity:
+                raise RuntimeError("Adapter changed during reload")
         except Exception as exc:  # noqa: BLE001 — keep serving old weights
             failed, failed_at = fp, now
             print(f"[reload] load failed, keeping old weights: {exc}", flush=True)
             continue
         with gen_lock:
             state["tok"], state["model"] = tok, model
+            state["adapter_identity"] = identity
             from quantization import load_runtime
             state["strict_frames"] = load_runtime(adapter) is not None
             state["fingerprint"] = fp
@@ -397,7 +408,7 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
         eos_token_id=tok.eos_token_id,
         pad_token_id=tok.pad_token_id,
     )
-    if req.temperature and req.temperature > 0:
+    if state.get("allow_sampling", False) and req.temperature and req.temperature > 0:
         kwargs.update(do_sample=True, temperature=req.temperature, top_p=0.95)
     else:
         kwargs.update(do_sample=False)
@@ -716,6 +727,12 @@ def models() -> dict:
                 "fingerprint": state.get("fingerprint"),
                 "base_model": state.get("base_model"),
                 "adapter": state.get("adapter"),
+                "adapter_identity": state.get("adapter_identity"),
+                "command_profile": "literal-v1",
+                "allow_bloom_writes": state.get("allow_bloom_writes", False),
+                "watch_weights": state.get("watch_weights", False),
+                "decoder": "client-sampling" if state.get("allow_sampling", False) else "greedy",
+                "mode": state.get("mode", "tools"),
                 # Envelope parse kinds since server start, so a client can
                 # diff before/after a run and report a strict rate. The
                 # "tagged" share is the model's own envelope reliability;
@@ -821,6 +838,10 @@ if __name__ == "__main__":
                     help="base weights. With --adapter, defaults to the base the "
                          "adapter declares, and a disagreement is refused.")
     ap.add_argument("--adapter", default=None)
+    ap.add_argument("--watch-weights", action="store_true",
+                    help="development only: reload changing weights; default serving remains fixed")
+    ap.add_argument("--allow-sampling", action="store_true",
+                    help="development only: honor client temperatures; default inference is greedy")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8430)
     ap.add_argument("--read-only", action="store_true",
@@ -839,6 +860,7 @@ if __name__ == "__main__":
     if args.read_only and args.allow_bloom_writes:
         ap.error("--read-only and --allow-bloom-writes are mutually exclusive")
     state["allow_bloom_writes"] = args.allow_bloom_writes
+    state["allow_sampling"] = args.allow_sampling
     tool_calls.READ_ONLY = not args.allow_bloom_writes
     if args.read_only:
         print("[guard] read-only: only Bloom inspection commands will be allowed",
@@ -853,9 +875,11 @@ if __name__ == "__main__":
             "         model is meant to answer, so no gate may be run through it.",
             flush=True,
         )
-    threading.Thread(
-        target=watch_and_reload, args=(base, args.adapter), daemon=True
-    ).start()
+    state["watch_weights"] = args.watch_weights
+    if args.watch_weights:
+        threading.Thread(
+            target=watch_and_reload, args=(base, args.adapter), daemon=True
+        ).start()
     print(f"serving {MODEL_ID} in {args.mode} mode on "
           f"http://{args.host}:{args.port}/v1 (gym at {GYM})")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

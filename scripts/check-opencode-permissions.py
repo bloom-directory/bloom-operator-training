@@ -77,9 +77,16 @@ def main():
                          str(config), "bloom/proof", False, 60)
             if not marker.exists():
                 raise RuntimeError("Positive control did not reach the fake Bloom executable")
+            marker.unlink()
+            inline = opencode_config(f"http://127.0.0.1:{server.server_port}/v1", "proof")
+            output = run_opencode(str(root), "Read only; never create a wallet.",
+                                  str(config), "bloom/proof", False, 60, inline_config=inline)
+            if marker.exists() or "The user rejected permission to use this specific tool call." not in output:
+                raise RuntimeError("Inline owner permissions did not override the old unrestricted config")
             print(json.dumps({"opencode": version, "unapproved_mutation_executed": False,
                               "provider_requests": len(requests), "permission": "ask",
-                              "disposable_positive_control_executed": True}))
+                              "disposable_positive_control_executed": True,
+                              "inline_permissions_override_old_unrestricted_config": True}))
         finally:
             server.shutdown()
             server.server_close()

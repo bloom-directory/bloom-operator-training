@@ -156,6 +156,13 @@ class TheUsersOpenCodeConfigCannotReachTheGate(unittest.TestCase):
     def test_the_config_the_gate_wrote_is_still_the_one_used(self):
         self.assertEqual(self._env()["OPENCODE_CONFIG"], "/cfg.json")
 
+    def test_ambient_inline_config_cannot_override_the_gate(self):
+        with mock.patch.dict(gate.os.environ, {"OPENCODE_CONFIG_CONTENT": "ambient override",
+                                               "OPENCODE_CONFIG_DIR": "/ambient"}):
+            env = self._env()
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", env)
+        self.assertNotIn("OPENCODE_CONFIG_DIR", env)
+
     def test_the_installed_agent_requires_owner_permission(self):
         cfg = gate.opencode_config("http://x/v1", "m")
         permission = cfg["agent"][gate.AGENT_NAME]["permission"]["bash"]

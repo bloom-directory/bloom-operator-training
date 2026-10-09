@@ -303,6 +303,8 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
         raise Refused("`bloom wallet delete` destroys a wallet permanently")
     if read_only:
         safe = (
+            command_args in [["wallet", "--help"], ["petals", "--help"], ["vfs", "--help"]]
+            or
             joined == ""
             or joined == "help"
             or joined == "status"

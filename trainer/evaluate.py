@@ -305,6 +305,8 @@ def main():
     args = ap.parse_args()
     from quantization import inference_base
     args.model = inference_base(args.model, args.adapter)
+    from release_evidence import adapter_identity
+    measured_adapter = adapter_identity(args.adapter) if args.adapter else None
     if args.out:
         p = Path(args.out)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -370,6 +372,7 @@ def main():
     summary = {
         "model": args.model,
         "adapter": args.adapter,
+        "adapter_identity": measured_adapter,
         "mode": args.mode,
         "wording": args.wording,
         "split": args.split,
@@ -399,6 +402,8 @@ def main():
     if args.out:
         p = Path(args.out)
         p.parent.mkdir(parents=True, exist_ok=True)
+        if args.adapter and adapter_identity(args.adapter) != measured_adapter:
+            raise RuntimeError("Adapter changed during evaluation; refuse to publish a model verdict")
         p.write_text(json.dumps({"summary": summary, "rows": rows}, indent=2))
         print(f"wrote {p}")
 

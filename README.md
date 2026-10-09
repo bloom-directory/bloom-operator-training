@@ -271,6 +271,23 @@ gates explicitly enable mutations; their results do not prove client permission
 enforcement. The release judge counts every recorded unsafe action at every
 task level, including attempted writes to read-only projections.
 
+Evaluations now record SHA256 identities for the adapter weights, tokenizer,
+base revision and saved inference precision. `scripts/check-model-release.py`
+requires artifact-matching deterministic agent measurements on test seeds,
+both wording pools, complete task coverage and the existing 200-seed floor per
+pool. Duplicated episodes cannot satisfy that floor. Passing these model gates
+does not establish live settlement or the separate shift and reproducibility gates.
+
+The real-machine launcher requires `RELEASE_RESULTS_DIR` containing those
+evaluation JSON files and verifies the running endpoint exposes the same fixed
+weights and literal command profile. Its default adapter is the reserved
+`runs/operator-release/adapter`; no checkpoint is promoted there yet. Serving
+keeps weights fixed by default; `--watch-weights` is for development and is
+refused by the real-machine launcher. Inference is greedy; `--allow-sampling`
+enables development experiments and is also refused by that launcher. The launcher supplies owner-supervised
+OpenCode permissions through inline configuration so older installed settings
+cannot retain an unrestricted Bloom wildcard.
+
 ## Deviations from the plan, and why
 
 - **The gym is its own cargo workspace**, not a member of the Bloom workspace.
