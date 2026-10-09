@@ -1,27 +1,19 @@
 # Immutable upstream release archives. Only fixture setup downloads these;
 # episode execution has no network access through the Petal host.
 #
-# Repinned 2026-09-22 for Bloom v0.3.1. The old pins were built against the
-# 0.2.1-era wallet layout: the polymarket petal resolves a wallet *name* to an
-# address itself, and v0.1.4 looked for the address where it used to live
-# (`/wallets/<w>/address`). Under v0.3.1 it returned an empty document with no
-# error, which is the worst possible failure — `l1.polymarket_positions` read
-# a file successfully and got nothing to report.
+# Bloom 0.3.2 requires explicit wallet/account selectors for Petal operations.
+# These archives expose numbered account routes without an account-zero fallback.
 [[petal]]
 name = "hyperliquid"
-version = "v0.1.6"
-sha256 = "2dae21cb207563caea508842f9ad72754acc2bcfb9ba97952520a5fc3f3841ad"
+version = "v0.1.7"
+sha256 = "b42e501422c8e737dfa9f9ae1ab89ea9c8071edee1243f02b5db8bc5b19c3645"
 
 [[petal]]
 name = "polymarket"
-version = "v0.1.5"
-sha256 = "eb2cfc9c254649ce5e5ed6073925803b206ce5e4615942eff3e9492e3b705cd4"
+version = "v0.1.6"
+sha256 = "e02d300af67875a625eb633299f7782ce30a02be79dde3c813cda1db5a116d9f"
 
-# Was a source build of 709c8ef8 plus `fixtures/enso-policy-json.patch`,
-# carried "until a compatible release exists" because v0.1.2 imported the
-# retired ceremony-url field in bloom:tx/outbox. v0.1.5 is that release, so
-# the source build, the patch and the pinned toolchain versions are gone.
 [[petal]]
 name = "enso"
-version = "v0.1.5"
-sha256 = "910683c8ea64bdd91f3edcbe1da82ab511267257f0be7ab7093466cd097a976f"
+version = "v0.1.6"
+sha256 = "1dfe18aeb3646b3edbed56e80a33da205aed36b9651b95f4fc0fb12da1a10f4e"

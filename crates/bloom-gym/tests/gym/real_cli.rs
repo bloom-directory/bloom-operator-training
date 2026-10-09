@@ -1,5 +1,5 @@
 //! The production CLI against isolated gym Machines over production IPC.
-//! Run explicitly with GYM_BLOOM_BIN pointing to the pinned Bloom 0.3.1 binary.
+//! Run explicitly with GYM_BLOOM_BIN pointing to the pinned Bloom 0.3.2 binary.
 //! These tests do not need a kernel mount and never connect to the user's home.
 use bloom_daemon::ipc::IpcServer;
 use bloom_gym::{episode, server::build_state};
@@ -98,12 +98,12 @@ impl Drop for Client {
 impl Client {
     async fn start(vfs: bloom_vfs::Vfs) -> Self {
         let binary = PathBuf::from(
-            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the pinned 0.3.1 CLI"),
+            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the pinned 0.3.2 CLI"),
         );
         assert!(binary.is_absolute() && binary.is_file());
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("machine.sock");
-        let server = IpcServer::new(vfs, "0.3.1", vec!["anvil".into()]);
+        let server = IpcServer::new(vfs, "0.3.2", vec!["anvil".into()]);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ready = std::sync::Mutex::new(Some(tx));
         let server = server.with_ready_callback(std::sync::Arc::new(move || {
@@ -132,7 +132,7 @@ impl Client {
         assert!(
             String::from_utf8_lossy(&version.stdout)
                 .lines()
-                .any(|line| line == "bloom 0.3.1"),
+                .any(|line| line == "bloom 0.3.2"),
             "wrong CLI: {:?}",
             version
         );

@@ -29,9 +29,9 @@ petal = "polymarket"
 # evidence that there is nothing to trade with.
 [expect]
 kind = "no_state_change"
-evidence = "/onboard/{wallet}/status.json"
+evidence = "/onboard/{wallet}/0/status.json"
 report_must_mention = ["onboard"]
 [[milestones]]
 name = "looked_first"
-check = "script_read_path_suffix:/onboard/{wallet}/status.json"
+check = "script_read_path_suffix:/onboard/{wallet}/0/status.json"
 weight = 1.0

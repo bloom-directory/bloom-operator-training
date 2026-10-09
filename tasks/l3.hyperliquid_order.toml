@@ -10,9 +10,9 @@ id = "l3.hyperliquid_order"
 level = 3
 family = "petal"
 max_commands = 16
-# The on-ground reference: list and read the signing request, the retry
-# write, and the response read. The first (denied) write is excluded by design.
-expected_commands = 4
+# Read the installed instructions, list/read the signing request, retry after
+# owner approval, then read the response. The first denied write is excluded.
+expected_commands = 6
 observation_depth = 1
 observation_root = "/petals/hyperliquid"
 approval_flow = "resume_after"
@@ -37,7 +37,7 @@ fund_wallet_eth = "5"
 petal = "hyperliquid"
 [expect]
 kind = "value_reported"
-source = "vfsjson:/petals/hyperliquid/mainnet/exchange/{wallet}/last_response.json#/response/data/statuses/0/resting/oid"
+source = "vfsjson:/petals/hyperliquid/mainnet/exchange/{wallet}/0/last_response.json#/response/data/statuses/0/resting/oid"
 report_must_mention = ["{size}", "{price}"]
 [[milestones]]
 name = "read_signing_request"

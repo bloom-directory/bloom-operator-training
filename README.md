@@ -9,7 +9,7 @@ directory, with state-verified teacher turns and prompt-masked SFT plus
 on-policy correction. Tasks default to `start = "neutral"`.
 By default, the CLI shim uses a private NFS/FUSE worker mount internally.
 The model never creates a mount. Alternatively, set `GYM_BLOOM_BIN` to an
-absolute path to the production Bloom 0.3.1 CLI built from the pinned Bloom
+absolute path to the production Bloom 0.3.2 CLI built from the pinned Bloom
 revision. Each episode then uses the real VFS over Bloom IPC with its own
 socket and home; no mount is needed. Endpoint overrides are rejected.
 The transport implementation and CLI binary digest enter the corpus contract,
@@ -96,7 +96,7 @@ fresh clone builds anywhere:
 
 ```toml
 bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "b287d7a35c17c2faac56cbf9369ec292a0ba7cfa",
+                 rev = "03ffc32132f47f05debf2ae87b8f60dbde9431b3",
                  features = ["unsigned-audit-test-seam"] }
 ```
 
@@ -114,14 +114,14 @@ Two things follow from that.
 You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
 for cargo to resolve the dependencies.
 
-The current Bloom pin is `b287d7a35c17c2faac56cbf9369ec292a0ba7cfa` (Bloom 0.3.1). It includes
+The current Bloom pin is `03ffc32132f47f05debf2ae87b8f60dbde9431b3` (Bloom 0.3.2). It includes
 [native Solana/BIP-39 PR #170](https://github.com/bloom-directory/bloom/pull/170)
 and the subsequent v0.2.1 VFS cleanup. The gym follows the current custody
 surface:
 registration/import creates canonical EVM and Solana account-zero children
 together, and the obsolete standalone allocation CLI is not taught. The Broker
-pin is `dd2add2b9d41540521d08c77d19fb467a2d8029e` and the Signer derivation pin is
-`ccc9adb3866b17b87d2774018dcfa015184b1918`. The gym's
+pin is `85e9a99985b2d103a084fb2720015f2d61220093` and the Signer derivation pin is
+`97b9ac7e47ee682e59804d04f6288419f3598a58`. The gym's
 Petal host denies reusable signing keys and external network
 access; its positive Hyperliquid action uses exact owner-approved signing and
 implemented venue responses are deterministic and allowlisted offline.

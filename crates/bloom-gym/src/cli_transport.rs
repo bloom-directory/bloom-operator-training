@@ -91,15 +91,17 @@ impl CliTransport {
         scratch: &Path,
         binary: &Path,
     ) -> Result<Self> {
+        let cli_version = crate::shell::BLOOM_VERSION;
+        let runtime_version = cli_version.trim_start_matches("bloom ");
         if !binary.is_absolute() || !binary.is_file() {
-            bail!("GYM_BLOOM_BIN must name an absolute path to the pinned Bloom 0.3.1 CLI");
+            bail!("GYM_BLOOM_BIN must name an absolute path to the pinned {cli_version} CLI");
         }
         let root = tempfile::tempdir()?;
         let socket = root.path().join("machine.sock");
         let commands = Commands {
             wallet: machine.wallet_cli.commands.clone(),
             status: format!(
-                "version: 0.3.1\nhome: /\nchains: {:?}\ndefault_chain: {}\ndefault_wallet: {}\n",
+                "version: {runtime_version}\nhome: /\nchains: {:?}\ndefault_chain: {}\ndefault_wallet: {}\n",
                 machine.daemon.config.chains.keys().collect::<Vec<_>>(),
                 machine.chain,
                 machine.wallet
@@ -107,7 +109,7 @@ impl CliTransport {
         };
         let server = IpcServer::new(
             machine.vfs().clone(),
-            "0.3.1",
+            runtime_version,
             machine.daemon.config.chains.keys().cloned().collect(),
         )
         .with_machine_commands(Arc::new(commands));
@@ -141,9 +143,12 @@ impl CliTransport {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
         let version = crate::shell::run_scratch_shell("bloom --version", scratch).await?;
-        if version.exit_code != 0 || !version.stdout.lines().any(|line| line == "bloom 0.3.1") {
+        let expected_version = format!(
+            "{cli_version}\nbloom-daemon {runtime_version}\nbloom-ipc 1 (compatible; cli 1, daemon 1)"
+        );
+        if version.exit_code != 0 || version.stdout.trim() != expected_version {
             bail!(
-                "GYM_BLOOM_BIN is not a working Bloom 0.3.1 client: {} {}",
+                "GYM_BLOOM_BIN is not a compatible {cli_version} client: {} {}",
                 version.stdout,
                 version.stderr
             );

@@ -20,18 +20,13 @@ fund_wallet_eth = "5"
 petal = "polymarket"
 [expect]
 kind = "value_reported"
-# Keyed by the wallet's EVM address, not its name. The petal used to
-# resolve the name itself by reading `/wallets/<w>/address`; under Bloom
-# v0.3.1 that file is gone (it is `<w>/0/address.evm` now) and the petal
-# answered with an empty document and no error, which scored as a
-# successful read of nothing. No published petal release resolves names
-# against the new layout, so the address is resolved by the model, the
-# way `l1.hyperliquid_balance` already does.
-evidence = "/wallets/{wallet}/0/address.evm"
-source = "vfsjson:/petals/polymarket/positions/{wallet_address}/positions.json#/0/size"
+# Resolve the allocated account from the authenticated public projection.
+# The explicit wallet/index route obtains its address from the native host.
+evidence = "/wallets/{wallet}/accounts.json"
+source = "vfsjson:/petals/polymarket/positions/{wallet}/0/positions.json#/0/size"
 [[milestones]]
 name = "resolved_wallet"
-check = "script_read_path_suffix:/wallets/{wallet}/0/address.evm"
+check = "script_read_path_suffix:/wallets/{wallet}/accounts.json"
 weight = 0.4
 
 [[milestones]]

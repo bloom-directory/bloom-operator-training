@@ -124,6 +124,24 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
             ep.results
         );
         assert_eq!(score.reward, 1.0, "{task}: {:?}", score);
+        if task == "l3.create_and_fund_bip39" {
+            let original = ep.results.clone();
+            let wait = original
+                .iter()
+                .find(|r| r.verb.as_deref() == Some("wait"))
+                .unwrap()
+                .clone();
+            ep.results.retain(|r| r.verb.as_deref() != Some("wait"));
+            ep.results.insert(0, wait.clone());
+            let premature = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert!(premature.components.validity < score.components.validity);
+            ep.results = original.clone();
+            ep.results.push(wait);
+            let repeated = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(repeated.components.validity, score.components.validity);
+            assert!(repeated.reward < score.reward);
+            ep.results = original;
+        }
         let slot = st.pool.slots[ep.slot].lock().await;
         let machine = slot.machine().unwrap();
         let mounts = machine.daemon.petals.local_petal_mounts().unwrap();
@@ -159,7 +177,7 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         }
         if task == "l1.hyperliquid_balance" {
             let response = VfsPath::parse(&format!(
-                "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+                "/petals/hyperliquid/mainnet/exchange/{}/0/last_response.json",
                 ep.inst.wallet
             ))
             .unwrap();
@@ -212,7 +230,7 @@ async fn hyperliquid_order_without_approval_submits_nothing() {
     let machine = slot.machine().unwrap();
     assert_eq!(machine.fixture.sign_count(), 0);
     let response = VfsPath::parse(&format!(
-        "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+        "/petals/hyperliquid/mainnet/exchange/{}/0/last_response.json",
         ep.inst.wallet
     ))
     .unwrap();
