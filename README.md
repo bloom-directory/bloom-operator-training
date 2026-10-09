@@ -274,8 +274,12 @@ Petal installation and client-supplied working directories are refused. A fixed
 balance-reading loop and bounded receipt polling keep supported workflows usable.
 Quoted transaction data is preserved exactly.
 
-`--allow-bloom-writes` enables the supported staging, import and confirmation
-routes for an owner-supervised client. `scripts/install-agent.py` configures
+The verified launcher defaults to `BLOOM_OPERATOR_MODE=inspection`, which
+refuses mutations. Set `BLOOM_OPERATOR_MODE=supervised` to request supported
+staging, import and confirmation routes. Automatic server startup then uses
+`--allow-bloom-writes`; an existing endpoint must advertise the same write mode
+or the launcher refuses to attach. This setting enables requests, not approval.
+`scripts/install-agent.py` configures
 OpenCode to ask before executing each command. The model's choice of command
 does not authorize it. The owner must inspect the exact wallet, chain, amount,
 destination and operation before approval; Bloom's signing ceremony remains

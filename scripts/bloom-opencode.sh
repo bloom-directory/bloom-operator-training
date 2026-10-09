@@ -5,6 +5,13 @@
 # Remaining arguments are passed to OpenCode. RUST_LOG=error keeps daemon
 # startup traces out of the model's command observations while retaining errors.
 set -euo pipefail
+OPERATOR_MODE=${BLOOM_OPERATOR_MODE:-inspection}
+SERVER_MODE_ARGS=()
+case "$OPERATOR_MODE" in
+    inspection) ;;
+    supervised) SERVER_MODE_ARGS+=(--allow-bloom-writes) ;;
+    *) echo "BLOOM_OPERATOR_MODE must be inspection or supervised." >&2; exit 64 ;;
+esac
 for argument in "$@"; do
     case "$argument" in
         --auto|--auto=*|-m|-m?*|--model|--model=*|--agent|--agent=*|--attach|--attach=*|--share|--share=*)
@@ -43,7 +50,7 @@ ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
 PY=${PY:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)}
 RELEASE_RESULTS_DIR=${RELEASE_RESULTS_DIR:?Set RELEASE_RESULTS_DIR to the complete held-out evaluation directory}
 RESULTS=("$RELEASE_RESULTS_DIR"/*.json)
-"$PY" scripts/check-model-release.py --adapter "$ADAPTER" "${RESULTS[@]}"
+"$PY" scripts/check-model-release.py --adapter "$ADAPTER" --operator-mode "$OPERATOR_MODE" "${RESULTS[@]}"
 if [[ "$(opencode --version)" != "1.18.16" ]]; then
     echo "This operator requires pinned OpenCode 1.18.16." >&2
     exit 1
@@ -69,7 +76,7 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
+      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
     for _ in $(seq 1 120); do
@@ -83,7 +90,7 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
 fi
 
 # Check loaded bytes, including an endpoint that was healthy before this launch.
-"$PY" scripts/check-model-release.py --adapter "$ADAPTER" --model-url "$MODEL_URL" "${RESULTS[@]}"
+"$PY" scripts/check-model-release.py --adapter "$ADAPTER" --operator-mode "$OPERATOR_MODE" --model-url "$MODEL_URL" "${RESULTS[@]}"
 
 # Inline configuration wins over older installed agent permissions. It contains
 # only this local provider and the owner-supervised Bloom agent, no credentials.

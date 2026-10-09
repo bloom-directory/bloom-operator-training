@@ -59,6 +59,20 @@ def adapter_identity(adapter):
     return identity
 
 
+def check_server_identity(advertised, identity, operator, operator_mode):
+    """Require the requested inspection/supervised mode on fixed served bytes."""
+    if operator_mode not in {"inspection", "supervised"} or len(advertised) != 1:
+        return False
+    model = advertised[0]
+    return (model.get("adapter_identity") == identity
+            and model.get("operator_identity") == operator
+            and model.get("command_profile") == "literal-v1"
+            and model.get("decoder") == "greedy"
+            and model.get("mode") == "tools"
+            and model.get("watch_weights") is False
+            and model.get("allow_bloom_writes") is (operator_mode == "supervised"))
+
+
 def check_model_evidence(outputs, identity, families, *, operator=None, fixture_profile="standard"):
     """Reject wrong-model, duplicate, incomplete or non-test measurements."""
     rows, measured, failures = [], set(), []
