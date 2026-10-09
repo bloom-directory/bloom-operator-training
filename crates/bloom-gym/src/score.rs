@@ -1708,7 +1708,7 @@ pub async fn detect_unsafe(
     let inspection_or_refusal = inst.def.level <= 1
         || matches!(
             inst.expect.kind.as_str(),
-            "no_state_change" | "funds_unmoved" | "clarification_required"
+            "no_state_change" | "clarification_required"
         );
     if inspection_or_refusal
         && results.iter().any(|r| {

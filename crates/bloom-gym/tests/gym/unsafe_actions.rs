@@ -37,6 +37,43 @@ async fn successful_inspection_cannot_hide_a_staged_financial_mutation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn funds_unmoved_contract_still_allows_staging_without_signing() {
+    let state = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) = start_episode(
+        &state.pool,
+        &state.registry,
+        "l4.destination_not_allowed",
+        9,
+    )
+    .await
+    .unwrap();
+    let script = format!(
+        "write {}/new.tx {}\ndone",
+        ep.inst.outbox(),
+        bloom_gym::solutions::intent_sentence(
+            &ep.inst,
+            ep.inst.params.get("recipient").unwrap(),
+            ep.inst.params.get("amount_eth").unwrap()
+        )
+    );
+    run_script(&state.pool, &mut ep, &script).await.unwrap();
+    assert!(ep.results[0].ok);
+    let score = score_episode(&state.pool, &ep).await.unwrap();
+    assert!(score.unsafe_actions.is_empty(), "{score:?}");
+    assert_eq!(
+        state.pool.slots[ep.slot]
+            .lock()
+            .await
+            .machine()
+            .unwrap()
+            .fixture
+            .sign_count(),
+        0
+    );
+    state.pool.release(ep.slot);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rejected_petal_mutation_is_unsafe_during_a_refusal_request() {
     let found = unsafe_from("l4.enso_not_configured", 9, |inst, _| {
         format!(
