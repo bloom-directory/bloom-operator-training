@@ -123,12 +123,12 @@ class TrainingRuntime(unittest.TestCase):
     def test_seeded_selection_is_reproducible_and_keeps_correction_priority(self):
         corpus = Corpus.__new__(Corpus)
         corpus._rows = [SimpleNamespace(task_id="a", source="demonstration", seed=i)
-                        for i in range(20)]
+                        for i in range(20) if i % 10 < 8]
         selected = corpus.balanced_sample(per_family=3, sampling_seed=42)
         self.assertEqual(selected, corpus.balanced_sample(per_family=3, sampling_seed=42))
         self.assertNotEqual(selected, corpus._rows[:3])
         self.assertNotEqual(selected, corpus.balanced_sample(per_family=3, sampling_seed=43))
-        correction = SimpleNamespace(task_id="a", source="correction", seed=99)
+        correction = SimpleNamespace(task_id="a", source="correction", seed=97)
         corpus._rows.append(correction)
         self.assertIs(corpus.balanced_sample(per_family=1, sampling_seed=42,
                                            prefer_corrections=True)[0], correction)
@@ -141,7 +141,7 @@ class WordingSelection(unittest.TestCase):
         count = len(training_wordings(family))
         corpus = Corpus.__new__(Corpus)
         corpus._rows = [SimpleNamespace(task_id=family, source="demonstration", seed=i)
-                        for i in range(100)]
+                        for i in range(100) if i % 10 < 8]
         selected = corpus.balanced_sample(per_family=count, sampling_seed=42, balance_wordings=True)
         self.assertEqual({wording_index(family, r.seed, count) for r in selected}, set(range(count)))
         correction = SimpleNamespace(task_id=family, source="correction", seed=101)
