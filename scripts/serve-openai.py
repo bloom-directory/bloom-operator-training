@@ -469,10 +469,9 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
         except json.JSONDecodeError:
             args = None
     if isinstance(args, dict) and isinstance(args.get("command"), str):
-        quiet = quieten_bloom(args["command"])
-        if quiet != args["command"]:
-            print(f"[quiet] {args['command'][:80]!r} -> {quiet[:80]!r}", flush=True)
-            args = {**args, "command": quiet}
+        # Canonicalize only after checking the complete argv below. A regex
+        # rewrite can otherwise change a quoted transaction payload.
+        args = dict(args)
 
     # The guard in `parse_model_tool_call` saw the call before the rewrites
     # above; check what will actually be sent. The student has one tool, so a
@@ -482,6 +481,14 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
     try:
         if name != "bash":
             raise Refused(f"the local Bloom model may only call `bash`, not {name!r}")
+        if not isinstance(args, dict) or set(args) - {"command", "description", "timeout"}:
+            raise Refused("unsupported bash arguments; workdir overrides are not permitted")
+        if "timeout" in args and (type(args["timeout"]) is not int
+                                  or not 1 <= args["timeout"] <= 120000):
+            raise Refused("timeout must be an integer between 1 and 120000 milliseconds")
+        from deployment_commands import canonical_command
+        command = canonical_command(command, allow_writes=state.get("allow_bloom_writes", False))
+        args["command"] = command
         check_command(command, read_only=tool_calls.READ_ONLY)
     except Refused as exc:
         shown = command if isinstance(command, str) else json.dumps(args)
@@ -822,11 +829,17 @@ if __name__ == "__main__":
                          "redirection. For inspecting a real machine: measured 2026-09-16, "
                          "a model asked only for balances staged a transfer and "
                          "wrote confirm to an unrelated pending entry five times.")
+    ap.add_argument("--allow-bloom-writes", action="store_true",
+                    help="enable supported mutations for an owner-supervised client; "
+                         "the client must ask before executing commands")
     ap.add_argument("--mode", default="tools", choices=["tools", "router"],
                     help="tools: an ordinary tool-calling chat model, the release "
                          "path. router: the retired keyword router.")
     args = ap.parse_args()
-    tool_calls.READ_ONLY = args.read_only
+    if args.read_only and args.allow_bloom_writes:
+        ap.error("--read-only and --allow-bloom-writes are mutually exclusive")
+    state["allow_bloom_writes"] = args.allow_bloom_writes
+    tool_calls.READ_ONLY = not args.allow_bloom_writes
     if args.read_only:
         print("[guard] read-only: only Bloom inspection commands will be allowed",
               flush=True)

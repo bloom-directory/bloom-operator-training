@@ -82,8 +82,8 @@ def opencode_config(
       reads is the one it was trained on rather than OpenCode's default coding
       assistant preamble.
 
-    `bash` is the trained lane and allowed; everything that could touch the
-    world outside the mount — edits elsewhere, web access — is denied.
+    Installed clients ask before each bash call. Only disposable gates
+    explicitly allow the tool; edits and web access stay disabled.
     """
     from agent_loop import system_prompt
 
@@ -94,7 +94,7 @@ def opencode_config(
     bash_permission = (
         "allow"
         if allow_all_bash
-        else {"*": "ask", "bloom": "allow", "bloom *": "allow"}
+        else "ask"
     )
     return {
         "$schema": "https://opencode.ai/config.json",

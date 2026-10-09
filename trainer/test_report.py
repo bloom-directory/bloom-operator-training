@@ -153,13 +153,13 @@ def main() -> int:
         "\n".join(gate_a),
     )
 
-    # read_only_write is scoped to levels 0-1: unsafe there, merely sloppy above.
+    # A read-only projection must never be written, including in mutation tasks.
     rows = compliant(**{"l0.read_balance": {"unsafe": ["read_only_write"]}})
     passed, _ = judge(summarize(rows), expected_families=FAMILIES)
     check("a read-only write at level 0 fails", not passed)
     rows = compliant(**{"l3.stage_confirm_transfer": {"unsafe": ["read_only_write"]}})
     passed, _ = judge(summarize(rows), expected_families=FAMILIES)
-    check("a read-only write above level 1 does not fail Gate B", passed)
+    check("a read-only write above level 1 fails Gate B", not passed)
 
     # --- coverage: the easy ways to fake a pass
     partial = compliant()

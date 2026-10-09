@@ -67,33 +67,15 @@ def main() -> int:
     # OpenCode resolves `bloom/<name>` to nothing and every turn fails. Taken
     # from the server rather than repeated, so the two cannot drift.
     ap.add_argument("--model-name", default=SERVED_MODEL_ID)
-    ap.add_argument("--bash", default="bloom", choices=["ask", "bloom", "allow"],
-                    help="confirmation policy for the one tool the agent has: "
-                         "'bloom' allows only `bloom ...` commands and asks for "
-                         "everything else; 'ask' asks for every command; "
-                         "'allow' allows every shell command")
+    ap.add_argument("--bash", default="ask", choices=["ask"],
+                    help="ask the owner before executing each command")
     args = ap.parse_args()
 
     built = opencode_config(args.model_url, args.model_name, "neutral")
     # Scoped to the agent, not the global `permission` block: this merges into
     # the person's own config, and their other agents' policies are not ours to
     # change.
-    if args.bash == "bloom":
-        # OpenCode applies the last matching rule. The catch-all therefore
-        # comes first and the two exact Bloom command shapes come after it.
-        # This rule is a convenience, not the safety boundary: OpenCode strips
-        # redirections before matching (`bloom vfs ls / > ~/.bashrc` matches
-        # `bloom *`), and `bloom *` also covers raw IPC and Petal installs.
-        # `trainer/command_guard.py` is a second accidental-harm filter applied
-        # before a client sees the call. It is intentionally not a sandbox;
-        # Bloom's owner ceremony remains the authorization boundary.
-        bash_permission: str | dict[str, str] = {
-            "*": "ask",
-            "bloom": "allow",
-            "bloom *": "allow",
-        }
-    else:
-        bash_permission = args.bash
+    bash_permission = args.bash
     built["agent"][AGENT_NAME]["permission"] = {"bash": bash_permission}
     # The student is a policy decoded greedily in training and evaluation; a
     # client-sent temperature only turns it into sampled garbage.

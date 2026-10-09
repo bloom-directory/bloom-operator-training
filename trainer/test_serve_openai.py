@@ -141,6 +141,18 @@ class CommandGuardOnTheWire(unittest.TestCase):
         args = __import__("json").loads(calls[0]["function"]["arguments"])
         self.assertEqual(args["command"], "bloom -q vfs ls /wallets")
 
+    def test_default_server_refuses_mutations(self):
+        content, calls = SERVER.reply_from_generation(
+            self.tagged("bash", "bloom vfs write /wallets/new --data '{\"name\":\"unrequested\"}'"), self.BASH)
+        self.assertIsNone(calls)
+        self.assertIn("It was not run", content)
+
+    def test_shell_escapes_are_refused_on_wire(self):
+        for command in ["bloom status; id", "bloom rpc secret", "bloom status > /tmp/proof"]:
+            with self.subTest(command=command):
+                _, calls = SERVER.reply_from_generation(self.tagged("bash", command), self.BASH)
+                self.assertIsNone(calls)
+
     def test_refused_command_is_prose_not_a_call(self):
         # A redirect to scratch is ordinary work and allowed; one onto the
         # user's shell configuration is not.

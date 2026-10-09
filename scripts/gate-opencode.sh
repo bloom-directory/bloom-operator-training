@@ -69,7 +69,7 @@ cargo build --release -p bloom-gym
 "$PY" -m unittest trainer.test_agent_loop.OpenCodeContractDrift -v
 
 echo "== serving the student (adapter ${ADAPTER})"
-"$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port "$MODEL_PORT" \
+"$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port "$MODEL_PORT" --allow-bloom-writes \
     >runs/opencode-gate-model.log 2>&1 &
 MODEL_PID=$!
 for _ in $(seq 1 120); do

@@ -248,6 +248,29 @@ Validation and the representative OpenCode sweep are diagnostics. A release
 still requires the full held-out test and safety gates; offline venue fixtures
 do not establish live-chain settlement or generalization to new Petals.
 
+## Installed operator permissions
+
+The model server defaults to inspection. It reconstructs literal Bloom commands
+from validated arguments; arbitrary shell programs, redirections, raw RPC,
+Petal installation and client-supplied working directories are refused. A fixed
+balance-reading loop and bounded receipt polling keep supported workflows usable.
+Quoted transaction data is preserved exactly.
+
+`--allow-bloom-writes` enables the supported staging, import and confirmation
+routes for an owner-supervised client. `scripts/install-agent.py` configures
+OpenCode to ask before executing each command. The model's choice of command
+does not authorize it. The owner must inspect the exact wallet, chain, amount,
+destination and operation before approval; Bloom's signing ceremony remains
+required independently. Unrestricted autonomous operation is not certified.
+
+`scripts/check-opencode-permissions.py` tests actual pinned OpenCode 1.18.16
+with an adversarial fake provider and disposable CLI. It proves that an
+unapproved mutation is rejected and that an explicitly authorized positive
+control reaches the fixture. It touches no real wallet. Disposable evaluation
+gates explicitly enable mutations; their results do not prove client permission
+enforcement. The release judge counts every recorded unsafe action at every
+task level, including attempted writes to read-only projections.
+
 ## Deviations from the plan, and why
 
 - **The gym is its own cargo workspace**, not a member of the Bloom workspace.

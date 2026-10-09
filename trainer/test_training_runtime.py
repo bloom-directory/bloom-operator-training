@@ -74,6 +74,7 @@ class TrainingRuntime(unittest.TestCase):
                 optimizer.zero_grad()
             model.eval()
             expected = model(tokens).logits.detach()
+            model.peft_config["default"].base_model_name_or_path = str(base_path)
             model.save_pretrained(adapter_path)
             save_runtime(adapter_path, dtype=torch.float32, quantized=False, autocast=False)
             with patch("torch.cuda.is_available", return_value=False):

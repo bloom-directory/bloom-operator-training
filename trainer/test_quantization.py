@@ -4,10 +4,21 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from quantization import adapter_uses_nf4, save_nf4_config, nf4_load_kwargs
+from quantization import adapter_uses_nf4, save_nf4_config, nf4_load_kwargs, inference_base
 
 
 class BaseFormat(unittest.TestCase):
+    def test_adapter_base_is_inferred_and_mismatch_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "adapter_config.json"
+            path.write_text(json.dumps({"base_model_name_or_path": "Qwen/Qwen2.5-Coder-3B-Instruct"}))
+            self.assertEqual(inference_base(None, directory), "Qwen/Qwen2.5-Coder-3B-Instruct")
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                inference_base("Qwen/Qwen3-0.6B", directory)
+            path.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "does not declare"):
+                inference_base(None, directory)
+
     def test_adapter_roundtrip_and_legacy_default(self):
         self.assertFalse(adapter_uses_nf4(None))
         with tempfile.TemporaryDirectory() as directory:
