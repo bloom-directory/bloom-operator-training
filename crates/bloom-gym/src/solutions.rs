@@ -298,17 +298,19 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         }
         "l3.create_bip39_wallet" => {
             let name = p(inst, "new_wallet");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
+            // Navigation projections coalesce live refreshes for one second.
+            // An immediate harness approval can finish inside that window.
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
         }
         "l3.create_and_fund_bip39" => {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {
             let name = p(inst, "new_wallet");
-            format!("wallet import {name}\napprove\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
+            format!("wallet import {name}\napprove\nwait 1100\nls /wallets\ncat /wallets/{name}/accounts.json\ndone")
         }
         // The wallet names are the answer, so the listing is the whole job.
         "l0.list_wallets" => "wallet list\ndone".to_string(),
