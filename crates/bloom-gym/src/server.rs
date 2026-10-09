@@ -19,7 +19,7 @@ use crate::episode::{
     step_episode, Episode, EpisodeMap, Pool, StepOutcome,
 };
 use crate::score::Score;
-use crate::tasks::{TaskRegistry, Wording};
+use crate::tasks::{FixtureProfile, TaskRegistry, Wording};
 
 pub struct AppState {
     pub pool: Pool,
@@ -96,6 +96,7 @@ struct Health {
     cli_transport_configured: bool,
     mount_error: Option<String>,
     opencode_version: &'static str,
+    fixture_profile: &'static str,
 }
 
 async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
@@ -116,6 +117,7 @@ async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
         cli_transport_configured: std::env::var_os("GYM_BLOOM_BIN").is_some(),
         mount_error: st.pool.last_mount_error(),
         opencode_version: crate::shell::OPENCODE_VERSION,
+        fixture_profile: st.registry.fixture_profile().as_str(),
     })
 }
 
@@ -533,6 +535,11 @@ async fn opencode_contract_endpoint(State(st): State<Arc<AppState>>) -> Json<ser
 /// which is the correct direction to err in.
 fn implementation_hash() -> String {
     const SOURCES: &[&str] = &[
+        include_str!("server.rs"),
+        include_str!("main.rs"),
+        include_str!("shell.rs"),
+        include_str!("cli_transport.rs"),
+        include_str!("fuse_mount.rs"),
         include_str!("score.rs"),
         include_str!("action.rs"),
         include_str!("exec.rs"),
@@ -734,7 +741,15 @@ pub async fn build_state(
     workers: usize,
     log_dir: Option<PathBuf>,
 ) -> anyhow::Result<Arc<AppState>> {
-    let registry = TaskRegistry::load()?;
+    build_state_with_profile(workers, log_dir, FixtureProfile::Standard).await
+}
+
+pub async fn build_state_with_profile(
+    workers: usize,
+    log_dir: Option<PathBuf>,
+    profile: FixtureProfile,
+) -> anyhow::Result<Arc<AppState>> {
+    let registry = TaskRegistry::load_with_profile(profile)?;
     let pool = Pool::spawn(workers).await?;
     let log = match log_dir {
         Some(dir) => {

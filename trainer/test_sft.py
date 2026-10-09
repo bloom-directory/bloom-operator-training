@@ -629,6 +629,14 @@ class CorrectionFirstSampling(unittest.TestCase):
         picked = corpus.balanced_sample(per_family=1)
         self.assertEqual([row.seed for row in picked], [1])
 
+    def test_training_refuses_validation_test_and_held_out_wording_rows(self):
+        from types import SimpleNamespace
+        from trajectory import CorpusError
+        for seed, wording in [(8, "seen"), (9, "seen"), (0, "held_out"), (-1, "seen")]:
+            row = SimpleNamespace(task_id="a", source="demonstration", seed=seed, wording=wording)
+            with self.subTest(seed=seed, wording=wording), self.assertRaises(CorpusError):
+                self.corpus([row]).balanced_sample()
+
 
 class MemoryProbe(unittest.TestCase):
     def test_extremes_run_with_optimizer_state_and_accumulated_gradients(self):

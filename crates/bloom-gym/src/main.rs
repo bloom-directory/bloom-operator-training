@@ -24,6 +24,9 @@ enum Cmd {
         workers: usize,
         #[arg(long)]
         log_dir: Option<PathBuf>,
+        /// Reserve unfamiliar fixture values for test-seed evaluation only.
+        #[arg(long, value_enum, default_value_t = bloom_gym::tasks::FixtureProfile::Standard)]
+        fixture_profile: bloom_gym::tasks::FixtureProfile,
     },
     /// Run one scripted episode of every task family and report the reward.
     Selftest {
@@ -102,8 +105,11 @@ async fn main() -> Result<()> {
             port,
             workers,
             log_dir,
+            fixture_profile,
         }) => {
-            let state = build_state(workers, log_dir).await?;
+            let state =
+                bloom_gym::server::build_state_with_profile(workers, log_dir, fixture_profile)
+                    .await?;
             spawn_reaper(state.clone());
             let app = router(state);
             let addr = format!("127.0.0.1:{port}");

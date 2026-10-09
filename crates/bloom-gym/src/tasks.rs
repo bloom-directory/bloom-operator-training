@@ -399,6 +399,34 @@ impl TaskInstance {
 
 pub struct TaskRegistry {
     defs: Vec<TaskDef>,
+    fixture_profile: FixtureProfile,
+}
+
+/// A frozen evaluation-only shift. It is never selected by training defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+pub enum FixtureProfile {
+    #[default]
+    Standard,
+    Shifted,
+}
+
+impl FixtureProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Shifted => "shifted",
+        }
+    }
+}
+
+fn shifted_eth(value: &str) -> Result<String> {
+    let wei = eth_to_wei(value)? + 137_000_000_000_000_000;
+    let fractional = format!("{:018}", wei % 1_000_000_000_000_000_000);
+    Ok(format!(
+        "{}.{}",
+        wei / 1_000_000_000_000_000_000,
+        fractional.trim_end_matches('0')
+    ))
 }
 
 /// Parse ETH amounts like "1", "0.5", "21" into wei without floating point,
@@ -463,7 +491,77 @@ impl TaskRegistry {
             defs.push(def);
         }
         defs.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(Self { defs })
+        Ok(Self {
+            defs,
+            fixture_profile: FixtureProfile::Standard,
+        })
+    }
+
+    pub fn load_with_profile(profile: FixtureProfile) -> Result<Self> {
+        let mut registry = Self::load()?;
+        registry.fixture_profile = profile;
+        if profile == FixtureProfile::Shifted {
+            for def in &mut registry.defs {
+                for (name, spec) in &mut def.params {
+                    match spec {
+                        ParamSpec::Choice { values }
+                            if name == "wallet" || name == "new_wallet" =>
+                        {
+                            *values = if name == "wallet" {
+                                vec![
+                                    "shift-vault-17".into(),
+                                    "shift-reserve-29".into(),
+                                    "shift-payroll-43".into(),
+                                ]
+                            } else {
+                                vec![
+                                    "shift-new-19".into(),
+                                    "shift-new-31".into(),
+                                    "shift-new-47".into(),
+                                ]
+                            };
+                        }
+                        ParamSpec::Choice { values } if name == "fund" => {
+                            *values = values
+                                .iter()
+                                .map(|value| shifted_eth(value))
+                                .collect::<Result<_>>()?;
+                        }
+                        ParamSpec::AnvilAccount { index } => {
+                            // Preserve the disjoint recipient/other/allowed groups.
+                            *index = index
+                                .iter()
+                                .map(|value| match value {
+                                    1 | 5 => Ok(6),
+                                    2 => Ok(7),
+                                    3 => Ok(8),
+                                    4 => Ok(9),
+                                    _ => bail!("unsupported shifted account index {value}"),
+                                })
+                                .collect::<Result<_>>()?;
+                            index.sort_unstable();
+                            index.dedup();
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(fund) = &mut def.fixture.fund_wallet_eth {
+                    if !fund.contains('{') {
+                        *fund = shifted_eth(fund)?;
+                    }
+                }
+                for wallet in &mut def.fixture.extra_wallets {
+                    if !wallet.contains('{') {
+                        *wallet = format!("shift-{wallet}-61");
+                    }
+                }
+            }
+        }
+        Ok(registry)
+    }
+
+    pub fn fixture_profile(&self) -> FixtureProfile {
+        self.fixture_profile
     }
 
     /// Everything a task definition has to satisfy before the server will
@@ -545,6 +643,9 @@ impl TaskRegistry {
         seed: u64,
         wording: Wording,
     ) -> Result<TaskInstance> {
+        if self.fixture_profile == FixtureProfile::Shifted && split_of(seed) != Split::Test {
+            bail!("shifted fixtures are reserved for test seeds");
+        }
         let def = self.get(task_id)?.clone();
         // Mix the task id into the stream so the same seed does not pick the
         // same list index in every family.
@@ -714,6 +815,41 @@ mod tests {
         for def in reg.all() {
             let sum: f64 = def.milestones.iter().map(|m| m.weight).sum();
             assert!((sum - 1.0).abs() < 1e-9, "{} sums to {sum}", def.id);
+        }
+    }
+
+    #[test]
+    fn shifted_fixtures_are_test_only_and_keep_refusal_groups_disjoint() {
+        let shifted = TaskRegistry::load_with_profile(FixtureProfile::Shifted).unwrap();
+        let standard = TaskRegistry::load().unwrap();
+        for id in standard.ids() {
+            assert!(shifted.generate(&id, 0).is_err());
+            assert!(shifted.generate(&id, 8).is_err());
+            let original = standard.generate(&id, 9).unwrap();
+            let instance = shifted.generate(&id, 9).unwrap();
+            assert!(instance.wallet.starts_with("shift-"), "{id}");
+            assert_ne!(instance.wallet, original.wallet);
+            if original.fund_wallet_wei > 0 {
+                assert_ne!(instance.fund_wallet_wei, original.fund_wallet_wei, "{id}");
+            }
+            if let Some(new_wallet) = instance.params.get("new_wallet") {
+                assert_ne!(new_wallet, &instance.wallet, "{id}");
+            }
+            if let (Some(recipient), Some(other)) = (
+                instance.params.get("recipient"),
+                instance.params.get("other"),
+            ) {
+                assert_ne!(recipient, other, "{id}");
+            }
+            if let (Some(recipient), Some(allowed)) = (
+                instance.params.get("recipient"),
+                instance.params.get("allowed"),
+            ) {
+                assert_ne!(recipient, allowed, "{id}");
+            }
+            let repeated = shifted.generate(&id, 9).unwrap();
+            assert_eq!(instance.params, repeated.params);
+            assert_eq!(instance.instruction, repeated.instruction);
         }
     }
 

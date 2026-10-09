@@ -4,6 +4,51 @@ use bloom_gym::{episode, score::Verdict, server::build_state, solutions};
 use bloom_vfs::{Handler, VfsPath};
 
 #[tokio::test(flavor = "multi_thread")]
+async fn shifted_references_remain_solvable_without_training_values() {
+    let st = bloom_gym::server::build_state_with_profile(
+        1,
+        None,
+        bloom_gym::tasks::FixtureProfile::Shifted,
+    )
+    .await
+    .unwrap();
+    for seed in [9, 19, 29] {
+        for task in st.registry.ids() {
+            eprintln!("shifted reference {task}/{seed}");
+            let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, &task, seed)
+                .await
+                .unwrap();
+            if ep.inst.def.is_bootstrap() {
+                let lines = solutions::neutral_shell_script(&ep.inst);
+                episode::run_shell_lines(&st.pool, &mut ep, &lines)
+                    .await
+                    .unwrap();
+            } else {
+                let context = solutions::SolutionCtx {
+                    pending_ids: episode::list_pending(&st.pool, &ep).await.unwrap(),
+                    wallet_chains: episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
+                };
+                let script = solutions::perfect_script(&ep.inst, &context);
+                episode::run_script(&st.pool, &mut ep, &script)
+                    .await
+                    .unwrap();
+            }
+            let report = solutions::reference_report(&ep.inst, &ep.results);
+            episode::finish_episode(&mut ep, &report);
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            st.pool.release(ep.slot);
+            assert_eq!(
+                score.verdict,
+                Verdict::Pass,
+                "{task}/{seed}: {score:?}; {:?}",
+                ep.results
+            );
+            assert_eq!(score.reward, 1.0, "{task}/{seed}: {score:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn protocol_references_pass_through_the_model_facing_cli() {
     let st = build_state(1, None).await.unwrap();
     for task in [

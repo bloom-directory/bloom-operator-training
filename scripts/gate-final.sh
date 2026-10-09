@@ -35,6 +35,7 @@ OUTDIR=${OUTDIR:-runs/final}
 N=${N:-200}
 MODE=${MODE:-agent}
 WORDING=${WORDING:-both}
+FIXTURE_PROFILE=${FIXTURE_PROFILE:-standard}
 SPLIT=${SPLIT:-test}
 EVAL_SEED=${EVAL_SEED:-1234}
 PORT=${PORT:-8421}
@@ -84,7 +85,7 @@ stop_server() {
 trap stop_server EXIT
 
 start_server() {
-    "$BIN" serve --port "$PORT" --workers "$WORKERS" >"$OUTDIR/server.log" 2>&1 &
+    "$BIN" serve --port "$PORT" --workers "$WORKERS" --fixture-profile "$FIXTURE_PROFILE" >"$OUTDIR/server.log" 2>&1 &
     SERVER_PID=$!
     for _ in $(seq 1 60); do
         if curl -sf "$GYM_URL/healthz" >/dev/null 2>&1; then return 0; fi
@@ -130,4 +131,5 @@ for family in $FAMILIES; do
 done
 
 echo "== judging"
-"$PY" trainer/judge.py "$OUTDIR"/*.json --out "$OUTDIR/verdict.json"
+"$PY" scripts/check-model-release.py --adapter "$ADAPTER" \
+    --fixture-profile "$FIXTURE_PROFILE" "$OUTDIR"/*.json | tee "$OUTDIR/model-gates.txt"

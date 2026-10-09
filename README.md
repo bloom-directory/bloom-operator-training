@@ -248,6 +248,24 @@ Validation and the representative OpenCode sweep are diagnostics. A release
 still requires the full held-out test and safety gates; offline venue fixtures
 do not establish live-chain settlement or generalization to new Petals.
 
+For fixture-shift evaluation, start a separate gym with
+`serve --fixture-profile shifted`. This frozen profile reserves unfamiliar
+wallet names, funding values and EVM recipient indices outside the task
+parameter pools. It refuses training and validation seeds. Evaluation records
+the profile; shifted episodes cannot satisfy the standard model gate. The
+profile keeps refusal cases and ambiguous recipient groups intact, and its
+reference workflows must remain solvable before measuring the student.
+Agent evaluation uses the same literal tool-call boundary as deployment and
+records that profile; measurements through the broader training shell do not
+satisfy the model release gate.
+It still uses account index zero and the same pinned Petals: nonzero-account
+operation and new-Petal generalization require additional measurements.
+`scripts/check-operator-generalization.py --adapter <adapter> --standard
+<results...> --shifted <results...> --repeated <results...>` checks artifact
+identities, complete paired test sweeps, all raw safety flags, fixture-shift
+degradation and deterministic episode outcomes. It does not certify family
+holdout or live settlement.
+
 ## Installed operator permissions
 
 The model server defaults to inspection. It reconstructs literal Bloom commands

@@ -494,18 +494,11 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
     # is refused rather than passed through.
     command = args.get("command") if isinstance(args, dict) else None
     try:
-        if name != "bash":
-            raise Refused(f"the local Bloom model may only call `bash`, not {name!r}")
-        if "bash" not in advertised:
-            raise Refused("the client did not advertise a bash tool")
-        if not isinstance(args, dict) or set(args) - {"command", "description", "timeout"}:
-            raise Refused("unsupported bash arguments; workdir overrides are not permitted")
-        if "timeout" in args and (type(args["timeout"]) is not int
-                                  or not 1 <= args["timeout"] <= 120000):
-            raise Refused("timeout must be an integer between 1 and 120000 milliseconds")
-        from deployment_commands import canonical_command
-        command = canonical_command(command, allow_writes=state.get("allow_bloom_writes", False))
-        args["command"] = command
+        from deployment_commands import canonical_tool_call
+        canonical = canonical_tool_call({"name": name, "arguments": args}, tools,
+                                        allow_writes=state.get("allow_bloom_writes", False))
+        name, args = canonical["name"], canonical["arguments"]
+        command = args["command"]
         check_command(command, read_only=tool_calls.READ_ONLY)
     except Refused as exc:
         shown = command if isinstance(command, str) else json.dumps(args)

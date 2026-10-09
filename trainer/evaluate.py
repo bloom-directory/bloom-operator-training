@@ -325,7 +325,11 @@ def main():
         else [int(x) for x in args.levels.split(",") if x != ""]
     )
     gym = Gym()
-    print(f"[gym] {gym.health()}")
+    environment = gym.health()
+    print(f"[gym] {environment}")
+    fixture_profile = environment.get("fixture_profile", "standard")
+    if fixture_profile != "standard" and args.split != "test":
+        raise SystemExit("Shifted fixtures are reserved for test evaluation")
 
     # The fixed seed makes the evaluation set identical across runs, which is
     # what makes "+0.15 over baseline" a measurable claim.
@@ -342,7 +346,7 @@ def main():
         # against an interface it was never trained for.
         tools = [gym.opencode_contract()["contract"]["tool_contract"]]
         policy = StudentPolicy.load(args.model, args.adapter, tools,
-                                    temperature=args.temperature)
+                                    temperature=args.temperature, deployment_profile=True)
         rows = run_agent_mode(gym, pairs, wordings, policy, args)
     else:
         # The single-turn script mode predates the neutral lane and has no
@@ -375,6 +379,9 @@ def main():
         "adapter": args.adapter,
         "adapter_identity": measured_adapter,
         "operator_identity": measured_operator,
+        "fixture_profile": fixture_profile,
+        "command_profile": "literal-v1" if args.mode == "agent" else "script",
+        "verifier_revision": environment["verifier_revision"],
         "mode": args.mode,
         "wording": args.wording,
         "split": args.split,
