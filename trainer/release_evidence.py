@@ -14,7 +14,8 @@ def adapter_identity(adapter):
     required = {"adapter_config.json", "adapter_model.safetensors", "training-runtime.json",
                 "tokenizer_config.json", "tokenizer.json"}
     optional = {"base-quantization.json", "special_tokens_map.json", "added_tokens.json",
-                "vocab.json", "merges.txt", "tokenizer.model"}
+                "vocab.json", "merges.txt", "tokenizer.model", "chat_template.jinja"}
+    optional.update(path.relative_to(root).as_posix() for path in (root / "chat_templates").glob("*.jinja"))
     missing = [name for name in sorted(required) if not (root / name).is_file()]
     if missing:
         raise ValueError(f"Incomplete operator adapter: {missing}")
