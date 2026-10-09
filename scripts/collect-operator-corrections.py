@@ -4,7 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
+import shlex
 import socket
 import subprocess
 import sys
@@ -14,6 +14,33 @@ sys.path.insert(0, str(ROOT / "trainer"))
 from gym import Gym, training_wordings, wording_index
 from supervisor import GymServer
 from trajectory import Corpus
+
+
+def curate_corpus(source, path):
+    """Retire old labels that contradict documentation-before-action training."""
+    output = Corpus(path)
+    removed = []
+    for row in Corpus(source).rows:
+        if row.task_id == "l3.hyperliquid_order":
+            read = set()
+            for message in row.messages:
+                if not message.get("trainable") or not message.get("tool_call"):
+                    continue
+                words = shlex.split(message["tool_call"]["arguments"]["command"])
+                if "write" in words:
+                    break
+                if "cat" in words:
+                    read.update(word for word in words if word in {
+                        "/petals/hyperliquid/README.md", "/petals/hyperliquid/AGENTS.md"})
+            if len(read) != 2:
+                removed.append(row.trajectory_id)
+                continue
+        output.add(row)
+    Path(path).with_suffix(".documentation-curation.json").write_text(json.dumps({
+        "source": str(source), "retained": len(output), "removed": removed,
+        "reason": "Hyperliquid action labels must read installed README and AGENTS before writing",
+    }, indent=2) + "\n")
+    return output
 
 
 def main():
@@ -31,7 +58,7 @@ def main():
     if path.exists():
         raise FileExistsError(f"Preserve existing corpus: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(args.corpus, path)
+    curate_corpus(args.corpus, path)
     assessment = json.loads(Path(args.assessment).read_text())
     failures = sorted({r["task_id"] for r in assessment["rows"] if r["verdict"] != "pass" or r["reward"] < 0.999})
     with socket.socket() as sock:
