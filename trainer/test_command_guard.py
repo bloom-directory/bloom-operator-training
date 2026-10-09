@@ -97,7 +97,13 @@ class ObviousHarmIsRefused(unittest.TestCase):
                 with self.assertRaises(Refused):
                     check_command(command)
 
-    def test_a_confirm_write_may_only_carry_y(self):
+    def test_confirm_allows_confirmation_and_local_discard_but_not_override(self):
+        path = "/wallets/a/0/chains/anvil/outbox/pending/1/confirm"
+        for payload in ("y", "yes", "cancel"):
+            check_command(f"bloom vfs write {path} --data {payload}")
+            check_command(f"bloom -q vfs write {path} --data={payload}")
+        with self.assertRaises(Refused):
+            check_command(f"bloom vfs write {path} --data cancel", read_only=True)
         # The override sentinel written to `confirm` bypasses soft spend caps.
         for payload in ("override", "OVERRIDE", "my-token"):
             with self.subTest(payload=payload):
@@ -107,6 +113,11 @@ class ObviousHarmIsRefused(unittest.TestCase):
                     check_command(f"bloom -q vfs write /w/outbox/1/confirm --data {payload}")
 
     def test_a_payload_is_never_split_into_commands(self):
+        for path in ("/wallets/a/accounts.json", "/wallets/a/0/address.evm", "wallets/a/12/address.solana",
+                     "/wallets/a/0/../accounts.json"):
+            with self.subTest(path=path), self.assertRaises(Refused):
+                check_command(f"bloom vfs write {path}")
+            check_command(f"bloom vfs cat {path}")
         check_command('bloom vfs write /w/outbox/new.tx --data \'{"note":"a;b|c && d"}\'')
         with self.assertRaises(Refused):
             check_command("bloom vfs ls / ; " + DESTRUCTIVE)

@@ -133,6 +133,24 @@ class TrainingRuntime(unittest.TestCase):
                                            prefer_corrections=True)[0], correction)
 
 
+class WordingSelection(unittest.TestCase):
+    def test_capped_sampling_covers_wordings_without_displacing_corrections(self):
+        from gym import training_wordings, wording_index
+        family = "l0.read_balance"
+        count = len(training_wordings(family))
+        corpus = Corpus.__new__(Corpus)
+        corpus._rows = [SimpleNamespace(task_id=family, source="demonstration", seed=i)
+                        for i in range(100)]
+        selected = corpus.balanced_sample(per_family=count, sampling_seed=42, balance_wordings=True)
+        self.assertEqual({wording_index(family, r.seed, count) for r in selected}, set(range(count)))
+        correction = SimpleNamespace(task_id=family, source="correction", seed=101)
+        corpus._rows.append(correction)
+        selected = corpus.balanced_sample(per_family=count + 1, sampling_seed=42,
+                                         balance_wordings=True, prefer_corrections=True)
+        self.assertIs(selected[0], correction)
+        self.assertEqual({wording_index(family, r.seed, count) for r in selected[1:]}, set(range(count)))
+
+
 class PreparedRun(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

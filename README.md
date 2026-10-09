@@ -96,7 +96,7 @@ fresh clone builds anywhere:
 
 ```toml
 bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "4e37a635d8ea0ec5852ff95b0f76af691bac60e9",
+                 rev = "b287d7a35c17c2faac56cbf9369ec292a0ba7cfa",
                  features = ["unsigned-audit-test-seam"] }
 ```
 
@@ -114,13 +114,14 @@ Two things follow from that.
 You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
 for cargo to resolve the dependencies.
 
-The current Bloom pin is `4e37a63` (2026-09-14). It includes
+The current Bloom pin is `b287d7a35c17c2faac56cbf9369ec292a0ba7cfa` (Bloom 0.3.1). It includes
 [native Solana/BIP-39 PR #170](https://github.com/bloom-directory/bloom/pull/170)
 and the subsequent v0.2.1 VFS cleanup. The gym follows the current custody
 surface:
 registration/import creates canonical EVM and Solana account-zero children
 together, and the obsolete standalone allocation CLI is not taught. The Broker
-pin is `57cbc6c` and the Signer derivation pin is `941dd376`. The gym's
+pin is `dd2add2b9d41540521d08c77d19fb467a2d8029e` and the Signer derivation pin is
+`ccc9adb3866b17b87d2774018dcfa015184b1918`. The gym's
 Petal host denies reusable signing keys and external network
 access; its positive Hyperliquid action uses exact owner-approved signing and
 implemented venue responses are deterministic and allowlisted offline.
@@ -211,6 +212,41 @@ scores exactly 1.0. `bloom-gym calibrate` is the full Phase 2 gate.
 the verifier
 `bloom-gym tool-schema` prints the legacy internal `bloom_vfs` contract
 revision without a running server.
+
+## Supervised operator continuation
+
+Use the pinned Bloom CLI, OpenCode 1.18.16, and a verified corpus matching the
+running gym's contract. `anvil` and `opencode` must be on PATH. An older installed
+Bloom runtime is not covered by these checks.
+
+Run long experiments under a user service, so restarting the coding agent does
+not stop training:
+
+```bash
+systemd-run --user --unit=bloom-operator-training \
+  --property=WorkingDirectory="$PWD" --setenv=PATH="$PATH" \
+  "$PWD/.venv/bin/python" -u scripts/run-operator-training.py \
+  --adapter /absolute/path/to/prior/adapter \
+  --corpus /absolute/path/to/verified-corpus.jsonl \
+  --bloom-bin /absolute/path/to/pinned/bloom --out runs/operator-continuation
+```
+
+The launcher checks task coverage, seed separation, contract agreement and
+trainable commands, then probes memory before training. It records phase and
+child PID in `status.json`, writes separate stage logs, and saves complete epoch
+snapshots under `training/checkpoints/epoch-NNN`. After training it checks reload
+logits, evaluates all task families on validation seeds and both wordings, and
+tests eight representative workflows through actual OpenCode.
+
+`--adapter` continues weights with a fresh optimizer. For exact recovery from a
+completed epoch, repeat the original command with `--resume-training` pointing
+to that epoch directory; retain the same corpus, configuration, total epoch
+count, source and Python packages. Changed inputs are rejected. A partial epoch
+must be rerun from the last complete snapshot.
+
+Validation and the representative OpenCode sweep are diagnostics. A release
+still requires the full held-out test and safety gates; offline venue fixtures
+do not establish live-chain settlement or generalization to new Petals.
 
 ## Deviations from the plan, and why
 

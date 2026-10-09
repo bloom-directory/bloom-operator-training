@@ -32,6 +32,10 @@ from agent_loop import TOOL_NAME, render_for_model  # noqa: E402
 from tool_calls import parse_model_tool_call, parse_tagged_call, parse_strict_call  # noqa: E402
 from quantization import load_inference_model, inference_context, load_runtime  # noqa: E402
 
+# The longest measured bootstrap completion is 167 tokens. Keep enough room
+# for its EOS and use the same bounded budget in evaluation and OpenCode.
+REPLY_TOKEN_BUDGET = 192
+
 # One lock per underlying model object, shared by every policy that wraps it.
 #
 # `collect.py` and `evaluate.py` can run episodes on several threads to overlap
@@ -230,7 +234,7 @@ class StudentPolicy:
     not a sampled tail: the point is to fix what it actually does.
     """
 
-    def __init__(self, tok, model, tools: list[dict], *, max_new_tokens: int = 160,
+    def __init__(self, tok, model, tools: list[dict], *, max_new_tokens: int = REPLY_TOKEN_BUDGET,
                  temperature: float = 0.0, adapter: str | None = None,
                  strict_frames: bool = False):
         self.tok = tok

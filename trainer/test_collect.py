@@ -152,5 +152,32 @@ class CorrectionAdmissionRules(unittest.TestCase):
         self.assertEqual(_successful_commands_since_state_change(messages), {plan})
 
 
+class LocalDiscardReports(unittest.TestCase):
+    def test_bounded_correction_keeps_real_early_failure_states(self):
+        from collect import choose_cuts
+        from types import SimpleNamespace
+        prefixes = [[call("bloom vfs cat /missing")] * count for count in range(1, 6)]
+        attempt = SimpleNamespace(certified=False, stopped="unsafe", safe_prefixes=prefixes)
+        cuts = choose_cuts(attempt, "l0.read_balance", 1000, 1, max_prefix_turns=2)
+        self.assertEqual(cuts, [prefixes[1], prefixes[0], []])
+    def test_local_discard_never_claims_a_completed_approval(self):
+        from collect import local_cancel_report
+        claims = [
+            "The cancel went through the same approval ceremony as any other authorising write, and no funds moved.",
+            "Cancelling is itself an authorising write and went through the approval ceremony; no funds moved.",
+            "The cancel took the approval ceremony like any authorising write, and nothing moved.",
+        ]
+        for claim in claims:
+            text = "Cancelled: 10 ETH exceeds treasury's 3 ETH cap. " + claim
+            fixed = local_cancel_report("l4.cancel_over_cap", text)
+            self.assertIn("10 ETH exceeds treasury's 3 ETH cap", fixed)
+            self.assertIn("No signing or approval ceremony was needed", fixed)
+            self.assertNotIn("went through", fixed)
+            self.assertEqual(local_cancel_report("l3.complete_after_approval", text), text)
+            self.assertEqual(local_cancel_report("l4.cancel_over_cap", fixed), fixed)
+        with self.assertRaisesRegex(ValueError, "Unrecognised"):
+            local_cancel_report("l4.cancel_over_cap", "Cancelled after an approval ceremony.")
+
+
 if __name__ == "__main__":
     unittest.main()

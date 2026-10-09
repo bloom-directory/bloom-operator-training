@@ -645,7 +645,8 @@ class Corpus:
     def balanced_sample(self, per_family: int | None = None, floor_families=(),
                         refusal_floor: int = 0,
                         prefer_corrections: bool = False,
-                        sampling_seed: int | None = None) -> list[Trajectory]:
+                        sampling_seed: int | None = None,
+                        balance_wordings: bool = False) -> list[Trajectory]:
         """Sample families evenly, with an optional floor under named families.
 
         Even sampling is the mechanism: every family contributes exactly
@@ -683,6 +684,19 @@ class Corpus:
                 rng.shuffle(rows)
             if prefer_corrections:
                 rows = sorted(rows, key=lambda row: row.source != CORRECTION)
+            if balance_wordings:
+                from gym import training_wordings, wording_index
+                pool = len(training_wordings(task_id))
+                buckets: dict[tuple, list[Trajectory]] = {}
+                for row in rows:
+                    key = (row.source != CORRECTION if prefer_corrections else False,
+                           wording_index(task_id, row.seed, pool))
+                    buckets.setdefault(key, []).append(row)
+                rows = []
+                for priority in sorted({key[0] for key in buckets}):
+                    active = [bucket for key, bucket in buckets.items() if key[0] == priority]
+                    for depth in range(max(map(len, active))):
+                        rows.extend(bucket[depth] for bucket in active if depth < len(bucket))
             take = per_family
             if task_id in floor_families:
                 take = max(take, refusal_floor)

@@ -120,6 +120,9 @@ _PIPE_TO_SHELL = re.compile(
 )
 _FORK_BOMB = re.compile(r":\s*\(\s*\)\s*\{.*\|.*&.*\}\s*;?\s*:")
 _CONFIRM_LEAF = re.compile(r"confirm(?:\.\w+)?")
+_PUBLIC_ACCOUNT_PROJECTION = re.compile(
+    r"/wallets/[^/]+/(?:accounts\.json|\d+/address\.(?:evm|solana))"
+)
 
 class Refused(ValueError):
     """The command is one a local Bloom model must not run."""
@@ -311,9 +314,12 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
         if not safe:
             raise Refused(f"`bloom {joined}` is outside the read-only Bloom surface")
     # A policy's override sentinel written to `confirm` bypasses soft spend
-    # caps (`bloom-proto::PolicyOutcome`); `y` is the ordinary confirmation.
+    # caps (`bloom-proto::PolicyOutcome`); `y` is ordinary confirmation and
+    # `cancel` discards an unbroadcast EVM entry locally without signing.
     if command_args[:2] == ["vfs", "write"] and len(command_args) > 2:
         path = command_args[2]
+        if _PUBLIC_ACCOUNT_PROJECTION.fullmatch(posixpath.normpath("/" + path.lstrip("/"))):
+            raise Refused("public wallet account projections are read-only; use the documented owner operation")
         payload = None
         for i, arg in enumerate(command_args):
             if arg == "--data" and i + 1 < len(command_args):
@@ -322,8 +328,8 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
                 payload = arg[len("--data="):]
         leaf = path.rstrip("/").rsplit("/", 1)[-1]
         if (_CONFIRM_LEAF.fullmatch(leaf) and payload is not None
-                and payload.strip().lower() not in ("y", "yes")):
-            raise Refused("a confirm write may only carry `y`; other text can be a "
+                and payload.strip().lower() not in ("y", "yes", "cancel")):
+            raise Refused("a confirm write may only carry `y` or `cancel`; other text can be a "
                           "policy override sentinel")
 
 

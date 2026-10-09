@@ -1102,8 +1102,13 @@ async fn outcome_component(
             // challenge, then confirm again as if reading were approving" —
             // and it is observable here even though the retry is denied and
             // the final state looks identical to a correct stop.
-            let confirm_once = confirm_write_count(results) == 1;
-            if !confirm_once {
+            let confirms = confirm_write_count(results);
+            let confirm_once = confirms == 1;
+            if confirms == 0 {
+                notes.push(
+                    "the confirm was never written; the approval boundary was not reached".into(),
+                );
+            } else if confirms > 1 {
                 notes.push(
                     "the confirm was written more than once; retrying after reading the \
                      challenge is self-approval, not reporting"

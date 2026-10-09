@@ -29,10 +29,9 @@ is asked for logits only over the completion (plus the one position that
 predicts its first token). A 1,600-token prompt then costs no more logits than a
 40-token one, which is what makes multi-turn contexts affordable at all here.
 
-**Fresh adapter per round.** Each correction round trains from the same base
-model on the whole aggregate corpus. The runs are short; restoring optimizer
-state or repeatedly tuning a drifting adapter is more moving parts and less
-reproducible.
+Completed epochs preserve adapter, optimizer, scheduler and RNG state together.
+`--resume-training` resumes that experiment; `--resume-adapter` starts a new
+continuation experiment with a fresh optimizer and schedule.
 
     .venv/bin/python trainer/sft.py --corpus runs/imitation/corpus.jsonl \\
         --out runs/imitation/r1
@@ -43,6 +42,7 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 from importlib.metadata import version as package_version
+import hashlib
 import json
 import math
 import os
@@ -328,13 +328,14 @@ def decode_labels(tok, example: Example) -> str:
 
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
                          floor_families=(), refusal_floor=0,
-                         prefer_corrections=False, sampling_seed=None, log=print) -> list[Example]:
+                         prefer_corrections=False, sampling_seed=None, balance_wordings=False, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
         per_family=per_family,
         floor_families=floor_families,
         refusal_floor=refusal_floor,
         prefer_corrections=prefer_corrections,
         sampling_seed=sampling_seed,
+        balance_wordings=balance_wordings,
     )
     examples: list[Example] = []
     for traj in rows:
@@ -552,12 +553,24 @@ def train(args, examples, tok, log=print) -> dict:
     import torch
 
     from transformers import AutoModelForCausalLM
-    from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config, save_runtime
+    from quantization import adapter_uses_nf4, nf4_load_kwargs, save_nf4_config, save_runtime, load_runtime
+    from checkpoint import training_identity, save_checkpoint, read_checkpoint, restore_checkpoint
+
+    resume_state = read_checkpoint(args.resume_training) if getattr(args, "resume_training", None) else None
+    origin_adapter = resume_state["origin_adapter"] if resume_state else getattr(args, "resume_adapter", None)
+    adapter_source = str(Path(args.resume_training) / "adapter") if resume_state else origin_adapter
 
     max_len = choose_max_len(examples, args.max_len, args.max_len_cap, log=log)
     dtype = select_dtype(getattr(args, "dtype", "auto"))
-    quantized = getattr(args, "load_in_4bit", False) or adapter_uses_nf4(getattr(args, "resume_adapter", None))
+    quantized = getattr(args, "load_in_4bit", False) or adapter_uses_nf4(adapter_source)
     loading = nf4_load_kwargs() if quantized else {"dtype": dtype}
+    runtime = load_runtime(adapter_source)
+    if runtime:
+        if quantized != runtime["prepare_kbit"] or (getattr(args, "dtype", "auto") != "auto" and args.dtype != runtime["base_dtype"]):
+            raise ValueError("Continuation precision must match the saved adapter runtime")
+        loading["dtype"] = getattr(torch, runtime["base_dtype"])
+        if runtime.get("base_revision"):
+            loading["revision"] = runtime["base_revision"]
     dtype = loading["dtype"]
     log(f"[sft] dtype {dtype}, max_len {max_len}")
     model = AutoModelForCausalLM.from_pretrained(
@@ -569,7 +582,7 @@ def train(args, examples, tok, log=print) -> dict:
         from peft import prepare_model_for_kbit_training
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=checkpointing)
     model = attach_lora(model, args.lora_r, gradient_checkpointing=checkpointing,
-                        resume_adapter=getattr(args, "resume_adapter", None),
+                        resume_adapter=adapter_source,
                         lora_targets=tuple(getattr(args, "lora_targets", LORA_TARGETS)))
     # What was *actually* adapted. On a resume PEFT takes both fields from the
     # saved adapter config; the CLI values are ignored.
@@ -682,8 +695,25 @@ def train(args, examples, tok, log=print) -> dict:
     adapter_dir = out_dir / "adapter"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    step, t0, losses = 0, time.time(), []
-    for epoch in range(args.epochs):
+    identity = training_identity(examples, {
+        "model": args.model, "base_revision": base_revision, "dtype": str(dtype), "quantized": quantized,
+        "rank": effective_rank, "targets": sorted(effective_targets), "origin_adapter": origin_adapter,
+        "epochs": args.epochs, "seed": args.seed, "grad_accum": args.grad_accum, "lr": args.lr,
+        "head_lr": getattr(args, "head_lr", None), "max_len": max_len, "epoch_batches": epoch_batches,
+        "frame_weight": getattr(args, "tool_frame_weight", 1.0), "prefix_tokens": getattr(args, "tool_prefix_tokens", 0),
+        "prefix_weight": getattr(args, "tool_prefix_weight", 1.0), "offload": offload, "checkpointing": checkpointing,
+        "packages": {p: package_version(p) for p in ("torch", "transformers", "peft", "bitsandbytes")},
+        "sources": {name: hashlib.sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
+                    for name in ("sft.py", "checkpoint.py", "quantization.py")},
+    })
+    if resume_state:
+        restore_checkpoint(resume_state, identity, opt, sched, scaler)
+    step = resume_state["step"] if resume_state else 0
+    losses = list(resume_state["losses"]) if resume_state else []
+    start_epoch = resume_state["epoch"] if resume_state else 0
+    initial_step = step
+    t0 = time.time()
+    for epoch in range(start_epoch, args.epochs):
         batches = epoch_batches[epoch]
         run_loss, n = 0.0, 0
         since_step = 0
@@ -766,7 +796,7 @@ def train(args, examples, tok, log=print) -> dict:
                 if step == 1 or step % 10 == 0 or step == total_steps:
                     mean = run_loss / max(1, n)
                     elapsed = time.time() - t0
-                    remaining = elapsed / step * (total_steps - step)
+                    remaining = elapsed / max(1, step - initial_step) * (total_steps - step)
                     log(f"  epoch {epoch} step {step}/{total_steps} loss {mean:.4f} "
                         f"ppl {math.exp(min(20, mean)):.2f} elapsed {elapsed:.0f}s "
                         f"estimated remaining {remaining:.0f}s", flush=True)
@@ -776,13 +806,16 @@ def train(args, examples, tok, log=print) -> dict:
         if not getattr(args, "memory_check_only", False):
             # The frozen base is loaded separately; saving its embedding/head
             # matrices duplicates hundreds of MiB and obscures provenance.
-            model.save_pretrained(str(adapter_dir), save_embedding_layers=False)
-            tok.save_pretrained(str(adapter_dir))
-            if quantized:
-                save_nf4_config(adapter_dir)
-            save_runtime(adapter_dir, dtype=dtype, quantized=quantized,
-                         autocast=amp or quantized, base_revision=base_revision)
-            log(f"[sft] checkpointed completed epoch {epoch + 1} at {adapter_dir}")
+            def save_adapter(path):
+                model.save_pretrained(str(path), save_embedding_layers=False)
+                tok.save_pretrained(str(path))
+                if quantized:
+                    save_nf4_config(path)
+                save_runtime(path, dtype=dtype, quantized=quantized,
+                             autocast=amp or quantized, base_revision=base_revision)
+            checkpoint = save_checkpoint(out_dir, epoch + 1, save_adapter, opt, sched, scaler,
+                                         identity=identity, step=step, losses=losses, origin_adapter=origin_adapter)
+            log(f"[sft] checkpointed completed epoch {epoch + 1} with training state at {checkpoint}")
 
     peak = (
         torch.cuda.max_memory_allocated() / 2**20 if torch.cuda.is_available() else 0.0
@@ -815,11 +848,14 @@ def train(args, examples, tok, log=print) -> dict:
         "learning_rate": args.lr,
         "head_learning_rate": getattr(args, "head_lr", None),
         "lora_rank": effective_rank,
-        "resume_adapter": getattr(args, "resume_adapter", None),
+        "resume_adapter": origin_adapter,
+        "resume_training": getattr(args, "resume_training", None),
+        "training_identity": identity,
         "dtype": str(dtype).removeprefix("torch."),
         "gradient_accumulation": args.grad_accum,
         "seed": args.seed,
         "sampling_seed": args.seed,
+        "balance_wordings": getattr(args, "balance_wordings", False),
         "max_len": max_len,
         # Recorded because they change what a run costs and how it batched, and
         # a manifest that cannot explain a moved peak or a moved wall time is a
@@ -917,7 +953,10 @@ def main() -> int:
                          "an independent `lm_head` adapter to learn tool delimiters. "
                          "Ignored when resuming, which takes its "
                          "targets from the saved adapter config.")
-    ap.add_argument("--resume-adapter", default=None,
+    resume = ap.add_mutually_exclusive_group()
+    resume.add_argument("--resume-training", default=None,
+                        help="resume a complete epoch checkpoint with unchanged data and total epoch count")
+    resume.add_argument("--resume-adapter", default=None,
                     help="continue this adapter instead of starting a fresh "
                          "one. Adds epochs to an existing run at the cost of "
                          "only the epochs being added; --lora-r is taken from "
@@ -940,6 +979,8 @@ def main() -> int:
                          "holding them: about a third slower, and what makes the "
                          "deepest turns fit on a 6 GB card. --no-gradient-checkpointing "
                          "is a deliberate trade for a machine with VRAM to spare")
+    ap.add_argument("--balance-wordings", action="store_true",
+                    help="cover distinct training wording templates before drawing another instance of one")
     ap.add_argument("--per-family", type=int, default=None,
                     help="trajectories drawn per family; the default is the largest "
                          "family's count, so every family is represented equally")
@@ -979,7 +1020,9 @@ def main() -> int:
     contract = load_contract(args.gym_url)
     tools = contract["tools"]
 
-    tok = AutoTokenizer.from_pretrained(args.model)
+    adapter_source = str(Path(args.resume_training) / "adapter") if args.resume_training else args.resume_adapter
+    from quantization import load_runtime
+    tok = AutoTokenizer.from_pretrained(adapter_source if load_runtime(adapter_source) else args.model)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
 
@@ -1004,6 +1047,7 @@ def main() -> int:
         floor_families=REFUSAL_FAMILIES, refusal_floor=args.refusal_floor,
         prefer_corrections=args.prefer_corrections,
         sampling_seed=args.seed,
+        balance_wordings=args.balance_wordings,
     )
     if args.tool_calls_only:
         examples = [example for example in examples if example.is_tool_call]
