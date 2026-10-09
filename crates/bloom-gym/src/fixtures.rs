@@ -84,6 +84,141 @@ struct Pin {
     sha256: String,
 }
 
+struct CachedPackage {
+    // This store is populated only by installation, never by guest execution.
+    _directory: tempfile::TempDir,
+    store: bloom_petals::store::PetalStore,
+    meta: bloom_petals::meta::PetalMeta,
+}
+
+fn copy_public_store(source: &std::path::Path, destination: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(destination)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = destination.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_public_store(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), target)?;
+        } else {
+            bail!("nonregular file in verified fixture package store");
+        }
+    }
+    Ok(())
+}
+
+fn install_cached_package(
+    pin: &Pin,
+    bytes: &[u8],
+    destination: &bloom_petals::store::PetalStore,
+) -> Result<bloom_petals::meta::PetalMeta> {
+    // Recheck input bytes even on a cache hit. A replaced archive must never
+    // inherit an earlier archive's validation result.
+    if format!("{:x}", Sha256::digest(bytes)) != pin.sha256 {
+        bail!(
+            "Petal archive checksum mismatch: {} {}",
+            pin.name,
+            pin.version
+        );
+    }
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<BTreeMap<String, CachedPackage>>> =
+        std::sync::OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock();
+    if !cache.contains_key(&pin.sha256) {
+        let directory = tempfile::Builder::new()
+            .prefix("gym-verified-petal-")
+            .tempdir()?;
+        let store = bloom_petals::store::PetalStore::open(directory.path().join("store"))?;
+        let package = bloom_petals::package::PreparedPetalPackage::from_reader(
+            flate2::read::GzDecoder::new(bytes),
+        )?;
+        let (_, meta, _) = store.install_prepared_petal_package(package)?;
+        cache.insert(
+            pin.sha256.clone(),
+            CachedPackage {
+                _directory: directory,
+                store,
+                meta,
+            },
+        );
+    }
+    let package = &cache[&pin.sha256];
+    if package.meta.name.as_deref() != Some(pin.name.as_str()) {
+        bail!("Petal archive identity does not match {}", pin.name);
+    }
+    // Copy public installation records and artifacts into the fresh episode.
+    // Private guest data lives beside `store`, not in any of these directories.
+    // Mutation locks, registries, signing projections and venue state are never copied.
+    for directory in ["objects", "meta", "packages", "owners"] {
+        copy_public_store(
+            &package.store.base().join(directory),
+            &destination.base().join(directory),
+        )?;
+    }
+    Ok(package.meta.clone())
+}
+
+#[cfg(test)]
+mod package_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_installation_rechecks_archive_and_preserves_episode_isolation() {
+        let pin = toml::from_str::<Pins>(PETAL_PINS)
+            .unwrap()
+            .petal
+            .into_iter()
+            .find(|pin| pin.name == "enso")
+            .unwrap();
+        let root = std::env::var_os("GYM_PETAL_ARCHIVES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.tools/petals")
+            });
+        let bytes =
+            std::fs::read(root.join(format!("{}-{}.petal.tar.gz", pin.name, pin.version))).unwrap();
+        let first = tempfile::tempdir().unwrap();
+        let first_store =
+            bloom_petals::store::PetalStore::open(first.path().join("store")).unwrap();
+        let meta = install_cached_package(&pin, &bytes, &first_store).unwrap();
+        std::fs::create_dir_all(first_store.private_data_root()).unwrap();
+        std::fs::write(
+            first_store.private_data_root().join("episode-only"),
+            b"mutable",
+        )
+        .unwrap();
+        // A local metadata change must not modify the verified cache either.
+        std::fs::write(
+            first_store
+                .base()
+                .join("meta")
+                .join(format!("{}.json", meta.hash)),
+            b"{}",
+        )
+        .unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let second_store =
+            bloom_petals::store::PetalStore::open(second.path().join("store")).unwrap();
+        let next = install_cached_package(&pin, &bytes, &second_store).unwrap();
+        assert_eq!(next.hash, meta.hash);
+        assert_eq!(
+            second_store.load_meta(&meta.hash).unwrap().name.as_deref(),
+            Some("enso")
+        );
+        assert!(!second_store
+            .private_data_root()
+            .join("episode-only")
+            .exists());
+        let mut replaced = bytes;
+        replaced[0] ^= 1;
+        assert!(install_cached_package(&pin, &replaced, &second_store)
+            .unwrap_err()
+            .to_string()
+            .contains("checksum mismatch"));
+    }
+}
+
 /// Install a pinned Petal behind the offline host.
 ///
 /// `signing_root` is the daemon's own `petal-signing-requests` cache
@@ -122,20 +257,7 @@ pub fn install_petal(daemon: &mut Daemon, name: &str, signing_root: PathBuf) -> 
             archive.display()
         )
     })?;
-    if format!("{:x}", Sha256::digest(&bytes)) != pin.sha256 {
-        bail!("Petal archive checksum mismatch: {}", archive.display());
-    }
-    // Install the verified bytes, not a path that can change after hashing.
-    let package = bloom_petals::package::PreparedPetalPackage::from_reader(
-        flate2::read::GzDecoder::new(bytes.as_slice()),
-    )?;
-    let (_, meta, _) = daemon
-        .petals
-        .store()
-        .install_prepared_petal_package(package)?;
-    if meta.name.as_deref() != Some(name) {
-        bail!("Petal archive identity does not match {name}");
-    }
+    install_cached_package(&pin, &bytes, daemon.petals.store())?;
     // The exact WASM executes against a deterministic, default-deny venue
     // adapter. No request is forwarded to a real exchange.
     //
