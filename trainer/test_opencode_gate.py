@@ -168,6 +168,13 @@ class TheUsersOpenCodeConfigCannotReachTheGate(unittest.TestCase):
         permission = cfg["agent"][gate.AGENT_NAME]["permission"]["bash"]
         self.assertEqual(permission, "ask")
 
+    def test_auxiliary_model_requests_use_the_same_local_provider(self):
+        cfg = gate.opencode_config("http://x/v1", "m")
+        self.assertEqual(cfg["model"], "bloom/m")
+        self.assertEqual(cfg["small_model"], "bloom/m")
+        self.assertEqual(cfg["share"], "disabled")
+        self.assertFalse(cfg["autoupdate"])
+
     def test_the_disposable_gate_can_explicitly_allow_its_whole_shell(self):
         cfg = gate.opencode_config(
             "http://x/v1", "m", allow_all_bash=True

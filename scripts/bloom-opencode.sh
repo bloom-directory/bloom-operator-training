@@ -5,6 +5,20 @@
 # Remaining arguments are passed to OpenCode. RUST_LOG=error keeps daemon
 # startup traces out of the model's command observations while retaining errors.
 set -euo pipefail
+for argument in "$@"; do
+    case "$argument" in
+        --auto|--auto=*|-m|-m?*|--model|--model=*|--agent|--agent=*|--attach|--attach=*|--share|--share=*)
+            echo "The Bloom launcher rejects model/agent overrides, remote attachments and automatic permission approval." >&2
+            exit 64
+            ;;
+    esac
+done
+case "${1:-}" in
+    attach|serve|web|acp|providers|mcp|upgrade|uninstall|pr|github|import|export|agent|plugin|db|debug)
+        echo "Use this launcher for the Bloom TUI or 'run'; manage OpenCode through its own command." >&2
+        exit 64
+        ;;
+esac
 cd "$(dirname "$0")/.."
 
 # Bun extracts OpenTUI's native renderer into TMPDIR before dlopen(3). Training
@@ -90,4 +104,4 @@ export RUST_LOG=${RUST_LOG:-error}
 # Do not append an unrelated global Claude compatibility prompt to them.
 export OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1
 
-exec opencode --agent bloom "$@"
+exec opencode --pure --agent bloom "$@"
