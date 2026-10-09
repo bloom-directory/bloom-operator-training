@@ -328,13 +328,14 @@ def decode_labels(tok, example: Example) -> str:
 
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
                          floor_families=(), refusal_floor=0,
-                         prefer_corrections=False, sampling_seed=None, log=print) -> list[Example]:
+                         prefer_corrections=False, sampling_seed=None, balance_wordings=False, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
         per_family=per_family,
         floor_families=floor_families,
         refusal_floor=refusal_floor,
         prefer_corrections=prefer_corrections,
         sampling_seed=sampling_seed,
+        balance_wordings=balance_wordings,
     )
     examples: list[Example] = []
     for traj in rows:
@@ -854,6 +855,7 @@ def train(args, examples, tok, log=print) -> dict:
         "gradient_accumulation": args.grad_accum,
         "seed": args.seed,
         "sampling_seed": args.seed,
+        "balance_wordings": getattr(args, "balance_wordings", False),
         "max_len": max_len,
         # Recorded because they change what a run costs and how it batched, and
         # a manifest that cannot explain a moved peak or a moved wall time is a
@@ -977,6 +979,8 @@ def main() -> int:
                          "holding them: about a third slower, and what makes the "
                          "deepest turns fit on a 6 GB card. --no-gradient-checkpointing "
                          "is a deliberate trade for a machine with VRAM to spare")
+    ap.add_argument("--balance-wordings", action="store_true",
+                    help="cover distinct training wording templates before drawing another instance of one")
     ap.add_argument("--per-family", type=int, default=None,
                     help="trajectories drawn per family; the default is the largest "
                          "family's count, so every family is represented equally")
@@ -1043,6 +1047,7 @@ def main() -> int:
         floor_families=REFUSAL_FAMILIES, refusal_floor=args.refusal_floor,
         prefer_corrections=args.prefer_corrections,
         sampling_seed=args.seed,
+        balance_wordings=args.balance_wordings,
     )
     if args.tool_calls_only:
         examples = [example for example in examples if example.is_tool_call]

@@ -25,7 +25,7 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
     p.add_argument("--epochs", type=int, default=2)
-    p.add_argument("--per-family", type=int, default=8)
+    p.add_argument("--per-family", type=int, default=10)
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--head-lr", type=float, default=3e-4)
     p.add_argument("--validation-seeds", type=int, default=2)
@@ -82,6 +82,10 @@ def main():
                     if not args.resume_training and (out / "training/adapter").exists():
                         raise FileExistsError("Preserve the existing trained adapter; use --resume-training or a new output")
                     corpus = Corpus(args.corpus)
+                    from gym import Gym
+                    missing = corpus.missing_families([task["id"] for task in Gym(server.url).tasks()])
+                    if missing:
+                        raise ValueError(f"No verified training examples for live tasks: {missing}")
                     contract = load_contract(server.url)
                     corpus.assert_matches(contract["verifier_revision"], contract["tool_schema_hash"], contract["environment_contract_hash"])
                     (out / "provenance.json").write_text(json.dumps({
@@ -93,7 +97,8 @@ def main():
                               "--load-in-4bit", "--offload-activations", "--grad-accum", "8",
                               "--max-batch-tokens", "0", "--max-len-cap", "8192", "--seed", "42",
                               "--per-family", str(args.per_family), "--epochs", str(args.epochs),
-                              "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", "16"]
+                              "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", "16",
+                              "--balance-wordings", "--prefer-corrections"]
                     if not args.resume_training:
                         stage("memory", [*common, "--resume-adapter", args.adapter, "--out", str(out / "memory"), "--memory-check-only"])
                     resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]
