@@ -18,6 +18,7 @@ def operator_identity():
              "trainer/report.py", "trainer/evaluate.py", "trainer/gym.py",
              "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/install-agent.py",
              "scripts/check-model-release.py", "scripts/check-opencode-permissions.py",
+             "scripts/check-operator-generalization.py", "trainer/generalization_evidence.py",
              "Cargo.lock", "fixtures/petals.toml"]
     names += sorted(path.relative_to(root).as_posix() for path in (root / "tasks").glob("*.toml"))
     return {"sources": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names},
@@ -55,7 +56,7 @@ def adapter_identity(adapter):
     return identity
 
 
-def check_model_evidence(outputs, identity, families, *, operator=None):
+def check_model_evidence(outputs, identity, families, *, operator=None, fixture_profile="standard"):
     """Reject wrong-model, duplicate, incomplete or non-test measurements."""
     rows, measured, failures = [], set(), []
     if not outputs or not families:
@@ -64,10 +65,13 @@ def check_model_evidence(outputs, identity, families, *, operator=None):
     for output in outputs:
         summary = output.get("summary", {})
         if (summary.get("adapter_identity") != identity or summary.get("split") != "test"
-                or summary.get("mode") != "agent" or summary.get("temperature") != 0):
+                or summary.get("mode") != "agent" or summary.get("temperature") != 0
+                or summary.get("command_profile") != "literal-v1"):
             failures.append("Evaluation does not bind deterministic held-out agent results to this adapter")
         if operator is not None and summary.get("operator_identity") != operator:
             failures.append("Evaluation used different operator sources, prompt, packages or dependency pins")
+        if summary.get("fixture_profile") != fixture_profile:
+            failures.append("Evaluation fixture profile is missing or differs from the requested gate")
         chunk = output.get("rows")
         if not isinstance(chunk, list):
             failures.append("Missing raw episode rows")

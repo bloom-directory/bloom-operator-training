@@ -20,6 +20,47 @@ def load_server_module():
 SERVER = load_server_module()
 
 
+class DeploymentEvaluationParity(unittest.TestCase):
+    def test_evaluation_and_serving_send_or_refuse_the_same_generated_call(self):
+        import json
+        import torch
+        from unittest.mock import patch
+        from policies import StudentPolicy
+
+        class Tokenizer:
+            pad_token_id = 0
+            def __call__(self, *_args, **_kwargs):
+                return {"input_ids": torch.tensor([[1]])}
+            def decode(self, *_args, **_kwargs):
+                return output
+
+        class Model:
+            device = torch.device("cpu")
+            def generate(self, **_kwargs):
+                return torch.tensor([[1, 2]])
+
+        tools = [{"type": "function", "function": {"name": "bash"}}]
+        arguments = [{"command": "bloom vfs cat /wallets"},
+                     {"command": "bloom vfs write /wallets/new --data reserve"},
+                     {"command": "bloom vfs write /wallets/a/0/chains/anvil/accounts.json --data '{}'"},
+                     {"command": "bloom status", "workdir": "/tmp"},
+                     {"command": "bloom status", "timeout": 1.5},
+                     {"command": "bloom status > /tmp/result"}]
+        policy = StudentPolicy(Tokenizer(), Model(), tools, strict_frames=True, deployment_profile=True)
+        with patch("policies.render_for_model", return_value="prompt"), \
+             patch.dict(SERVER.state, {"strict_frames": True, "allow_bloom_writes": True}):
+            for args in arguments:
+                output = "<tool_call>" + json.dumps({"name": "bash", "arguments": args}) + "</tool_call>"
+                with self.subTest(arguments=args):
+                    evaluated = policy([])
+                    content, calls = SERVER.reply_from_generation(output, tools)
+                    if calls:
+                        self.assertEqual(evaluated["tool_call"]["arguments"],
+                                         json.loads(calls[0]["function"]["arguments"]))
+                    else:
+                        self.assertEqual(evaluated, {"content": content})
+
+
 class ToolReplyBudget(unittest.TestCase):
     def test_evaluator_and_opencode_budget_cover_measured_teacher_answers(self):
         from policies import StudentPolicy, REPLY_TOKEN_BUDGET

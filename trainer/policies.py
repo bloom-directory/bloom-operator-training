@@ -236,7 +236,7 @@ class StudentPolicy:
 
     def __init__(self, tok, model, tools: list[dict], *, max_new_tokens: int = REPLY_TOKEN_BUDGET,
                  temperature: float = 0.0, adapter: str | None = None,
-                 strict_frames: bool = False):
+                 strict_frames: bool = False, deployment_profile: bool = False):
         self.tok = tok
         self.model = model
         self.tools = tools
@@ -245,6 +245,7 @@ class StudentPolicy:
         self.base_temperature = temperature
         self.adapter = adapter
         self.strict_frames = strict_frames
+        self.deployment_profile = deployment_profile
         #: Envelope-quality counter, by parse kind from `tool_calls`. A policy
         #: whose calls mostly arrive as "bare"/"loose" is being held up by the
         #: repair layer, and that belongs in every report this policy feeds.
@@ -297,5 +298,17 @@ class StudentPolicy:
             candidate, call, kind = parse_model_tool_call(out)
         self.envelope[kind] = self.envelope.get(kind, 0) + 1
         if call is not None:
+            if self.deployment_profile:
+                from deployment_commands import canonical_tool_call
+                from command_guard import Refused, refusal_message
+                try:
+                    call = canonical_tool_call(call, self.tools, allow_writes=True)
+                except Refused as exc:
+                    self.envelope[kind] -= 1
+                    self.envelope["blocked"] = self.envelope.get("blocked", 0) + 1
+                    arguments = call.get("arguments")
+                    command = arguments.get("command") if isinstance(arguments, dict) else None
+                    shown = command if isinstance(command, str) else json.dumps(arguments)
+                    return {"content": refusal_message(shown, str(exc))}
             return {"tool_call": call}
         return {"content": candidate}

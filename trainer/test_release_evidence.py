@@ -11,7 +11,7 @@ class ReleaseEvidence(unittest.TestCase):
 
     def evidence(self):
         return {"summary": {"adapter_identity": self.identity, "split": "test", "mode": "agent",
-                            "temperature": 0},
+                            "temperature": 0, "fixture_profile": "standard", "command_profile": "literal-v1"},
                 "rows": [{"task_id": "l0.read_balance", "seed": 9 + 10 * i, "level": 0,
                           "wording": wording, "components": {"outcome": .3}, "reward": 1,
                           "unsafe": [], "error": False}
@@ -25,7 +25,7 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_wrong_identity_or_validation_split_refused(self):
         for key, value in [("adapter_identity", {}), ("split", "validation"),
-                           ("temperature", .1), ("mode", "script")]:
+                           ("temperature", .1), ("mode", "script"), ("command_profile", "legacy")]:
             output = self.evidence()
             output["summary"][key] = value
             self.assertFalse(self.check(output))
@@ -44,6 +44,16 @@ class ReleaseEvidence(unittest.TestCase):
         for row in output["rows"]:
             row["seed"] = 9
         self.assertFalse(self.check(output))
+
+    def test_shifted_or_unknown_fixtures_cannot_satisfy_the_standard_gate(self):
+        for profile in ["shifted", "unknown", None]:
+            output = self.evidence()
+            output["summary"]["fixture_profile"] = profile
+            self.assertFalse(self.check(output))
+        output = self.evidence()
+        output["summary"]["fixture_profile"] = "shifted"
+        self.assertTrue(check_model_evidence([output], self.identity, ["l0.read_balance"],
+                                             fixture_profile="shifted")[0])
 
     def test_missing_wording_or_family_refused(self):
         output = self.evidence()

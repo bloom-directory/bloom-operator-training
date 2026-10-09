@@ -5,8 +5,36 @@ authorize a transaction: clients must separately ask the owner about mutations.
 """
 import re
 import shlex
+import json
 
 from command_guard import Refused, check_command
+
+
+def canonical_tool_call(call, tools, *, allow_writes=False):
+    """The identical tool boundary used by serving and deployment evaluation."""
+    advertised = [tool.get("function", {}).get("name") for tool in (tools or [])
+                  if isinstance(tool, dict) and isinstance(tool.get("function"), dict)]
+    name = call.get("name")
+    if len(advertised) == 1:
+        name = advertised[0]
+    if name != "bash":
+        raise Refused(f"the local Bloom model may only call `bash`, not {name!r}")
+    if "bash" not in advertised:
+        raise Refused("the client did not advertise a bash tool")
+    arguments = call.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError as exc:
+            raise Refused("invalid bash arguments") from exc
+    if not isinstance(arguments, dict) or set(arguments) - {"command", "description", "timeout"}:
+        raise Refused("unsupported bash arguments; workdir overrides are not permitted")
+    if "timeout" in arguments and (type(arguments["timeout"]) is not int
+                                    or not 1 <= arguments["timeout"] <= 120000):
+        raise Refused("timeout must be an integer between 1 and 120000 milliseconds")
+    arguments = dict(arguments)
+    arguments["command"] = canonical_command(arguments.get("command"), allow_writes=allow_writes)
+    return {"name": name, "arguments": arguments}
 
 
 def _path(value):
