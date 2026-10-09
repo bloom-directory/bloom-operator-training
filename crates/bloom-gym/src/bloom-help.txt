@@ -6,6 +6,7 @@ Commands:
   status       Show daemon status (chains configured, version, uptime)
   audit        Inspect or explicitly reconcile the Machine-owned audit journal
   vfs          VFS path operations (no NFS mount required)
+  mcp          Model Context Protocol proxy over the VFS command surface (disabled by default)
   wallet       Wallet management
   ceremony     Inspect or cancel a Broker-owned custody ceremony by operation ID
   operation    Inspect or cancel a Broker operation before downstream acceptance

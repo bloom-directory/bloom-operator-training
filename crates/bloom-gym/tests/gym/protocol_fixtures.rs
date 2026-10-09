@@ -159,7 +159,7 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         }
         if task == "l1.hyperliquid_balance" {
             let response = VfsPath::parse(&format!(
-                "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+                "/petals/hyperliquid/mainnet/exchange/{}/0/last_response.json",
                 ep.inst.wallet
             ))
             .unwrap();
@@ -212,7 +212,7 @@ async fn hyperliquid_order_without_approval_submits_nothing() {
     let machine = slot.machine().unwrap();
     assert_eq!(machine.fixture.sign_count(), 0);
     let response = VfsPath::parse(&format!(
-        "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+        "/petals/hyperliquid/mainnet/exchange/{}/0/last_response.json",
         ep.inst.wallet
     ))
     .unwrap();

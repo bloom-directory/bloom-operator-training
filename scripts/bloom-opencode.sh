@@ -49,8 +49,8 @@ if [[ "$(opencode --version)" != "1.18.16" ]]; then
     exit 1
 fi
 BLOOM_VERSION=$(bloom --version)
-if [[ "$BLOOM_VERSION" != $'bloom 0.3.1\nbloom-daemon 0.3.1\nbloom-ipc 1 (compatible; cli 1, daemon 1)' ]]; then
-    echo "This model requires Bloom CLI and daemon 0.3.1 with compatible IPC; verify the deployed service combination before use." >&2
+if [[ "$BLOOM_VERSION" != $'bloom 0.3.2\nbloom-daemon 0.3.2\nbloom-ipc 1 (compatible; cli 1, daemon 1)' ]]; then
+    echo "This model requires Bloom CLI and daemon 0.3.2 with compatible IPC; verify the deployed service combination before use." >&2
     exit 1
 fi
 if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then

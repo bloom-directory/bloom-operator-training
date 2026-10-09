@@ -90,7 +90,7 @@ def canonical_command(command, *, allow_writes=False):
         path = _path(argv[2])
         mutation = bool(re.fullmatch(
             r"/wallets/new|/wallets/[^/]+/\d+/chains/[^/]+/outbox/(?:new\.tx|pending/[^/]+/confirm)"
-            r"|/petals/hyperliquid/mainnet/exchange/[^/]+/order\.json", path))
+            r"|/petals/hyperliquid/(?:mainnet|testnet)/exchange/[^/]+/(?:0|[1-9][0-9]*)/order\.json", path))
     if len(argv) == 3 and argv[:2] == ["wallet", "import"]:
         mutation = bool(argv[2]) and not argv[2].startswith("-")
     if not inspection and not (allow_writes and mutation):

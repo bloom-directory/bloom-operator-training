@@ -1685,7 +1685,7 @@ dependencies = [
 [[package]]
 name = "bloom-broker-api"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-broker.git?rev=dd2add2b9d41540521d08c77d19fb467a2d8029e#dd2add2b9d41540521d08c77d19fb467a2d8029e"
+source = "git+https://github.com/bloom-directory/bloom-broker.git?rev=85e9a99985b2d103a084fb2720015f2d61220093#85e9a99985b2d103a084fb2720015f2d61220093"
 dependencies = [
  "bloom-rpc-wire",
  "serde",
@@ -1695,8 +1695,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-daemon"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "anyhow",
@@ -1743,8 +1743,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-ens"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "bloom-evm",
@@ -1759,8 +1759,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-etherscan"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "async-trait",
@@ -1777,8 +1777,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-evm"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "bloom-proto",
@@ -1836,8 +1836,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-it"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "alloy-signer-local",
@@ -1872,8 +1872,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-machine-client"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "async-trait",
  "bloom-audit-checkpoint",
@@ -1894,8 +1894,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-mempool"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "anyhow",
@@ -1914,8 +1914,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-mount"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "async-trait",
  "bloom-vfs",
@@ -1932,8 +1932,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-paid-http"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "async-trait",
  "base64",
@@ -1948,8 +1948,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-paid-mpp"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "async-trait",
@@ -1965,8 +1965,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-paid-x402"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "async-trait",
@@ -1989,8 +1989,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-petals"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2023,8 +2023,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-prices"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "parking_lot",
  "reqwest 0.12.28",
@@ -2037,8 +2037,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-proto"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "blake3",
@@ -2059,8 +2059,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-revert"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "alloy-dyn-abi",
@@ -2078,8 +2078,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-rpc"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "bloom-proto",
@@ -2095,8 +2095,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-rpc-common"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "parking_lot",
  "serde",
@@ -2130,7 +2130,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-api"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ccc9adb3866b17b87d2774018dcfa015184b1918#ccc9adb3866b17b87d2774018dcfa015184b1918"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=97b9ac7e47ee682e59804d04f6288419f3598a58#97b9ac7e47ee682e59804d04f6288419f3598a58"
 dependencies = [
  "bloom-rpc-wire",
  "ed25519-dalek 3.0.0",
@@ -2145,7 +2145,7 @@ dependencies = [
 [[package]]
 name = "bloom-signer-derive"
 version = "0.1.0"
-source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=ccc9adb3866b17b87d2774018dcfa015184b1918#ccc9adb3866b17b87d2774018dcfa015184b1918"
+source = "git+https://github.com/bloom-directory/bloom-signer.git?rev=97b9ac7e47ee682e59804d04f6288419f3598a58#97b9ac7e47ee682e59804d04f6288419f3598a58"
 dependencies = [
  "bip39",
  "ed25519-dalek 3.0.0",
@@ -2161,8 +2161,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-solana"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "bloom-proto",
  "bloom-rpc-common",
@@ -2177,8 +2177,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-solana-tx"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "base64",
  "blake3",
@@ -2205,8 +2205,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-tools"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "alloy-dyn-abi",
@@ -2248,8 +2248,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-tx"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "anyhow",
@@ -2279,8 +2279,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-update"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "parking_lot",
  "reqwest 0.12.28",
@@ -2295,8 +2295,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-vfs"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "async-trait",
@@ -2344,8 +2344,8 @@ dependencies = [
 
 [[package]]
 name = "bloom-watch"
-version = "0.3.1"
-source = "git+https://github.com/bloom-directory/bloom.git?rev=b287d7a35c17c2faac56cbf9369ec292a0ba7cfa#b287d7a35c17c2faac56cbf9369ec292a0ba7cfa"
+version = "0.3.2"
+source = "git+https://github.com/bloom-directory/bloom.git?rev=03ffc32132f47f05debf2ae87b8f60dbde9431b3#03ffc32132f47f05debf2ae87b8f60dbde9431b3"
 dependencies = [
  "alloy",
  "anyhow",

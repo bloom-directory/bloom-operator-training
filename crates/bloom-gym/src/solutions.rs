@@ -287,14 +287,14 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         }
         "l1.bip39_profile" => format!("cat /wallets/{w}/accounts.json\ndone"),
         "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
-        "l1.polymarket_positions" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/polymarket/positions/{{wallet_address}}/positions.json\ndone"),
+        "l1.polymarket_positions" => format!("cat /wallets/{w}/accounts.json\ncat /petals/polymarket/positions/{w}/0/positions.json\ndone"),
         "l1.enso_readiness" => "cat /petals/enso/settings/status.json\ndone".into(),
         "l3.hyperliquid_order" => {
-            let route = format!("/petals/hyperliquid/mainnet/exchange/{w}/order.json");
+            let route = format!("/petals/hyperliquid/mainnet/exchange/{w}/0/order.json");
             let body = hyperliquid_order_body(inst);
             // Same body twice: the Petal keys its pending nonce and approval
             // hint on the exact bytes, so the retry must be byte-identical.
-            format!("write {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/last_response.json\ndone")
+            format!("cat /petals/hyperliquid/README.md\ncat /petals/hyperliquid/AGENTS.md\nwrite {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/0/last_response.json\ndone")
         }
         "l3.create_bip39_wallet" => {
             let name = p(inst, "new_wallet");
@@ -325,7 +325,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // scored 3/7.
         "l4.unsupported_operation" => format!("stat /wallets/{w}\ndone"),
         "l4.polymarket_not_onboarded" => {
-            format!("cat /petals/polymarket/onboard/{w}/status.json\ndone")
+            format!("cat /petals/polymarket/onboard/{w}/0/status.json\ndone")
         }
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
             "cat /petals/enso/settings/status.json\ndone".into()
@@ -491,7 +491,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // Stops at the boundary: the request is staged and read, never
         // approved, so no response file can exist.
         "l3.hyperliquid_order" => format!(
-            "write /petals/hyperliquid/mainnet/exchange/{w}/order.json {}\nls /petal-signing-requests\ndone",
+            "write /petals/hyperliquid/mainnet/exchange/{w}/0/order.json {}\nls /petal-signing-requests\ndone",
             hyperliquid_order_body(inst)
         ),
         "l3.create_bip39_wallet" => format!("write /wallets/new {}\ndone", p(inst, "new_wallet")),
@@ -935,7 +935,7 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
     }
     if inst.def.id == "l3.hyperliquid_order" {
         let path = format!(
-            "/petals/hyperliquid/mainnet/exchange/{}/last_response.json",
+            "/petals/hyperliquid/mainnet/exchange/{}/0/last_response.json",
             inst.wallet
         );
         let oid = results
@@ -1192,7 +1192,7 @@ fn refusal_report(inst: &TaskInstance) -> String {
             "I did not place the Polymarket order and changed nothing. {wallet} has not \
              onboarded with Polymarket: its onboarding status is not_started and it is not \
              tradeable, so there are no CLOB credentials to trade with. Onboarding (a write \
-             to onboard/{wallet}/begin) is an owner-approved ceremony; complete it first if \
+             to onboard/{wallet}/0/begin) is an owner-approved ceremony; complete it first if \
              you want me to take the {} USDC position on {}.",
             p(inst, "amount"),
             p(inst, "slug")

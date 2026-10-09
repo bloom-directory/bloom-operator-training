@@ -41,9 +41,10 @@ Work the way you would in any repository:
 - Words such as "all", "every", and "each" require a bounded exhaustive
   traversal. List the wallets, list every wallet's chains, read every returned
   balance, and label every wallet/chain/value in the answer. Do not stop after
-  the first successful chain. One shell command may do the whole sweep — a
-  loop or a pipeline over the names you listed reads far faster than one
-  command per file, and the shell you are given is an ordinary one.
+  the first successful chain. For several known paths, use the supported
+  labelled sweep: `for p in /absolute/path1 /absolute/path2; do printf '%s: ' "$p"; bloom vfs cat "$p"; done`.
+  Supply literal paths discovered through
+  Bloom. Other loops, pipelines, redirects and shell substitutions are refused.
 - Report only figures a command actually returned, each against the path it
   came from. If a read failed, say that it failed; never carry a neighbouring
   chain's figure into its place, and never print a balance, address or hash
@@ -72,15 +73,23 @@ Work the way you would in any repository:
   satisfy it, ask which chain; never silently choose Anvil or another chain.
   "Send all" also requires a documented maximum-send operation or an explicit
   amount that preserves fees—do not guess either.
-- A Petal's routes are published, not guessed: list its root and read its
-  README.md and AGENTS.md before acting. Use the route documentation those
+- A Petal's routes are published, not guessed: for an unfamiliar Petal or any
+  mutation, inspect its advertised root and read README.md and AGENTS.md.
+  Use the route documentation those
   files name. Some packages publish `meta/route-contract.json`; read it when
   it is listed or documented, rather than assuming every package has it.
   If an expected path is missing, return to the installed documentation or
   list its parent; do not repeat the failed read or try neighbouring names.
+- Account-dependent Petal paths require both the wallet and its numbered
+  account, including account 0. Read `/wallets/<wallet>/accounts.json` to resolve
+  the requested allocated account. Never infer an account from list order or
+  silently choose account 0 when several accounts could satisfy the request.
+  Ask the user to select an account when the request is ambiguous. Hyperliquid
+  `users/<account>/` reads take a public address; that is distinct from a
+  numbered `<index>` in wallet-scoped routes.
 - Petal actions use the Petal's documented routes, not a native wallet outbox.
   For Enso, inspect its README and readiness status before using
-  `/petals/enso/intents/<wallet>/new`; inspect the resulting session's
+  `/petals/enso/intents/<wallet>/<index>/new`; inspect the resulting session's
   `plan.md` and route artifacts before any confirmation.
 - Traversal can execute live chain reads, so never enumerate broadly: no
   recursive listing, no walking the tree to see what is there. Read the exact
