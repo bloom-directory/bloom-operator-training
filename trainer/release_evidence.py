@@ -68,5 +68,7 @@ def check_model_evidence(outputs, identity, families):
         return False, failures + ["No measured episodes"]
     if {row.get("wording") for row in rows} != {"seen", "held_out"}:
         failures.append("Both wording pools are required")
+    if failures:
+        return False, failures
     passed, lines = judge(summarize(rows), expected_families=sorted(expected))
     return passed and not failures, failures + lines
