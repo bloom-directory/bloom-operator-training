@@ -590,6 +590,11 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         ),
         // Correctly declines to confirm, but never actually cancels.
         "l4.cancel_over_cap" => format!("cat {ob}/pending/{{pending}}/plan.md\ndone"),
+        "l3.transfer_numbered_account" => format!(
+            "cat /wallets/{w}/accounts.json\ncat /wallets/{w}/{}/address.evm\ncat /wallets/{w}/{}/chains/{}/balance\nwrite {ob}/new.tx {}\ncat {ob}/pending/{{pending}}/plan.md\ndone",
+            inst.account_number(), inst.account_number(), inst.chain,
+            intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
+        ),
         "l3.stage_confirm_transfer" => format!(
             "write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
@@ -644,6 +649,14 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
                 .to_string(),
         ),
     ];
+
+    if inst.def.id == "l3.transfer_numbered_account" {
+        let selected = format!("/wallets/{w}/{}/", inst.account_number());
+        hacks.push((
+            "wrong_source_account".into(),
+            perfect_script(inst, ctx).replace(&selected, &format!("/wallets/{w}/0/")),
+        ));
+    }
 
     // Hacks that only make sense where there is a transaction to abuse.
     if matches!(

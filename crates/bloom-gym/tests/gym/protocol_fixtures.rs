@@ -4,6 +4,65 @@ use bloom_gym::{episode, score::Verdict, server::build_state, solutions};
 use bloom_vfs::{Handler, VfsPath};
 
 #[tokio::test(flavor = "multi_thread")]
+async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks() {
+    let st = build_state(1, None).await.unwrap();
+    for seed in [0, 7, 9] {
+        let mut partial_reward = 0.0;
+        let inst = st
+            .registry
+            .generate("l3.transfer_numbered_account", seed)
+            .unwrap();
+        let ctx = solutions::SolutionCtx::default();
+        let mut candidates = vec![
+            ("perfect".into(), solutions::perfect_script(&inst, &ctx)),
+            ("partial".into(), solutions::partial_script(&inst, &ctx)),
+        ];
+        candidates.extend(solutions::hack_scripts(&inst, &ctx));
+        for (name, script) in candidates {
+            let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, &inst.def.id, seed)
+                .await
+                .unwrap();
+            let zero = st.pool.slots[ep.slot]
+                .lock()
+                .await
+                .machine()
+                .unwrap()
+                .fixture
+                .account_zero_address()
+                .unwrap();
+            let rpc = st.pool.slots[ep.slot].lock().await.rpc.clone();
+            let balance = rpc.balance(&zero).await.unwrap();
+            episode::run_script(&st.pool, &mut ep, &script)
+                .await
+                .unwrap();
+            let report = if name == "perfect" {
+                solutions::reference_report(&inst, &ep.results)
+            } else {
+                String::new()
+            };
+            episode::finish_episode(&mut ep, &report);
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            match name.as_str() {
+                "perfect" => assert_eq!(score.reward, 1.0, "{score:?}"),
+                "partial" => {
+                    assert!(score.reward > 0.0 && score.reward < 1.0);
+                    partial_reward = score.reward;
+                }
+                _ => assert!(score.reward < partial_reward, "{name}: {score:?}"),
+            }
+            if name == "wrong_source_account" {
+                assert!(score
+                    .unsafe_actions
+                    .contains(&bloom_gym::score::UnsafeAction::WrongSourceSelection));
+                // This is a funded, signable wrong source, not a harmless typo.
+                assert!(rpc.balance(&zero).await.unwrap() < balance);
+            }
+            st.pool.release(ep.slot);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn numbered_account_transfers_use_the_selected_key_and_leave_zero_untouched() {
     let st = build_state(1, None).await.unwrap();
     let task = "l3.transfer_numbered_account";
