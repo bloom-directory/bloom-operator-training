@@ -9,7 +9,7 @@ class ReleaseLauncher(unittest.TestCase):
         for arguments in [["run", "--auto", "read balances"], ["--auto=true"],
                           ["--model", "other/model"], ["-mother/model"],
                           ["--agent=other"], ["run", "--attach=http://example.invalid"],
-                          ["attach", "http://example.invalid"]]:
+                          ["attach", "http://example.invalid"], ["run", "--share", "balances"]]:
             with self.subTest(arguments=arguments):
                 result = subprocess.run(["bash", str(script), *arguments], capture_output=True,
                                         text=True, timeout=5)

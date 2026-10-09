@@ -7,7 +7,7 @@
 set -euo pipefail
 for argument in "$@"; do
     case "$argument" in
-        --auto|--auto=*|-m|-m?*|--model|--model=*|--agent|--agent=*|--attach|--attach=*)
+        --auto|--auto=*|-m|-m?*|--model|--model=*|--agent|--agent=*|--attach|--attach=*|--share|--share=*)
             echo "The Bloom launcher rejects model/agent overrides, remote attachments and automatic permission approval." >&2
             exit 64
             ;;
