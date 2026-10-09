@@ -21,6 +21,14 @@ SERVER = load_server_module()
 
 
 class ToolReplyBudget(unittest.TestCase):
+    def test_evaluator_and_opencode_budget_cover_measured_teacher_answers(self):
+        from policies import StudentPolicy, REPLY_TOKEN_BUDGET
+        class Model:
+            pass
+        policy = StudentPolicy(None, Model(), [])
+        self.assertEqual(policy.max_new_tokens, SERVER.tool_reply_budget(None))
+        self.assertGreater(REPLY_TOKEN_BUDGET, 167)
+
     def test_large_client_budget_is_capped(self):
         self.assertEqual(SERVER.tool_reply_budget(32_000), 192)
 

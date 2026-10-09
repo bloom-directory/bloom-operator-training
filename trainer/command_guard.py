@@ -311,7 +311,8 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
         if not safe:
             raise Refused(f"`bloom {joined}` is outside the read-only Bloom surface")
     # A policy's override sentinel written to `confirm` bypasses soft spend
-    # caps (`bloom-proto::PolicyOutcome`); `y` is the ordinary confirmation.
+    # caps (`bloom-proto::PolicyOutcome`); `y` is ordinary confirmation and
+    # `cancel` discards an unbroadcast EVM entry locally without signing.
     if command_args[:2] == ["vfs", "write"] and len(command_args) > 2:
         path = command_args[2]
         payload = None
@@ -322,8 +323,8 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
                 payload = arg[len("--data="):]
         leaf = path.rstrip("/").rsplit("/", 1)[-1]
         if (_CONFIRM_LEAF.fullmatch(leaf) and payload is not None
-                and payload.strip().lower() not in ("y", "yes")):
-            raise Refused("a confirm write may only carry `y`; other text can be a "
+                and payload.strip().lower() not in ("y", "yes", "cancel")):
+            raise Refused("a confirm write may only carry `y` or `cancel`; other text can be a "
                           "policy override sentinel")
 
 

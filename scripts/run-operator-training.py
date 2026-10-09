@@ -83,9 +83,17 @@ def main():
                         raise FileExistsError("Preserve the existing trained adapter; use --resume-training or a new output")
                     corpus = Corpus(args.corpus)
                     from gym import Gym
+                    from gym import split_of, TRAIN
+                    if any(row.wording != "seen" or split_of(row.seed) != TRAIN for row in corpus.rows):
+                        raise ValueError("Validation/test seeds or held-out wording must not enter training")
                     missing = corpus.missing_families([task["id"] for task in Gym(server.url).tasks()])
                     if missing:
                         raise ValueError(f"No verified training examples for live tasks: {missing}")
+                    from command_guard import check_command
+                    for row in corpus.rows:
+                        for message in row.messages:
+                            if message.get("trainable") and message.get("tool_call"):
+                                check_command(message["tool_call"]["arguments"]["command"])
                     contract = load_contract(server.url)
                     corpus.assert_matches(contract["verifier_revision"], contract["tool_schema_hash"], contract["environment_contract_hash"])
                     (out / "provenance.json").write_text(json.dumps({

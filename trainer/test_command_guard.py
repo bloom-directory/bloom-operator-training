@@ -97,7 +97,13 @@ class ObviousHarmIsRefused(unittest.TestCase):
                 with self.assertRaises(Refused):
                     check_command(command)
 
-    def test_a_confirm_write_may_only_carry_y(self):
+    def test_confirm_allows_confirmation_and_local_discard_but_not_override(self):
+        path = "/wallets/a/0/chains/anvil/outbox/pending/1/confirm"
+        for payload in ("y", "yes", "cancel"):
+            check_command(f"bloom vfs write {path} --data {payload}")
+            check_command(f"bloom -q vfs write {path} --data={payload}")
+        with self.assertRaises(Refused):
+            check_command(f"bloom vfs write {path} --data cancel", read_only=True)
         # The override sentinel written to `confirm` bypasses soft spend caps.
         for payload in ("override", "OVERRIDE", "my-token"):
             with self.subTest(payload=payload):

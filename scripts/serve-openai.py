@@ -80,6 +80,7 @@ sys.path.insert(0, str(ROOT / "trainer"))
 from gym import GYM, Gym  # noqa: E402
 from prompting import build_messages, render  # noqa: E402
 from agent_loop import SYSTEM_BY_START  # noqa: E402
+from policies import REPLY_TOKEN_BUDGET  # noqa: E402
 
 DEFAULT_MODEL = str(ROOT / "runs" / "ceremony2" / "merged")
 MODEL_ID = "bloom-student"
@@ -122,7 +123,7 @@ envelope_counts: dict[str, int] = {}
 # otherwise keep decoding until that client budget is exhausted while holding
 # ``gen_lock``; every later request then queues behind it.  A Bloom command and
 # its tool-call envelope fit inside this measured ceiling.
-MAX_TOOL_REPLY_TOKENS = 192
+MAX_TOOL_REPLY_TOKENS = REPLY_TOKEN_BUDGET
 
 
 def tool_reply_budget(requested: int | None) -> int:
