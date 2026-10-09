@@ -7,7 +7,7 @@ from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "trainer"))
 from judge import families_in_repo
-from release_evidence import adapter_identity, check_model_evidence
+from release_evidence import adapter_identity, operator_identity, check_model_evidence
 
 
 def main():
@@ -17,12 +17,14 @@ def main():
     parser.add_argument("results", nargs="+")
     args = parser.parse_args()
     identity = adapter_identity(args.adapter)
+    operator = operator_identity()
     outputs = [json.loads(Path(path).read_text()) for path in args.results]
-    passed, lines = check_model_evidence(outputs, identity, families_in_repo())
+    passed, lines = check_model_evidence(outputs, identity, families_in_repo(), operator=operator)
     if args.model_url:
         with urlopen(args.model_url.rstrip("/") + "/v1/models", timeout=10) as response:
             advertised = json.load(response).get("data", [])
         compatible = (len(advertised) == 1 and advertised[0].get("adapter_identity") == identity
+                      and advertised[0].get("operator_identity") == operator
                       and advertised[0].get("command_profile") == "literal-v1"
                       and advertised[0].get("decoder") == "greedy"
                       and advertised[0].get("mode") == "tools"

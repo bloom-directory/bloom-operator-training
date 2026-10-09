@@ -30,6 +30,15 @@ class ReleaseEvidence(unittest.TestCase):
             output["summary"][key] = value
             self.assertFalse(self.check(output))
 
+    def test_changed_operator_cannot_reuse_model_results(self):
+        output = self.evidence()
+        operator = {"sources": {"prompt": "original"}}
+        self.assertFalse(check_model_evidence([output], self.identity, ["l0.read_balance"], operator=operator)[0])
+        output["summary"]["operator_identity"] = operator
+        self.assertTrue(check_model_evidence([output], self.identity, ["l0.read_balance"], operator=operator)[0])
+        self.assertFalse(check_model_evidence([output], self.identity, ["l0.read_balance"],
+                                              operator={"sources": {"prompt": "changed"}})[0])
+
     def test_duplicated_seeds_do_not_satisfy_the_sample_floor(self):
         output = self.evidence()
         for row in output["rows"]:

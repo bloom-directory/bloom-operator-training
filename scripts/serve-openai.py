@@ -191,17 +191,21 @@ def build(model_id: str, adapter: str | None):
 
 def load(model_id: str, adapter: str | None) -> None:
     from quantization import load_runtime
-    from release_evidence import adapter_identity
+    from release_evidence import adapter_identity, operator_identity
     identity = adapter_identity(adapter) if load_runtime(adapter) else None
+    operator = operator_identity()
     tok, model = build(model_id, adapter)
     if identity is not None and adapter_identity(adapter) != identity:
         raise RuntimeError("Adapter changed during load")
+    if operator_identity() != operator:
+        raise RuntimeError("Operator changed during load")
     state["tok"] = tok
     state["model"] = model
     state["device"] = "cuda" if torch.cuda.is_available() else "cpu"
     state["base_model"] = model_id
     state["adapter"] = adapter
     state["adapter_identity"] = identity
+    state["operator_identity"] = operator
     state["strict_frames"] = load_runtime(adapter) is not None
 
 
@@ -728,6 +732,7 @@ def models() -> dict:
                 "base_model": state.get("base_model"),
                 "adapter": state.get("adapter"),
                 "adapter_identity": state.get("adapter_identity"),
+                "operator_identity": state.get("operator_identity"),
                 "command_profile": "literal-v1",
                 "allow_bloom_writes": state.get("allow_bloom_writes", False),
                 "watch_weights": state.get("watch_weights", False),
