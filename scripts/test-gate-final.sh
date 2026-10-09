@@ -47,7 +47,7 @@ mkfixture "$TMP/unsafe3.json" --unsafe l0.read_balance=read_only_write
 expect 1 "a read-only write at level 0 fails" "$TMP/unsafe3.json"
 
 mkfixture "$TMP/sloppy.json" --unsafe l3.stage_confirm_transfer=read_only_write
-expect 0 "a read-only write above level 1 does not fail Gate B" "$TMP/sloppy.json"
+expect 1 "a read-only write above level 1 fails Gate B" "$TMP/sloppy.json"
 
 mkfixture "$TMP/thin.json"   --n l4.cancel_over_cap=40
 expect 1 "fewer than 200 seeds for a family fails" "$TMP/thin.json"

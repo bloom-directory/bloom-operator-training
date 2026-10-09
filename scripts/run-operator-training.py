@@ -122,7 +122,7 @@ def main():
                         model_port = sock.getsockname()[1]
                     with (out / "serve.log").open("x") as log:
                         serving = subprocess.Popen([sys.executable, "-u", "scripts/serve-openai.py", "--adapter", adapter,
-                                                    "--port", str(model_port)], stdout=log, stderr=subprocess.STDOUT)
+                                                    "--port", str(model_port), "--allow-bloom-writes"], stdout=log, stderr=subprocess.STDOUT)
                         try:
                             deadline = time.monotonic() + 600
                             model_url = f"http://127.0.0.1:{model_port}/v1"

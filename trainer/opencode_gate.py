@@ -94,7 +94,7 @@ def opencode_config(
     bash_permission = (
         "allow"
         if allow_all_bash
-        else {"*": "ask", "bloom": "allow", "bloom *": "allow"}
+        else "ask"
     )
     return {
         "$schema": "https://opencode.ai/config.json",

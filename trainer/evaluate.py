@@ -273,7 +273,7 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
+    ap.add_argument("--model", default=None)
     ap.add_argument("--adapter", default=None)
     ap.add_argument("--levels", default="0,1", help='comma-separated, or "all"')
     ap.add_argument("--n", type=int, default=200)
@@ -303,6 +303,8 @@ def main():
                          "environment half overlaps — generation stays "
                          "serialised — and row order is unchanged either way")
     args = ap.parse_args()
+    from quantization import inference_base
+    args.model = inference_base(args.model, args.adapter)
     if args.out:
         p = Path(args.out)
         p.parent.mkdir(parents=True, exist_ok=True)

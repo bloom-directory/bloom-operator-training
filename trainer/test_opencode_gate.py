@@ -156,12 +156,10 @@ class TheUsersOpenCodeConfigCannotReachTheGate(unittest.TestCase):
     def test_the_config_the_gate_wrote_is_still_the_one_used(self):
         self.assertEqual(self._env()["OPENCODE_CONFIG"], "/cfg.json")
 
-    def test_the_installed_agent_allows_only_bloom_without_asking(self):
+    def test_the_installed_agent_requires_owner_permission(self):
         cfg = gate.opencode_config("http://x/v1", "m")
         permission = cfg["agent"][gate.AGENT_NAME]["permission"]["bash"]
-        self.assertEqual(permission["bloom"], "allow")
-        self.assertEqual(permission["bloom *"], "allow")
-        self.assertEqual(permission["*"], "ask")
+        self.assertEqual(permission, "ask")
 
     def test_the_disposable_gate_can_explicitly_allow_its_whole_shell(self):
         cfg = gate.opencode_config(

@@ -6,6 +6,19 @@ FILENAME = "base-quantization.json"
 NF4 = {"format": "nf4", "double_quant": True, "compute_dtype": "bfloat16"}
 
 
+def inference_base(model_id, adapter):
+    """Never evaluate a saved adapter against an unrelated default base."""
+    if adapter:
+        path = Path(adapter) / "adapter_config.json"
+        declared = json.loads(path.read_text()).get("base_model_name_or_path")
+        if not isinstance(declared, str) or not declared:
+            raise ValueError(f"Adapter does not declare its base model: {path}")
+        if model_id is not None and model_id != declared:
+            raise ValueError(f"Model {model_id!r} disagrees with adapter base {declared!r}")
+        return declared
+    return model_id or "Qwen/Qwen3-0.6B"
+
+
 def adapter_uses_nf4(adapter):
     path = Path(adapter) / FILENAME if adapter else None
     if path is None or not path.exists():
@@ -64,6 +77,7 @@ def load_runtime(adapter):
 
 def load_inference_model(model_id, adapter):
     """Reconstruct saved training precision for evaluation and serving."""
+    model_id = inference_base(model_id, adapter)
     import torch
     from transformers import AutoModelForCausalLM
     from peft import PeftModel, prepare_model_for_kbit_training
