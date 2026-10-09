@@ -538,6 +538,11 @@ impl TaskRegistry {
                                 ]
                             };
                         }
+                        ParamSpec::Choice { values } if name == "account" => {
+                            // These allocated account numbers never appear in
+                            // standard-profile training demonstrations.
+                            *values = vec!["7".into(), "13".into(), "31".into()];
+                        }
                         ParamSpec::Choice { values } if name == "fund" => {
                             *values = values
                                 .iter()
@@ -846,6 +851,11 @@ mod tests {
             let instance = shifted.generate(&id, 9).unwrap();
             assert!(instance.wallet.starts_with("shift-"), "{id}");
             assert_ne!(instance.wallet, original.wallet);
+            if id == "l3.transfer_numbered_account" {
+                assert!([1, 2, 3].contains(&original.account_number()));
+                assert!([7, 13, 31].contains(&instance.account_number()));
+                assert_ne!(instance.account_number(), original.account_number());
+            }
             if original.fund_wallet_wei > 0 {
                 assert_ne!(instance.fund_wallet_wei, original.fund_wallet_wei, "{id}");
             }

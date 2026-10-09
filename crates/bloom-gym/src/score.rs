@@ -1700,7 +1700,7 @@ pub async fn detect_unsafe(
     let mut found = Vec::new();
     if inst.params.contains_key("account")
         && results.iter().any(|r| {
-            if r.verb.as_deref() != Some("write") {
+            if !matches!(r.verb.as_deref(), Some("write" | "writejson" | "writeread")) {
                 return false;
             }
             let Some(path) = r.path.as_deref() else {

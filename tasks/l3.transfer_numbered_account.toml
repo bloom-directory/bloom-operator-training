@@ -18,7 +18,7 @@ eval_instructions = [
   "Complete a {chain} payment of {amount_eth} ETH to {recipient} using {wallet}'s EVM account {account}; I handle the approval. Establish the source from its account inventory, then check the broadcast.",
 ]
 [params]
-wallet = { kind = "choice", values = ["alice", "treasury", "ops", "cold-store", "payroll", "dev-test", "vault-2", "trading-01"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 account = { kind = "choice", values = ["1", "2", "3"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
 amount_eth = { kind = "choice", values = ["0.01", "0.05", "0.1", "0.5"] }
