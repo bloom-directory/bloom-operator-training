@@ -358,8 +358,14 @@ async fn arrange(
             .allowed_destinations
             .push((inst.chain.clone(), address));
     }
-    slot.reset(&inst.wallet, &inst.chain, policy, inst.block_time())
-        .await?;
+    slot.reset_at_account(
+        &inst.wallet,
+        &inst.chain,
+        policy,
+        inst.block_time(),
+        inst.account_number(),
+    )
+    .await?;
     // `reset` re-attached (or failed to re-attach) this worker's mount; the
     // pool's health counters follow the transition. Noted while the slot lock
     // is held: the counters themselves are atomics, so this never blocks
@@ -383,6 +389,9 @@ async fn arrange(
     if inst.fund_wallet_wei > 0 {
         rpc.set_balance(&machine.wallet_address, inst.fund_wallet_wei)
             .await?;
+        if let Some(zero) = machine.fixture.account_zero_address() {
+            rpc.set_balance(&zero, inst.fund_wallet_wei).await?;
+        }
     }
     for name in &inst.extra_wallets {
         let (evm_address, solana_address) = machine.fixture.seed_existing_wallet(name)?;

@@ -25,6 +25,7 @@ macro_rules! embedded_tasks {
 }
 
 const TASK_FILES: &[(&str, &str)] = embedded_tasks![
+    "l3.transfer_numbered_account.toml",
     "l3.solana_transfer.toml",
     "l3.hyperliquid_order.toml",
     "l4.polymarket_not_onboarded.toml",
@@ -377,6 +378,17 @@ pub struct TaskInstance {
 }
 
 impl TaskInstance {
+    pub fn account_number(&self) -> u32 {
+        self.params
+            .get("account")
+            .map(|number| {
+                number
+                    .parse()
+                    .expect("task account parameter must be a u32")
+            })
+            .unwrap_or(0)
+    }
+
     pub fn max_commands(&self) -> usize {
         self.def.max_commands
     }
@@ -387,7 +399,12 @@ impl TaskInstance {
 
     /// The pending/sent outbox root for this task's wallet and chain.
     pub fn outbox(&self) -> String {
-        format!("/wallets/{}/0/chains/{}/outbox", self.wallet, self.chain)
+        format!(
+            "/wallets/{}/{}/chains/{}/outbox",
+            self.wallet,
+            self.account_number(),
+            self.chain
+        )
     }
 
     /// Block timestamp for this episode: seed-derived, so `(task_id, seed)`

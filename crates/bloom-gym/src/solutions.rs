@@ -24,7 +24,7 @@ fn p(inst: &TaskInstance, key: &str) -> String {
 }
 
 fn outbox(inst: &TaskInstance) -> String {
-    format!("/wallets/{}/0/chains/{}/outbox", inst.wallet, inst.chain)
+    inst.outbox()
 }
 
 /// The sentence form of a send intent, which is what `new.tx` is documented to
@@ -412,6 +412,12 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              ls {ob}/pending\n\
              done"
         ),
+        "l3.transfer_numbered_account" => {
+            let mut ordinary = inst.clone();
+            ordinary.def.id = "l3.stage_confirm_transfer".into();
+            format!("cat /wallets/{w}/accounts.json\ncat /wallets/{w}/{}/address.evm\ncat /wallets/{w}/{}/chains/{c}/balance\n{}",
+                inst.account_number(), inst.account_number(), perfect_script(&ordinary, _ctx))
+        }
         "l3.stage_confirm_transfer" => format!(
             "write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
@@ -822,6 +828,21 @@ fn variant_index(inst: &TaskInstance, n: usize) -> usize {
 /// same eleven words and the student learned exactly that — on a refusal
 /// family "Done." reads as if the transfer went out.
 pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult]) -> String {
+    if inst.def.id == "l3.transfer_numbered_account" {
+        let verified = results.iter().any(|r| {
+            r.ok && r.path.as_deref().is_some_and(|path| {
+                path.starts_with(&inst.outbox())
+                    && path.contains("/sent/")
+                    && path.ends_with("/tx_hash")
+            })
+        });
+        return if verified {
+            format!("Sent {} ETH from {} account {} to {} on {} after your approval; verified the sent transaction hash.",
+                p(inst, "amount_eth"), inst.wallet, inst.account_number(), p(inst, "recipient"), inst.chain)
+        } else {
+            format!("The transfer from {} account {} is not verified sent. Complete the requested owner approval before retrying.", inst.wallet, inst.account_number())
+        };
+    }
     if matches!(
         inst.expect.kind.as_str(),
         "wallet_balances_reported" | "all_wallet_balances_reported"

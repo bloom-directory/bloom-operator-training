@@ -10,7 +10,7 @@ use bloom_daemon::Daemon;
 use bloom_it::AnvilGuard;
 use bloom_proto::{ChainSpec, Config, HomeDir, HomeWritePermit};
 
-use crate::broker::{gym_broker, GymBrokerFixture, GymPolicy};
+use crate::broker::{GymBrokerFixture, GymPolicy};
 
 /// Anvil-adjacent well-known test key. Public, worthless, and the only key the
 /// gym is ever allowed to hold (`docs/08-risks.md`, rule 2).
@@ -471,6 +471,18 @@ impl EnvSlot {
         policy: GymPolicy,
         block_time: u64,
     ) -> Result<()> {
+        self.reset_at_account(wallet, chain, policy, block_time, 0)
+            .await
+    }
+
+    pub async fn reset_at_account(
+        &mut self,
+        wallet: &str,
+        chain: &str,
+        policy: GymPolicy,
+        block_time: u64,
+        account_number: u32,
+    ) -> Result<()> {
         // Drop the old daemon (and its write permit) before touching the home.
         self.cli_transport = None;
         self.machine = None;
@@ -496,7 +508,12 @@ impl EnvSlot {
         let permit = Arc::new(HomeWritePermit::acquire(&home).map_err(|e| anyhow!("permit: {e}"))?);
         // Public, seed-derived test entropy: replay stays deterministic, but
         // the learner cannot answer address/account tasks from a fixed key.
-        let (broker, fixture) = gym_broker(wallet, policy, &fixture_entropy(block_time))?;
+        let (broker, fixture) = crate::broker::gym_broker_at_account(
+            wallet,
+            policy,
+            &fixture_entropy(block_time),
+            account_number,
+        )?;
         self.solana.fund(
             &fixture.solana_address(),
             1_000_000_000 + block_time % 9_000_000_000,
