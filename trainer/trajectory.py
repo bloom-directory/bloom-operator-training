@@ -672,6 +672,9 @@ class Corpus:
         """
         by_family: dict[str, list[Trajectory]] = {}
         for t in self._rows:
+            if (type(t.seed) is not int or t.seed < 0 or t.seed % 10 > 7
+                    or getattr(t, "wording", "seen") != "seen"):
+                raise CorpusError(f"{t.task_id}/{t.seed}: held-out seeds or wordings cannot enter training")
             by_family.setdefault(t.task_id, []).append(t)
         if per_family is None:
             per_family = max((len(v) for v in by_family.values()), default=0)

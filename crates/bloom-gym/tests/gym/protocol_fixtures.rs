@@ -14,6 +14,7 @@ async fn shifted_references_remain_solvable_without_training_values() {
     .unwrap();
     for seed in [9, 19, 29] {
         for task in st.registry.ids() {
+            eprintln!("shifted reference {task}/{seed}");
             let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, &task, seed)
                 .await
                 .unwrap();
