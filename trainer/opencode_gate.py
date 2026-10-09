@@ -98,6 +98,8 @@ def opencode_config(
     )
     return {
         "$schema": "https://opencode.ai/config.json",
+        "model": f"bloom/{model_name}",
+        "small_model": f"bloom/{model_name}",
         "provider": {
             "bloom": {
                 "npm": "@ai-sdk/openai-compatible",

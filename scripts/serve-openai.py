@@ -496,6 +496,8 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
     try:
         if name != "bash":
             raise Refused(f"the local Bloom model may only call `bash`, not {name!r}")
+        if "bash" not in advertised:
+            raise Refused("the client did not advertise a bash tool")
         if not isinstance(args, dict) or set(args) - {"command", "description", "timeout"}:
             raise Refused("unsupported bash arguments; workdir overrides are not permitted")
         if "timeout" in args and (type(args["timeout"]) is not int

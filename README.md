@@ -288,6 +288,11 @@ enables development experiments and is also refused by that launcher. The launch
 OpenCode permissions through inline configuration so older installed settings
 cannot retain an unrestricted Bloom wildcard.
 
+Use the verified launcher for real-machine sessions. It disables external
+OpenCode plugins, keeps auxiliary model requests on the local provider and
+refuses `--auto`, model/agent overrides and attachment to a different OpenCode
+server. Installing an agent alone does not perform release verification.
+
 ## Deviations from the plan, and why
 
 - **The gym is its own cargo workspace**, not a member of the Bloom workspace.

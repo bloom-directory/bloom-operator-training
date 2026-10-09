@@ -147,6 +147,12 @@ class CommandGuardOnTheWire(unittest.TestCase):
         self.assertIsNone(calls)
         self.assertIn("It was not run", content)
 
+    def test_a_title_request_cannot_receive_unadvertised_tool_calls(self):
+        content, calls = SERVER.reply_from_generation(
+            self.tagged("bash", "bloom status"), [])
+        self.assertIsNone(calls)
+        self.assertIn("did not advertise", content)
+
     def test_shell_escapes_are_refused_on_wire(self):
         for command in ["bloom status; id", "bloom rpc secret", "bloom status > /tmp/proof"]:
             with self.subTest(command=command):
