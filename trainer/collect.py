@@ -279,7 +279,13 @@ class ReferencePolicy:
         self.script_lines: list[str] = r.json()["shell"]
         self.gym = gym
         self.episode = episode
-        self.outbox = outbox
+        # The outbox whose pending ids the script needs is the one it stages
+        # into, which is a numbered account's for `l3.transfer_numbered_account`
+        # rather than account zero's. Listing account zero found nothing and
+        # looped until the budget ran out (0/10 on 2026-10-11).
+        staged = [m.group(1) for line in self.script_lines
+                  if (m := re.search(r"\bvfs\s+write\s+(\S+/outbox)/new\.tx\b", line))]
+        self.outbox = staged[0] if staged else outbox
         self.known: list[str] = []
         self.ceremony_emitted = False
         self.reported = False

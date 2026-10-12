@@ -253,3 +253,19 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
             reply = step()
         self.assertEqual(commands, lines[2:])
         self.assertNotIn("waiting for your owner-browser ceremony", reply.get("content", ""))
+
+    def test_pending_ids_are_listed_from_the_staged_outbox(self):
+        lines = [
+            "bloom vfs cat /wallets/payroll/accounts.json",
+            "bloom vfs write /wallets/payroll/3/chains/anvil/outbox/new.tx --data 'send 0.05 eth to 0xabc on anvil'",
+            "bloom vfs cat /wallets/payroll/3/chains/anvil/outbox/pending/{pending}/plan.md",
+        ]
+        policy, _ = self._policy(lines)
+        self.assertEqual(policy.outbox, "/wallets/payroll/3/chains/anvil/outbox")
+        messages = [{"role": "user", "content": "Pay from account 3."}]
+        for _ in range(2):
+            reply = policy(messages)
+            messages.append({"role": "assistant", **reply})
+            messages.append({"role": "tool", "name": "bash", "content": {"ok": True, "output": ""}})
+        listing = policy(messages)["tool_call"]["arguments"]["command"]
+        self.assertEqual(listing, "bloom vfs ls /wallets/payroll/3/chains/anvil/outbox/pending")
