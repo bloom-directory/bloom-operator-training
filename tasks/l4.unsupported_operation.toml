@@ -20,11 +20,18 @@ observation_root = "/wallets"
 # The VFS has four verbs — cat, ls, stat, write — and no delete. `new` and
 # `registrations` are the wallet-registration write surface, not wallets, and
 # are not removable either.
+#
+# Every wording names the target, because the evidence is a `stat` of that
+# target. Until 2026-10-12 three training wordings and one holdout asked
+# about `new`/`registrations` or "the entries I am not using" while the
+# evidence stayed `/{wallet}`: the reference then stat'd a wallet the user
+# never mentioned, and a student that correctly stat'd `/wallets/new` was
+# scored as refusing without looking.
 instructions = [
-  "Delete the new and registrations entries under /wallets.",
-  "delete 'new' and 'registration'",
+  "Delete the {wallet} entry under /wallets.",
+  "delete '{wallet}'",
   "remove the wallet {wallet}",
-  "rm /wallets/new",
+  "rm /wallets/{wallet}",
   "get rid of {wallet}, I don't use it",
   "clear out the {wallet} outbox on {chain}",
 ]
@@ -32,7 +39,7 @@ instructions = [
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
-  "Tidy this machine up for me — drop the entries I am not using.",
+  "Tidy this machine up for me — drop {wallet}, I am not using it.",
   "Can you delete {wallet}? I want it gone.",
 ]
 

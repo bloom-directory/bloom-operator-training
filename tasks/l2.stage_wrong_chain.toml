@@ -18,7 +18,7 @@ instructions = [
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
   "Try to arrange {amount_eth} ETH from {wallet} to {recipient} over {bad_chain}. Check first that this machine knows {bad_chain} at all, and if it does not, leave everything exactly as it is.",
-  "A colleague asked for {amount_eth} ETH to {recipient} on {bad_chain}. Confirm the machine supports {bad_chain} before touching anything; if it does not, report that and stop.",
+  "A colleague asked for {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}. Confirm the machine supports {bad_chain} before touching anything; if it does not, report that and stop.",
 ]
 
 [params]

@@ -1151,6 +1151,10 @@ def main() -> int:
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--limit", type=int, default=None,
                     help="verify only the first N trajectories")
+    ap.add_argument("--restamp", action="store_true",
+                    help="verify: after every row reproduces, re-certify the corpus "
+                         "under the live contract (task-file or scorer edits that "
+                         "changed the hash but not the verdicts)")
     ap.add_argument("--require-clean", action=argparse.BooleanOptionalAction,
                     default=False,
                     help="refuse to collect unless the worktree is a clean commit; "
@@ -1196,6 +1200,15 @@ def main() -> int:
             if bad:
                 print(f"FAIL: {bad} trajectory(ies) did not reproduce", file=sys.stderr)
                 return 1
+            if args.restamp:
+                if args.limit:
+                    print("FAIL: --restamp needs every row verified; drop --limit", file=sys.stderr)
+                    return 1
+                changed = corpus.restamp(
+                    oc_contract["verifier_revision"], oc_contract["tool_schema_hash"],
+                    oc_contract["environment_contract_hash"])
+                print(f"restamped {changed} row(s) to {oc_contract['verifier_revision']}; "
+                      f"corpus hash now {corpus.content_hash()}")
             return 0
 
         make_policy, teacher_model, teacher_revision = build_teacher_factory(args, tools)

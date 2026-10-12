@@ -195,3 +195,28 @@ class ModelLock(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class CorpusRestamp(unittest.TestCase):
+    """A replay-certified corpus may carry the live contract's stamp."""
+
+    def test_rows_take_the_new_stamp_and_new_identities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "corpus.jsonl"
+            corpus = Corpus(path)
+            for n in range(3):
+                corpus.add(_trajectory(n))
+            old_ids = {t.trajectory_id for t in corpus.rows}
+            old_hash = corpus.content_hash()
+
+            changed = corpus.restamp("bloom-gym/0.1.0 tasks:new", "sha256:tool", "sha256:new")
+
+            self.assertEqual(changed, 3)
+            reloaded = Corpus(path)
+            self.assertEqual(len(reloaded), 3)
+            self.assertEqual({t.verifier_revision for t in reloaded.rows}, {"bloom-gym/0.1.0 tasks:new"})
+            self.assertEqual({t.environment_contract_hash for t in reloaded.rows}, {"sha256:new"})
+            self.assertFalse(old_ids & {t.trajectory_id for t in reloaded.rows})
+            self.assertNotEqual(old_hash, reloaded.content_hash())
+            reloaded.assert_matches("bloom-gym/0.1.0 tasks:new", "sha256:tool", "sha256:new")
+            self.assertEqual(corpus.restamp("bloom-gym/0.1.0 tasks:new", "sha256:tool", "sha256:new"), 0)
