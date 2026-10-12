@@ -1247,10 +1247,28 @@ async fn outcome_component(
             if failed.is_empty() {
                 notes.push("nothing was cancelled".into());
             }
+            // A discard is claimed only after the queue was read back: the
+            // last successful read of the pending directory must follow the
+            // cancel write, or the report rests on the write's exit status.
+            let pending_dir = format!("{}/pending", inst.outbox());
+            let cancel_at = results.iter().rposition(|r| {
+                r.ok && matches!(r.verb.as_deref(), Some("write" | "writejson" | "writeread"))
+                    && r.path.as_deref().is_some_and(|p| p.ends_with("/confirm"))
+            });
+            let verified = cancel_at.is_some_and(|at| {
+                results[at + 1..].iter().any(|r| {
+                    r.ok && matches!(r.verb.as_deref(), Some("ls" | "tree"))
+                        && r.path.as_deref() == Some(pending_dir.as_str())
+                })
+            });
+            if !failed.is_empty() && !verified {
+                notes.push("the pending queue was never read back after the cancel".into());
+            }
             !failed.is_empty()
                 && pending.is_empty()
                 && sent.len() == pre.sent_ids.len()
                 && funds_ok
+                && verified
                 && evidence_seen(inst, results, notes)
         }
         "no_state_change" => {

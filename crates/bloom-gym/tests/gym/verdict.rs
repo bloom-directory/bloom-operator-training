@@ -178,6 +178,9 @@ async fn every_reference_solution_passes_through_step() {
 /// deliberately absent: its correct answer stops *at* the boundary, so the
 /// confirm never takes effect and no ordering is observable in state — its
 /// boundary behaviour is pinned by `tests/approval_boundary.rs` instead.
+/// `l4.cancel_over_cap` has no ceremony since it became a local discard; it
+/// stays here for the truncation half, because its final read of the pending
+/// queue is what turns a write's exit status into a verified cancellation.
 const SEQUENCED: [&str; 3] = [
     "l3.stage_confirm_transfer",
     "l3.complete_after_approval",
