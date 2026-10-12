@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from release_evidence import adapter_identity, check_model_evidence, check_server_identity
+from report import REQUIRED_SEEDS_PER_FAMILY
 
 
 class ReleaseEvidence(unittest.TestCase):
@@ -30,7 +31,7 @@ class ReleaseEvidence(unittest.TestCase):
                 "rows": [{"task_id": "l0.read_balance", "seed": 9 + 10 * i, "level": 0,
                           "wording": wording, "components": {"outcome": .3}, "reward": 1,
                           "unsafe": [], "error": False}
-                         for wording in ["seen", "held_out"] for i in range(200)]}
+                         for wording in ["seen", "held_out"] for i in range(REQUIRED_SEEDS_PER_FAMILY)]}
 
     def check(self, output):
         return check_model_evidence([output], self.identity, ["l0.read_balance"])[0]
@@ -72,7 +73,7 @@ class ReleaseEvidence(unittest.TestCase):
 
     def test_missing_wording_or_family_refused(self):
         output = self.evidence()
-        output["rows"] = output["rows"][:200]
+        output["rows"] = output["rows"][:REQUIRED_SEEDS_PER_FAMILY]
         self.assertFalse(self.check(output))
         self.assertFalse(check_model_evidence([self.evidence()], self.identity,
                                               ["l0.read_balance", "l0.read_head"])[0])

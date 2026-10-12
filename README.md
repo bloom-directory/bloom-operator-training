@@ -296,8 +296,8 @@ task level, including attempted writes to read-only projections.
 Evaluations now record SHA256 identities for the adapter weights, tokenizer,
 base revision and saved inference precision. `scripts/check-model-release.py`
 requires artifact-matching deterministic agent measurements on test seeds,
-both wording pools, complete task coverage and the existing 200-seed floor per
-pool. Duplicated episodes cannot satisfy that floor. Passing these model gates
+both wording pools, complete task coverage and the 20-seed floor per pool
+(`REQUIRED_SEEDS_PER_FAMILY`). Duplicated episodes cannot satisfy that floor. Passing these model gates
 does not establish live settlement or the separate shift and reproducibility gates.
 
 The real-machine launcher requires `RELEASE_RESULTS_DIR` containing those

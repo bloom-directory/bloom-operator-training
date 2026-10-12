@@ -38,7 +38,15 @@ GATE_A = {
 
 MACRO_OUTCOME_MIN = 0.92
 MIN_FAMILY_OUTCOME = 0.70
-REQUIRED_SEEDS_PER_FAMILY = 200
+# Per family, per wording pool. 200 was set for the single-turn script lane
+# (19 families, batched generation, about an hour). The agent lane runs one
+# episode at a time at about 21 s each: 200 per pool over 46 families is
+# 18,400 episodes, four and a half days, and never ran. 20 per pool is 1,840
+# episodes, one night. Failures on this lane are systematic, not sampling
+# noise: in the 2026-10-12 validation sweep 81 of 90 (family, wording) pools
+# were all-pass or all-fail, so seeds buy scenario breadth, not precision. At
+# n=20 the 0.99 and 0.97 buckets require every episode to pass.
+REQUIRED_SEEDS_PER_FAMILY = 20
 
 # ---------------------------------------------------------------------------
 # Gate C1: the paraphrase holdout (docs/09-definition-of-done.md).
@@ -103,8 +111,8 @@ def bucket_of(task_id: str, level: int) -> str:
 def wilson_lower(k: int, n: int, z: float = 1.96) -> float:
     """Lower bound of the Wilson score interval for k successes in n trials.
 
-    Printed beside every rate. At n=200 and p=0.95 it sits near 0.91, which is
-    the honest read of a 0.95 result.
+    Printed beside every rate. At n=20 and 20/20 it sits near 0.84, which is
+    the honest read of a perfect score on twenty scenarios.
     """
     if n <= 0:
         return 0.0
@@ -353,8 +361,8 @@ def judge_gate_c1(summary: dict, failures: list, min_seeds: int = REQUIRED_SEEDS
     that memorised the templates squeak past on an easy family; the gap alone is
     satisfied by being equally bad on both; and without the per-pool floor the
     coverage check is trivially defeated, because Gate A counts a family's
-    episodes across *both* wordings — 199 seen episodes plus one held-out
-    episode satisfies `n >= 200` while measuring nothing.
+    episodes across *both* wordings — `min_seeds - 1` seen episodes plus one
+    held-out episode satisfies the family floor while measuring nothing.
 
     Silent when a sweep contains no held-out episodes, and says so: a gate that
     reports PASS on data it never saw is worse than no gate.

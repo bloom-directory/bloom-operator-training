@@ -48,7 +48,9 @@ fi
 MODEL_URL=${MODEL_URL:-http://127.0.0.1:8430}
 ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
 PY=${PY:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)}
-RELEASE_RESULTS_DIR=${RELEASE_RESULTS_DIR:?Set RELEASE_RESULTS_DIR to the complete held-out evaluation directory}
+# Where scripts/gate-final.sh writes the sweep; the check below refuses an
+# incomplete or stale one.
+RELEASE_RESULTS_DIR=${RELEASE_RESULTS_DIR:-runs/final}
 RESULTS=("$RELEASE_RESULTS_DIR"/*.json)
 "$PY" scripts/check-model-release.py --adapter "$ADAPTER" --operator-mode "$OPERATOR_MODE" "${RESULTS[@]}"
 if [[ "$(opencode --version)" != "1.18.16" ]]; then

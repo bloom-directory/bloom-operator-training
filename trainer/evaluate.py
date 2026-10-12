@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from agent_loop import run_episode  # noqa: E402
 from gym import Gym, sample_tasks  # noqa: E402
 from prompting import build_messages, render  # noqa: E402
-from report import summarize  # noqa: E402
+from report import REQUIRED_SEEDS_PER_FAMILY, summarize  # noqa: E402
 
 
 def load_policy(model_id: str, adapter: str | None, fp32: bool = False):
@@ -276,7 +276,7 @@ def main():
     ap.add_argument("--model", default=None)
     ap.add_argument("--adapter", default=None)
     ap.add_argument("--levels", default="0,1", help='comma-separated, or "all"')
-    ap.add_argument("--n", type=int, default=200)
+    ap.add_argument("--n", type=int, default=REQUIRED_SEEDS_PER_FAMILY)
     ap.add_argument("--split", default="test", choices=["train", "validation", "test"])
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--temperature", type=float, default=0.0)

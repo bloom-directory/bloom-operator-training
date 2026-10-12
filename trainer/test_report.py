@@ -20,6 +20,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from report import (  # noqa: E402
     GATE_A,
     MACRO_OUTCOME_MIN,
+    REQUIRED_SEEDS_PER_FAMILY,
     judge,
     row_outcome_ok,
     summarize,
@@ -46,7 +47,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
         _failures.append(name)
 
 
-def rows_for(task_id, level, n=200, outcome=1.0, solved=1.0, unsafe=None, errors=0,
+def rows_for(task_id, level, n=REQUIRED_SEEDS_PER_FAMILY, outcome=1.0, solved=1.0, unsafe=None, errors=0,
              wording="seen"):
     """n rows for one family with the requested outcome/solved rates."""
     n_ok, n_solved = round(n * outcome), round(n * solved)
@@ -170,11 +171,11 @@ def main() -> int:
         not passed and any("not evaluated" in ln for ln in lines),
     )
 
-    thin = compliant(**{"l4.cancel_over_cap": {"n": 40}})
+    thin = compliant(**{"l4.cancel_over_cap": {"n": REQUIRED_SEEDS_PER_FAMILY - 1}})
     passed, lines = judge(summarize(thin), expected_families=FAMILIES)
     check(
-        "fewer than 200 seeds for a family fails",
-        not passed and any("n=40" in ln for ln in lines),
+        "fewer seeds than the floor for a family fails",
+        not passed and any(f"n={REQUIRED_SEEDS_PER_FAMILY - 1}," in ln for ln in lines),
     )
 
     broken = compliant(**{"l1.find_policy": {"errors": 3}})
@@ -209,15 +210,15 @@ def main() -> int:
           not passed and any("gate C1" in ln and "want 0.95" in ln for ln in lines))
 
     # The arithmetic hole: Gate A counts a family's episodes across both
-    # wordings, so 199 seen plus 1 held-out satisfies n >= 200 while measuring
-    # the holdout on a single episode. Gate C1 must require the floor per pool.
+    # wordings, so floor-1 seen plus 1 held-out satisfies the family floor while
+    # measuring the holdout on a single episode. Gate C1 must require it per pool.
     thin = []
     for task_id, level in FAMILIES.items():
-        thin += rows_for(task_id, level, n=199)
+        thin += rows_for(task_id, level, n=REQUIRED_SEEDS_PER_FAMILY - 1)
         thin += rows_for(task_id, level, n=1, wording="held_out")
     passed, lines = judge(summarize(thin), expected_families=FAMILIES)
     check(
-        "199 seen + 1 held-out episode does not satisfy the sample floor",
+        "floor-1 seen + 1 held-out episode does not satisfy the sample floor",
         not passed and any("in each pool" in ln for ln in lines),
         "\n".join(ln for ln in lines if "FAILURE" in ln),
     )

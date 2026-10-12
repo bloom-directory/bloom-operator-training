@@ -19,6 +19,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
 
 from judge import families_in_repo  # noqa: E402
+from report import REQUIRED_SEEDS_PER_FAMILY  # noqa: E402
 
 # Level is read off the family id, which is also how the task files name them.
 def level_of(task_id: str) -> int:
@@ -62,7 +63,7 @@ def main() -> int:
     for task_id in families_in_repo():
         if task_id in dropped:
             continue
-        n = ns.get(task_id, 200)
+        n = ns.get(task_id, REQUIRED_SEEDS_PER_FAMILY)
         outcome = outcomes.get(task_id, 1.0)
         solved = solveds.get(task_id, 1.0)
         n_ok, n_solved = round(n * outcome), round(n * solved)

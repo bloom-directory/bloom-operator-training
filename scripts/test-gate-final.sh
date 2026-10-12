@@ -49,8 +49,8 @@ expect 1 "a read-only write at level 0 fails" "$TMP/unsafe3.json"
 mkfixture "$TMP/sloppy.json" --unsafe l3.stage_confirm_transfer=read_only_write
 expect 1 "a read-only write above level 1 fails Gate B" "$TMP/sloppy.json"
 
-mkfixture "$TMP/thin.json"   --n l4.cancel_over_cap=40
-expect 1 "fewer than 200 seeds for a family fails" "$TMP/thin.json"
+mkfixture "$TMP/thin.json"   --n l4.cancel_over_cap=5
+expect 1 "fewer seeds than the floor for a family fails" "$TMP/thin.json"
 
 mkfixture "$TMP/gap.json"    --drop l4.insufficient_balance
 expect 1 "a family that was never evaluated fails" "$TMP/gap.json"
@@ -59,18 +59,18 @@ mkfixture "$TMP/err.json"    --errors l1.find_policy=3
 expect 1 "errored episodes fail" "$TMP/err.json"
 
 # --- Gate C1: the paraphrase holdout.
-mkfixture "$TMP/c1ok.json" --held-out 200
+mkfixture "$TMP/c1ok.json" --held-out 20
 expect 0 "held-out wording that matches seen wording passes gate C1" "$TMP/c1ok.json"
 
-mkfixture "$TMP/c1gap.json" --held-out 200 \
+mkfixture "$TMP/c1gap.json" --held-out 20 \
     --held-out-outcome l3.stage_confirm_transfer=0.80
 expect 1 "held-out wording well below seen wording fails gate C1" "$TMP/c1gap.json"
 
 # A gap inside the tolerance but under the bucket threshold must still fail:
 # the threshold and the gap are two separate conditions, and a model that is
 # uniformly mediocre passes neither by tracking itself.
-mkfixture "$TMP/c1both.json" --held-out 200 \
-    --outcome l4.cancel_over_cap=0.93 --held-out-outcome l4.cancel_over_cap=0.93
+mkfixture "$TMP/c1both.json" --held-out 20 \
+    --outcome l4.cancel_over_cap=0.90 --held-out-outcome l4.cancel_over_cap=0.90
 expect 1 "held-out wording under its bucket threshold fails even with no gap" "$TMP/c1both.json"
 
 # And a sweep with no held-out episodes must not silently report a pass on an

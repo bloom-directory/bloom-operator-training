@@ -192,7 +192,7 @@ target/release/bloom-gym opencode-contract | jq
 `WORDING=both`, which is what scores Gate C1. `MODE=script` reproduces the
 single-turn numbers already recorded in `docs/09-definition-of-done.md`. The
 agent sweep is sequential — one episode at a time, several generations per
-episode — so budget hours for 20 families x 200 seeds x 2 wordings, and it
+episode — so budget a night for 46 families x 20 seeds x 2 wordings, and it
 needs a mount-capable host: the gym's `MODE=agent` path drives
 `POST /episode/{id}/shell`, which refuses on a host that can mount neither by
 NFS nor by FUSE. `curl $GYM_URL/healthz | jq .workers_mounted,.mount_error`

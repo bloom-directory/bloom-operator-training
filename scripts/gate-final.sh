@@ -17,9 +17,9 @@
 #                numbers already recorded in docs/09-definition-of-done.md.
 #
 # One family per env-server process, deliberately. The daemon leaks 1.36 MB per
-# episode (docs/08-risks.md), so 200 episodes is ~0.3 GB and safe, while 5,000
-# in one process is 6.8 GB and gets OOM-killed — which is how the run on
-# 2026-08-29 died.
+# episode (docs/08-risks.md), so a family's 40 episodes are ~0.05 GB and safe,
+# while thousands in one process reach several GB and get OOM-killed — which is
+# how the run on 2026-08-29 died.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The project venv if it exists (see docs/07-runbook.md), else system python3.
@@ -32,7 +32,8 @@ fi
 
 ADAPTER=${1:?usage: scripts/gate-final.sh <adapter-dir> | --judge <json...>}
 OUTDIR=${OUTDIR:-runs/final}
-N=${N:-200}
+# The floor lives in trainer/report.py; the sweep reads it from there.
+N=${N:-$("$PY" -c 'import sys; sys.path.insert(0, "trainer"); from report import REQUIRED_SEEDS_PER_FAMILY; print(REQUIRED_SEEDS_PER_FAMILY)')}
 MODE=${MODE:-agent}
 WORDING=${WORDING:-both}
 FIXTURE_PROFILE=${FIXTURE_PROFILE:-standard}
