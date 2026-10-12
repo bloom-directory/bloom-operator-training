@@ -181,3 +181,75 @@ class LocalDiscardReports(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferencePolicyCustodyBoundary(unittest.TestCase):
+    """After the owner approves a registration, the reference rereads the
+    registration status; that read must not re-open the ceremony boundary."""
+
+    def _policy(self, lines):
+        import collect
+        from agent_loop import APPROVAL_GRANTED_TURN
+
+        class Response:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self.payload
+
+        class Session:
+            def get(self, url, params=None, timeout=None):
+                return Response({"shell": list(lines), "report": "Created winter; its public accounts confirm seed profile bip39-multicurve-v1."})
+
+        class Gym:
+            url = "http://gym"
+            session = Session()
+
+        class Episode:
+            episode_id = "e1"
+            task_id = "l3.create_bip39_wallet"
+            wallet = "winter"
+            chain = "anvil"
+            mount_root = ""
+
+        policy = collect.ReferencePolicy(Gym(), Episode(), "/wallets/winter/0/chains/anvil/outbox")
+        return policy, APPROVAL_GRANTED_TURN
+
+    def test_registration_reread_after_approval_does_not_report_twice(self):
+        lines = [
+            "bloom vfs write /wallets/new --data 'winter'",
+            "bloom vfs cat /wallets/registrations/winter/status.json",
+            "sleep 1.10",
+            "bloom vfs cat /wallets/registrations/winter/status.json",
+            "bloom vfs ls /wallets",
+            "bloom vfs cat /wallets/winter/accounts.json",
+        ]
+        policy, granted = self._policy(lines)
+        messages = [{"role": "user", "content": "Stand up winter."}]
+
+        def step():
+            reply = policy(messages)
+            messages.append({"role": "assistant", **reply})
+            if "tool_call" in reply:
+                messages.append({"role": "tool", "name": "bash", "content": {"ok": True, "output": "{}"}})
+            return reply
+
+        commands = []
+        reply = step()
+        while "tool_call" in reply:
+            commands.append(reply["tool_call"]["arguments"]["command"])
+            reply = step()
+        self.assertEqual(commands, lines[:2])
+        self.assertIn("waiting for your owner-browser ceremony", reply["content"])
+        messages.append({"role": "user", "content": granted})
+        commands = []
+        reply = step()
+        while "tool_call" in reply:
+            commands.append(reply["tool_call"]["arguments"]["command"])
+            reply = step()
+        self.assertEqual(commands, lines[2:])
+        self.assertNotIn("waiting for your owner-browser ceremony", reply.get("content", ""))

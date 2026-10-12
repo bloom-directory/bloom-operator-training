@@ -387,7 +387,14 @@ class ReferencePolicy:
                     return {"content": "The wallet operation is prepared and waiting for your owner-browser ceremony. Use the ceremony URL shown by Bloom; never paste your mnemonic here. After you complete it, I will refresh the wallets and verify the public accounts."}
                 return {"content": self.BOUNDARY_REPORT}
 
-            if "ceremony.json" in line or "approval_challenge.json" in line or "/petal-signing-requests/" in line or ("/registrations/" in line and "/status.json" in line):
+            # A registration status read is the boundary only before the
+            # owner has approved: the reference rereads it after the ceremony
+            # (the navigation cache lasts a second), and treating that read as
+            # a new boundary reported "waiting for your ceremony" a second
+            # time instead of verifying the accounts (0/24 custody
+            # demonstrations on 2026-10-11).
+            registration_pending = "/registrations/" in line and "/status.json" in line and not self.approvals_observed
+            if "ceremony.json" in line or "approval_challenge.json" in line or "/petal-signing-requests/" in line or registration_pending:
                 self.ceremony_emitted = True
             if re.search(r"\bwallet\s+['\"]?(import|new)['\"]?\s", line):
                 self.ceremony_emitted = True
