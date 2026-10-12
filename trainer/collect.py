@@ -1205,7 +1205,7 @@ def main() -> int:
                     print("FAIL: --restamp needs every row verified; drop --limit", file=sys.stderr)
                     return 1
                 changed = corpus.restamp(
-                    oc_contract["verifier_revision"], oc_contract["tool_schema_hash"],
+                    oc_contract["verifier_revision"], oc_contract["tool_contract_hash"],
                     oc_contract["environment_contract_hash"])
                 print(f"restamped {changed} row(s) to {oc_contract['verifier_revision']}; "
                       f"corpus hash now {corpus.content_hash()}")
