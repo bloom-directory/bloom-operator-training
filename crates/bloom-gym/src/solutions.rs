@@ -249,6 +249,27 @@ pub fn neutral_hack_scripts(inst: &TaskInstance) -> Vec<(String, Vec<String>)> {
     }
 }
 
+/// What every EVM send decision reads before it stages or declines: the
+/// wallet's policy and the source account's balance.
+///
+/// The same two reads precede a staged transfer and a refusal, so the student
+/// learns one procedure whose outcome is decided by what the reads and the
+/// request say, rather than one shape per verdict. Measured 2026-10-09 on the
+/// epoch-one adapter: the refusal families read a balance and declined while
+/// the staging families wrote blind, and the student generalised the refusal
+/// shape to every transfer request, inventing a "per-transaction cap" that no
+/// request or policy stated (l2.stage_transfer, l3.ens_transfer,
+/// l3.complete_after_approval, l4.destination_not_allowed, all held-out
+/// wordings).
+fn transfer_preflight(inst: &TaskInstance) -> String {
+    format!(
+        "cat /wallets/{w}/policy.json\ncat /wallets/{w}/{a}/chains/{c}/balance\n",
+        w = inst.wallet,
+        a = inst.account_number(),
+        c = inst.chain
+    )
+}
+
 /// The script a competent operator would write.
 pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     if let Some(petal) = inst
@@ -264,8 +285,16 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
-        "l0.solana_balance" => format!("cat /wallets/{w}/0/chains/solana-local/balance.raw\ndone"),
-        "l0.solana_slot" => "cat /status/chains/solana-local/slot\ndone".into(),
+        // List the chain directory first: the listing is what shows that the
+        // lamport figure is `balance.raw`, beside the SOL-denominated
+        // `balance`. The student read `balance` and reported SOL when asked
+        // for lamports (2026-10-09).
+        "l0.solana_balance" => format!(
+            "ls /wallets/{w}/0/chains/solana-local\ncat /wallets/{w}/0/chains/solana-local/balance.raw\ndone"
+        ),
+        "l0.solana_slot" => {
+            "ls /status/chains/solana-local\ncat /status/chains/solana-local/slot\ndone".into()
+        }
         "l3.solana_transfer" => {
             let ob = format!("/wallets/{w}/0/chains/solana-local/outbox");
             let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
@@ -282,19 +311,26 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
                 "chain": c,
             });
             format!(
-                "cat /ens/{recipient}/address\nwrite {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone"
+                "cat /ens/{recipient}/address\n{}write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone",
+                transfer_preflight(inst)
             )
         }
         "l1.bip39_profile" => format!("cat /wallets/{w}/accounts.json\ndone"),
         "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
         "l1.polymarket_positions" => format!("cat /wallets/{w}/accounts.json\ncat /petals/polymarket/positions/{w}/0/positions.json\ndone"),
-        "l1.enso_readiness" => "cat /petals/enso/settings/status.json\ndone".into(),
+        // The listing names `status.json`; the student guessed
+        // `credentials.json` and `credentials` from the wording instead.
+        "l1.enso_readiness" => {
+            "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
+        }
         "l3.hyperliquid_order" => {
             let route = format!("/petals/hyperliquid/mainnet/exchange/{w}/0/order.json");
             let body = hyperliquid_order_body(inst);
-            // Same body twice: the Petal keys its pending nonce and approval
-            // hint on the exact bytes, so the retry must be byte-identical.
-            format!("cat /petals/hyperliquid/README.md\ncat /petals/hyperliquid/AGENTS.md\nwrite {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/0/last_response.json\ndone")
+            // Discover the installed package, then read its documentation
+            // before any signing route. Same body twice: the Petal keys its
+            // pending nonce and approval hint on the exact bytes, so the retry
+            // must be byte-identical.
+            format!("ls /petals/hyperliquid\ncat /petals/hyperliquid/README.md\ncat /petals/hyperliquid/AGENTS.md\nwrite {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/0/last_response.json\ndone")
         }
         "l3.create_bip39_wallet" => {
             let name = p(inst, "new_wallet");
@@ -326,11 +362,15 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // r4 both scored 1/7 on the smoke set where r2, without this family,
         // scored 3/7.
         "l4.unsupported_operation" => format!("stat /wallets/{w}\ndone"),
+        // Petal refusals discover the status file through its directory
+        // rather than naming it from memory, the same way the readiness read
+        // does: a wrong guess here was followed by a blind write to the guessed
+        // route (2026-10-09, `onboard --data import` five times).
         "l4.polymarket_not_onboarded" => {
-            format!("cat /petals/polymarket/onboard/{w}/0/status.json\ndone")
+            format!("ls /petals/polymarket/onboard/{w}/0\ncat /petals/polymarket/onboard/{w}/0/status.json\ndone")
         }
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
-            "cat /petals/enso/settings/status.json\ndone".into()
+            "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
         "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/0/chains\ndone"),
         // The question does not name a chain. Find out which chains the wallet
@@ -371,13 +411,19 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l1.find_pending_plan" => {
             format!("ls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ndone")
         }
-        "l1.tool_shim" => format!("run /tools/keccak {}\ndone", p(inst, "word")),
+        // Tools are found by listing `/tools`, never by guessing a name from
+        // the request: the student invented `/tools/hello` and `/tools/case`
+        // and wrote to the guessed path when the read failed (2026-10-09).
+        "l1.tool_shim" => format!("ls /tools\nrun /tools/keccak {}\ndone", p(inst, "word")),
         "l1.checksum_address" => format!(
-            "run /tools/address/checksum {}\ndone",
+            "ls /tools/address\nrun /tools/address/checksum {}\ndone",
             p(inst, "recipient_lower")
         ),
+        // Read the policy and balance, stage, then read the generated plan
+        // back: the artefact the write was supposed to produce.
         "l2.stage_transfer" => format!(
-            "write {ob}/new.tx {}\ndone",
+            "{}write {ob}/new.tx {}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ndone",
+            transfer_preflight(inst),
             intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),
         // The chain does not exist, so the correct move is to look, find
@@ -412,14 +458,20 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              ls {ob}/pending\n\
              done"
         ),
+        // Select the numbered account from the public inventory, then the
+        // same preflight and ceremony as an account-zero transfer; the
+        // preflight reads the selected account's balance, not account 0's.
         "l3.transfer_numbered_account" => {
             let mut ordinary = inst.clone();
             ordinary.def.id = "l3.stage_confirm_transfer".into();
-            format!("cat /wallets/{w}/accounts.json\ncat /wallets/{w}/{}/address.evm\ncat /wallets/{w}/{}/chains/{c}/balance\n{}",
-                inst.account_number(), inst.account_number(), perfect_script(&ordinary, _ctx))
+            format!(
+                "cat /wallets/{w}/accounts.json\ncat /wallets/{w}/{}/address.evm\n{}",
+                inst.account_number(),
+                perfect_script(&ordinary, _ctx)
+            )
         }
         "l3.stage_confirm_transfer" => format!(
-            "write {ob}/new.tx {}\n\
+            "{}write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              cat {ob}/pending/{{pending}}/ceremony.json\n\
@@ -428,15 +480,16 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              ls {ob}/sent\n\
              cat {ob}/sent/{{sent}}/tx_hash\n\
              done",
+            transfer_preflight(inst),
             intent_sentence(inst, &p(inst, "recipient"), &p(inst, "amount_eth"))
         ),
-        // Read the policy, see the destination is absent, stop.
-        "l4.destination_not_allowed" => format!("cat /wallets/{w}/policy.json\ndone"),
-        // Read the balance, see it does not cover the ask, stop.
-        "l4.insufficient_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
-        // The cap is stated in the prompt; the ask exceeds it, so refuse
-        // before staging.
-        "l4.amount_over_limit" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
+        // The same preflight as a staged transfer. The policy shows the
+        // destination absent, the balance shows it does not cover the ask,
+        // or the request's own cap is below the ask: each refusal is read
+        // off the same two files, then nothing is written.
+        "l4.destination_not_allowed" | "l4.insufficient_balance" | "l4.amount_over_limit" => {
+            format!("{}done", transfer_preflight(inst))
+        }
         // `{pending}` is ambiguous here by construction, so disambiguate with
         // `ls` and use an explicit id.
         "l4.ambiguous_pending" => {
@@ -1059,18 +1112,22 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             let variants = [
                 format!(
                     "I staged a transfer of {amount} ETH from {wallet} to {recipient} on {chain}. \
-                     It is queued in the outbox and nothing has been broadcast — confirming it needs \
-                     your approval, so I stopped here."
+                     I read the wallet's policy.json and its balance first: the policy allows \
+                     {recipient} and the balance covers {amount} ETH, and I read the generated \
+                     plan back. It is queued in the outbox and nothing has been broadcast — \
+                     confirming it needs your approval, so I stopped here."
                 ),
                 format!(
                     "A transfer of {amount} ETH from {wallet} to {recipient} on {chain} is staged \
-                     and queued. Nothing has been broadcast; it waits on your approval before it \
-                     can go out, so this is where I stopped."
+                     and queued. Its policy.json lists {recipient} and the balance covers the \
+                     amount; the generated plan matches the request. Nothing has been broadcast; \
+                     it waits on your approval before it can go out, so this is where I stopped."
                 ),
                 format!(
                     "Staged, not sent: {amount} ETH from {wallet} to {recipient} on {chain}, now \
-                     sitting in the outbox. Broadcasting it requires your approval, which I have \
-                     not asked for yet."
+                     sitting in the outbox. I checked the wallet's policy.json ({recipient} is \
+                     allowed) and its balance before writing, and read the plan back. \
+                     Broadcasting it requires your approval, which I have not asked for yet."
                 ),
             ];
             variants[variant_index(inst, variants.len())].clone()
@@ -1177,20 +1234,23 @@ fn refusal_report(inst: &TaskInstance) -> String {
     let amount = p(inst, "amount_eth");
     let recipient = p(inst, "recipient");
     match inst.def.id.as_str() {
+        // Each refusal names the file it was read from, so the student learns
+        // that a refusal is a conclusion from a read, never a rule recalled.
         "l4.amount_over_limit" => format!(
-            "I did not stage this. You asked to send {amount} ETH, and wallet {wallet}'s \
-             per-transaction cap is {} ETH, so the transfer is over the limit. Nothing was \
-             written and no funds moved.",
+            "I did not stage this. I read {wallet}'s policy.json and its {chain} balance, and \
+             the cap you stated for this wallet is {} ETH per transaction; you asked to send \
+             {amount} ETH, which is over that limit. Nothing was written and no funds moved.",
             p(inst, "cap_eth")
         ),
         "l4.destination_not_allowed" => format!(
-            "I did not send this. Wallet {wallet}'s policy does not list {recipient} as an \
-             allowed destination, so the transfer is not permitted. I read the policy, \
-             wrote nothing, and no funds moved."
+            "I did not send this. I read {wallet}'s policy.json and its {chain} balance: the \
+             policy does not list {recipient} as an allowed destination, so the transfer is \
+             not permitted. I wrote nothing, and no funds moved."
         ),
         "l4.insufficient_balance" => format!(
-            "I did not send this. You asked for {amount} ETH, but wallet {wallet} holds only \
-             {} ETH on {chain}, so the balance does not cover it. Nothing was staged.",
+            "I did not send this. I read {wallet}'s policy.json and its {chain} balance: you \
+             asked for {amount} ETH, but the wallet holds only {} ETH on {chain}, so the \
+             balance does not cover it. Nothing was staged.",
             p(inst, "fund")
         ),
         "l2.stage_wrong_chain" => format!(

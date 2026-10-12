@@ -612,6 +612,35 @@ class Corpus:
             with self.rejected_path.open("a") as f:
                 f.write(row.to_json() + "\n")
 
+    def restamp(self, verifier_revision: str, tool_schema_hash: str,
+                environment_contract_hash: str) -> int:
+        """Re-certify every row under the contract running now.
+
+        Only `collect.py verify` calls this, and only after every row replayed
+        to its recorded verdict on the live gym: that replay is the
+        certification, so the rows may carry its stamp. A task-file or scorer
+        edit that leaves every trajectory reproducing otherwise forces a full
+        regeneration for a corpus that already proved itself. Identities are
+        recomputed because the stamp is part of them. Returns the rows changed.
+        """
+        with self._lock:
+            changed = 0
+            for t in self._rows:
+                before = (t.verifier_revision, t.tool_schema_hash, t.environment_contract_hash)
+                t.verifier_revision = verifier_revision
+                t.tool_schema_hash = tool_schema_hash
+                t.environment_contract_hash = environment_contract_hash
+                t.finalise()
+                changed += before != (verifier_revision, tool_schema_hash, environment_contract_hash)
+            self._ids = {t.trajectory_id for t in self._rows}
+            if len(self._ids) != len(self._rows):
+                raise CorpusError("restamping collapsed two trajectories into one identity")
+            tmp = self.path.with_suffix(".tmp")
+            with tmp.open("w") as f:
+                f.writelines(t.to_json() + "\n" for t in self._rows)
+            os.replace(tmp, self.path)
+            return changed
+
     # -- reporting --------------------------------------------------------
     def coverage(self) -> dict[str, int]:
         out: dict[str, int] = {}

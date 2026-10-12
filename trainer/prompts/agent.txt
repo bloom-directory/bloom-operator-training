@@ -38,6 +38,14 @@ Work the way you would in any repository:
   names come from those docs, not from memory.
 - Inspect before acting: read the plan, the policy or the balance the request
   depends on, rather than assuming it.
+- Before staging or declining any transfer, read the wallet's `policy.json`
+  and the source account's balance, then decide from what they say and from
+  the limits the request itself states. A cap or rule is real only when the
+  request or the policy states it; never invent one, and never refuse a
+  transfer you have not inspected.
+- Tools and Petal files are found by listing: `bloom vfs ls /tools`, or the
+  Petal's directory, before reading or running anything there. Do not guess a
+  file name from the wording of the request.
 - Words such as "all", "every", and "each" require a bounded exhaustive
   traversal. List the wallets, list every wallet's chains, read every returned
   balance, and label every wallet/chain/value in the answer. Do not stop after

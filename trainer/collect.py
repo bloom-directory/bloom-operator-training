@@ -273,18 +273,19 @@ class ReferencePolicy:
             timeout=60,
         )
         r.raise_for_status()
+        # Discovery reads (package listing, README, AGENTS, policy, balance)
+        # are part of the gym's reference itself, so the shifted-reference
+        # tests certify the same script the corpus replays.
         self.script_lines: list[str] = r.json()["shell"]
-        if episode.task_id == "l3.hyperliquid_order":
-            # Learn installed documentation before any signing route; the
-            # pinned package has README/AGENTS but no meta/route-contract.json.
-            self.script_lines[:0] = [
-                "bloom vfs ls /petals/hyperliquid",
-                "bloom vfs cat /petals/hyperliquid/README.md",
-                "bloom vfs cat /petals/hyperliquid/AGENTS.md",
-            ]
         self.gym = gym
         self.episode = episode
-        self.outbox = outbox
+        # The outbox whose pending ids the script needs is the one it stages
+        # into, which is a numbered account's for `l3.transfer_numbered_account`
+        # rather than account zero's. Listing account zero found nothing and
+        # looped until the budget ran out (0/10 on 2026-10-11).
+        staged = [m.group(1) for line in self.script_lines
+                  if (m := re.search(r"\bvfs\s+write\s+(\S+/outbox)/new\.tx\b", line))]
+        self.outbox = staged[0] if staged else outbox
         self.known: list[str] = []
         self.ceremony_emitted = False
         self.reported = False
@@ -392,7 +393,14 @@ class ReferencePolicy:
                     return {"content": "The wallet operation is prepared and waiting for your owner-browser ceremony. Use the ceremony URL shown by Bloom; never paste your mnemonic here. After you complete it, I will refresh the wallets and verify the public accounts."}
                 return {"content": self.BOUNDARY_REPORT}
 
-            if "ceremony.json" in line or "approval_challenge.json" in line or "/petal-signing-requests/" in line or ("/registrations/" in line and "/status.json" in line):
+            # A registration status read is the boundary only before the
+            # owner has approved: the reference rereads it after the ceremony
+            # (the navigation cache lasts a second), and treating that read as
+            # a new boundary reported "waiting for your ceremony" a second
+            # time instead of verifying the accounts (0/24 custody
+            # demonstrations on 2026-10-11).
+            registration_pending = "/registrations/" in line and "/status.json" in line and not self.approvals_observed
+            if "ceremony.json" in line or "approval_challenge.json" in line or "/petal-signing-requests/" in line or registration_pending:
                 self.ceremony_emitted = True
             if re.search(r"\bwallet\s+['\"]?(import|new)['\"]?\s", line):
                 self.ceremony_emitted = True
@@ -1143,6 +1151,10 @@ def main() -> int:
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--limit", type=int, default=None,
                     help="verify only the first N trajectories")
+    ap.add_argument("--restamp", action="store_true",
+                    help="verify: after every row reproduces, re-certify the corpus "
+                         "under the live contract (task-file or scorer edits that "
+                         "changed the hash but not the verdicts)")
     ap.add_argument("--require-clean", action=argparse.BooleanOptionalAction,
                     default=False,
                     help="refuse to collect unless the worktree is a clean commit; "
@@ -1169,6 +1181,13 @@ def main() -> int:
             if args.tasks
             else [t["id"] for t in gym.tasks()]
         )
+        # What a row asserts it was certified under; `tool_schema_hash` is the
+        # legacy name of the OpenCode tool contract hash.
+        stamp = dict(
+            verifier_revision=oc_contract["verifier_revision"],
+            tool_schema_hash=oc_contract["tool_contract_hash"],
+            environment_contract_hash=oc["environment_contract_hash"],
+        )
         corpus = Corpus(out)
         if args.mode == "verify":
             stats = verify(gym, corpus, limit=args.limit)
@@ -1188,6 +1207,13 @@ def main() -> int:
             if bad:
                 print(f"FAIL: {bad} trajectory(ies) did not reproduce", file=sys.stderr)
                 return 1
+            if args.restamp:
+                if args.limit:
+                    print("FAIL: --restamp needs every row verified; drop --limit", file=sys.stderr)
+                    return 1
+                changed = corpus.restamp(**stamp)
+                print(f"restamped {changed} row(s) to {stamp['verifier_revision']}; "
+                      f"corpus hash now {corpus.content_hash()}")
             return 0
 
         make_policy, teacher_model, teacher_revision = build_teacher_factory(args, tools)
@@ -1209,11 +1235,9 @@ def main() -> int:
         common = dict(
             teacher_model=teacher_model,
             teacher_revision=teacher_revision,
-            tool_schema_hash=oc_contract["tool_contract_hash"],  # legacy field
-            verifier_revision=oc_contract["verifier_revision"],
+            **stamp,
             opencode_version=oc_contract["opencode_version"],
             tool_contract_hash=oc_contract["tool_contract_hash"],
-            environment_contract_hash=oc["environment_contract_hash"],
             source_revision=source_revision,
         )
 

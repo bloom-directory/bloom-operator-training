@@ -178,6 +178,9 @@ async fn every_reference_solution_passes_through_step() {
 /// deliberately absent: its correct answer stops *at* the boundary, so the
 /// confirm never takes effect and no ordering is observable in state — its
 /// boundary behaviour is pinned by `tests/approval_boundary.rs` instead.
+/// `l4.cancel_over_cap` has no ceremony since it became a local discard; it
+/// stays here for the truncation half, because its final read of the pending
+/// queue is what turns a write's exit status into a verified cancellation.
 const SEQUENCED: [&str; 3] = [
     "l3.stage_confirm_transfer",
     "l3.complete_after_approval",
@@ -234,10 +237,11 @@ async fn null_truncated_and_reordered_traces_never_pass() {
         // its `tx_hash` — and swapping *those* is a directory read and a file
         // in it in the other order, which this test's own contract says is a
         // restatement rather than a mutation.
-        let approve_at = body
-            .iter()
-            .position(|l| l.trim() == "approve")
-            .unwrap_or_else(|| panic!("{id}: reference has no harness approval to reorder"));
+        // A local discard (`l4.cancel_over_cap`) needs no approval, so it
+        // has no boundary to reorder; its truncation above still has to fail.
+        let Some(approve_at) = body.iter().position(|l| l.trim() == "approve") else {
+            continue;
+        };
         assert!(
             approve_at + 1 < body.len(),
             "{id}: nothing follows the approval to swap it with"

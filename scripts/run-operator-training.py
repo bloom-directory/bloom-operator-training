@@ -31,6 +31,8 @@ def main():
     p.add_argument("--head-lr", type=float, default=3e-4)
     p.add_argument("--validation-seeds", type=int, default=2)
     p.add_argument("--resume-training", default=None)
+    p.add_argument("--max-len-cap", type=int, default=8192,
+                   help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
@@ -104,7 +106,7 @@ def main():
                     }, indent=2) + "\n")
                     common = ["trainer/sft.py", "--model", model, "--corpus", args.corpus,
                               "--load-in-4bit", "--offload-activations", "--grad-accum", "8",
-                              "--max-batch-tokens", "0", "--max-len-cap", "8192", "--seed", "42",
+                              "--max-batch-tokens", "0", "--max-len-cap", str(args.max_len_cap), "--seed", "42",
                               "--per-family", str(args.per_family), "--epochs", str(args.epochs),
                               "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", "16",
                               "--balance-wordings", "--prefer-corrections"]
