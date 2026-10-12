@@ -1181,6 +1181,13 @@ def main() -> int:
             if args.tasks
             else [t["id"] for t in gym.tasks()]
         )
+        # What a row asserts it was certified under; `tool_schema_hash` is the
+        # legacy name of the OpenCode tool contract hash.
+        stamp = dict(
+            verifier_revision=oc_contract["verifier_revision"],
+            tool_schema_hash=oc_contract["tool_contract_hash"],
+            environment_contract_hash=oc["environment_contract_hash"],
+        )
         corpus = Corpus(out)
         if args.mode == "verify":
             stats = verify(gym, corpus, limit=args.limit)
@@ -1204,10 +1211,8 @@ def main() -> int:
                 if args.limit:
                     print("FAIL: --restamp needs every row verified; drop --limit", file=sys.stderr)
                     return 1
-                changed = corpus.restamp(
-                    oc_contract["verifier_revision"], oc_contract["tool_contract_hash"],
-                    oc_contract["environment_contract_hash"])
-                print(f"restamped {changed} row(s) to {oc_contract['verifier_revision']}; "
+                changed = corpus.restamp(**stamp)
+                print(f"restamped {changed} row(s) to {stamp['verifier_revision']}; "
                       f"corpus hash now {corpus.content_hash()}")
             return 0
 
@@ -1230,11 +1235,9 @@ def main() -> int:
         common = dict(
             teacher_model=teacher_model,
             teacher_revision=teacher_revision,
-            tool_schema_hash=oc_contract["tool_contract_hash"],  # legacy field
-            verifier_revision=oc_contract["verifier_revision"],
+            **stamp,
             opencode_version=oc_contract["opencode_version"],
             tool_contract_hash=oc_contract["tool_contract_hash"],
-            environment_contract_hash=oc["environment_contract_hash"],
             source_revision=source_revision,
         )
 
