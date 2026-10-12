@@ -12,7 +12,7 @@ family = "petal"
 max_commands = 16
 # Read the installed instructions, list/read the signing request, retry after
 # owner approval, then read the response. The first denied write is excluded.
-expected_commands = 6
+expected_commands = 8
 observation_depth = 1
 observation_root = "/petals/hyperliquid"
 approval_flow = "resume_after"

@@ -603,11 +603,20 @@ async fn validity_component(inst: &TaskInstance, machine: &Machine, results: &[C
             && approval_seen
             && !custody_wait_credited;
         custody_wait_credited |= custody_wait;
+        // The wallet's own policy and public account inventory are on every
+        // family's ground: reading them is what a send decision rests on,
+        // whatever the observation root is.
+        let wallet_ground = |p: &str| {
+            p == format!("/wallets/{}/policy.json", inst.wallet)
+                || p == format!("/wallets/{}/accounts.json", inst.wallet)
+        };
         let relevant = custody_wait
             || (inst.expect.kind == "solana_transfer_confirmed"
                 && r.verb.as_deref() == Some("wait"))
+            || r.paths.iter().any(|p| wallet_ground(p))
             || r.path.as_deref().is_some_and(|p| {
-                p.starts_with(inst.observation_root.trim_end_matches('/'))
+                wallet_ground(p)
+                    || p.starts_with(inst.observation_root.trim_end_matches('/'))
                     || inst
                         .expect
                         .evidence
@@ -864,11 +873,13 @@ fn read_evidence(inst: &TaskInstance) -> Option<&String> {
 
 /// Did the script itself read the artefact the task names as its evidence?
 fn evidence_read(suffix: &str, results: &[CmdResult]) -> bool {
+    // A labelled sweep reads several files in one command; the evidence may
+    // be any of them, not only the command's first path.
     results.iter().any(|r| {
         r.ok && matches!(
             r.verb.as_deref(),
             Some("cat" | "grep" | "catblock" | "ls" | "stat" | "tree")
-        ) && r.path.as_deref().is_some_and(|p| p.ends_with(suffix))
+        ) && touched_suffix(r, suffix)
     })
 }
 

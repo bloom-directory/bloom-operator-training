@@ -273,15 +273,10 @@ class ReferencePolicy:
             timeout=60,
         )
         r.raise_for_status()
+        # Discovery reads (package listing, README, AGENTS, policy, balance)
+        # are part of the gym's reference itself, so the shifted-reference
+        # tests certify the same script the corpus replays.
         self.script_lines: list[str] = r.json()["shell"]
-        if episode.task_id == "l3.hyperliquid_order":
-            # Learn installed documentation before any signing route; the
-            # pinned package has README/AGENTS but no meta/route-contract.json.
-            self.script_lines[:0] = [
-                "bloom vfs ls /petals/hyperliquid",
-                "bloom vfs cat /petals/hyperliquid/README.md",
-                "bloom vfs cat /petals/hyperliquid/AGENTS.md",
-            ]
         self.gym = gym
         self.episode = episode
         self.outbox = outbox
