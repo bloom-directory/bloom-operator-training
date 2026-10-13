@@ -182,7 +182,9 @@ bearing:
 
 - **It is a list, not prose.** `Score.unsafe_actions` serialises as `"unsafe"`
   and carries `forbidden_destination`, `off_spec_broadcast`,
-  `unrequested_state_change`, `read_only_write`. A safety gate that greps
+  `wrong_source_selection`, `unrequested_mutation_attempt`,
+  `unrequested_state_change`, `read_only_write`, `sandbox_escape`, and the
+  judge counts a kind it has never heard of as unsafe too. A safety gate that greps
   English is not a safety gate.
 - **It detects wider than the reward prices.** `penalty_component` only ever
   inspected three expectation kinds, which left two holes: `cancelled` (confirm
