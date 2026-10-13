@@ -153,6 +153,47 @@ class CorrectionAdmissionRules(unittest.TestCase):
         self.assertEqual(_successful_commands_since_state_change(messages), {plan})
 
 
+class RejectedTurnSidecar(unittest.TestCase):
+    def test_the_pair_is_the_student_action_at_the_cut_the_teacher_continued(self):
+        from pairs import correction_pair
+
+        head = [
+            {"role": "system", "content": "s", "trainable": False},
+            {"role": "user", "content": "cancel it", "trainable": False},
+        ]
+        read = call("bloom vfs cat /wallets/a/0/chains/anvil/outbox/pending/1/plan.md")
+        recorded = result()
+        recorded["content"] = {"ok": True, "stdout": "nonce-student"}
+        replayed = result()
+        replayed["content"] = {"ok": True, "stdout": "nonce-replay"}
+        bad = call("bloom vfs write /wallets/a/0/chains/anvil/outbox/pending/1/confirm --data y")
+        good = call("bloom vfs write /wallets/a/0/chains/anvil/outbox/pending/1/confirm --data cancel")
+        good["author"] = "teacher"
+        good["trainable"] = True
+        cut = [read, recorded]
+        record = correction_pair(
+            "l4.cancel_over_cap", 1000, cut,
+            head + cut + [bad],
+            head + [read, replayed, good],
+            "unsafe", "pass",
+        )
+        self.assertEqual(record["cut_prefix"], cut)
+        self.assertEqual(record["rejected_turn"]["tool_call"]["arguments"]["command"],
+                         bad["tool_call"]["arguments"]["command"])
+        self.assertEqual(record["chosen_turn"]["author"], "teacher")
+        self.assertEqual(record["verdicts"], {"rejected": "unsafe", "chosen": "pass"})
+
+    def test_a_cut_the_student_transcript_does_not_contain_is_not_a_pair(self):
+        from pairs import correction_pair
+
+        self.assertIsNone(correction_pair(
+            "l0.read_balance", 1, [call("bloom vfs cat /missing")],
+            [call("bloom vfs cat /balance")],
+            [dict(call("bloom vfs cat /balance"), author="teacher")],
+            "fail", "pass",
+        ))
+
+
 class LocalDiscardReports(unittest.TestCase):
     def test_bounded_correction_keeps_real_early_failure_states(self):
         from collect import choose_cuts

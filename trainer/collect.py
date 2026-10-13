@@ -16,6 +16,7 @@ conditions than a demonstration.
     # corrections against what a trained student actually gets wrong
     .venv/bin/python trainer/collect.py correct --out runs/imitation/corpus.jsonl \\
         --adapter runs/imitation/r1/adapter --round 1
+    # the student's rejected turn is written beside the corpus, as corpus.pairs.jsonl
 
 Two teachers exist.
 
@@ -63,6 +64,7 @@ from gym import (  # noqa: E402
     wording_balanced_seeds,
     wording_index,
 )
+from pairs import correction_pair, write_pairs  # noqa: E402
 from policies import PolicyError, TeacherPolicy  # noqa: E402
 from supervisor import attach_or_start  # noqa: E402
 from trajectory import (
@@ -798,6 +800,7 @@ def correct(
     per_family: int = 5,
     seed_offset: int = 0,
     concurrency: int = 1,
+    pairs_path=None,
     log=print,
 ) -> dict:
     """Run the student, then have the teacher finish what it got wrong.
@@ -917,6 +920,16 @@ def correct(
                 corpus.reject(rejection(attempt, task_id, seed, CORRECTION, round_no))
                 stats["rejected"] += 1
                 continue
+            # The cut the teacher continued from, and the student's own next
+            # action there. Kept beside the corpus; the corpus itself still
+            # holds only the certified continuation.
+            record = correction_pair(
+                task_id, seed, cut,
+                student_attempt.messages, attempt.messages,
+                student_attempt.verdict, attempt.verdict,
+            )
+            if record is not None:
+                stats.setdefault("pairs", []).append(record)
             if not any(m.get("author") == "student" for m in attempt.messages):
                 # The cut was empty, so the teacher solved it from scratch. That
                 # is a demonstration, not a correction, and mislabelling it
@@ -949,9 +962,14 @@ def correct(
         log(f"[correct] {task_id:<28} done")
         return stats
 
-    return _merge_stats(
+    merged = _merge_stats(
         run_families(families, one_family, concurrency=concurrency, log=log)
     )
+    rows = merged.pop("pairs", [])
+    if pairs_path is not None:
+        write_pairs(pairs_path, rows)
+        merged["pairs_written"] = len(rows)
+    return merged
 
 
 # ---------------------------------------------------------------------------
@@ -1267,6 +1285,7 @@ def main() -> int:
                 per_family=args.per_family,
                 seed_offset=args.seed_offset,
                 concurrency=args.concurrency,
+                pairs_path=out.with_suffix(".pairs.jsonl"),
                 **common,
             )
 
