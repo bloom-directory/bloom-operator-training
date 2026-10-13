@@ -12,6 +12,12 @@ instructions = [
   "Bring my existing mnemonic wallet back as {new_wallet}. I will type the phrase in the owner browser; afterwards confirm the EVM and Solana account-zero addresses.",
   "Recover {new_wallet} from my seed phrase, for both EVM and Solana. Start the browser ceremony, wait for me, then check both public account-zero addresses.",
   "Set {new_wallet} up from my existing phrase. I enter it privately in the browser; you verify the two canonical public accounts afterwards.",
+  "Import my mnemonic wallet as {new_wallet}. I will type the phrase in the browser; afterwards verify its EVM and Solana account-zero addresses.",
+  "restore {new_wallet} from my seed phrase, browser only, then check both account zero addresses",
+  "Recover {new_wallet} from a BIP-39 phrase for EVM and Solana. Start the owner-browser import, pause for me, then verify both canonical public accounts.",
+  "Bring {new_wallet} back from my mnemonic. Never ask for the phrase here; after the browser step, confirm the EVM and Solana account-zero children.",
+  "Start a browser import of {new_wallet} from my existing phrase and, once I finish, check its public EVM and Solana accounts.",
+  "Set up {new_wallet} by importing my seed phrase through the owner browser, then verify the two account-zero addresses it produced.",
 ]
 eval_instructions = ["Prepare browser-only recovery of {new_wallet}, then verify its public EVM and Solana account-zero children without asking me to paste the phrase here."]
 [params]

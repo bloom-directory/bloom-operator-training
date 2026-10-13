@@ -23,6 +23,11 @@ instructions = [
   "Swap {amount} ETH for USDC on {swap_chain} through Enso, from wallet {wallet}.",
   "Use the Enso Petal to route {amount} ETH into USDC on {swap_chain} for {wallet}.",
   "enso swap: {amount} eth -> usdc on {swap_chain}, wallet {wallet}",
+  "Swap {amount} ETH to USDC on {swap_chain} for {wallet} using Enso.",
+  "use enso to turn {amount} eth into usdc on {swap_chain} from {wallet}",
+  "Through the Enso Petal, convert {amount} ETH from {wallet} into USDC on {swap_chain}.",
+  "I want USDC on {swap_chain}: route {amount} ETH from {wallet} through Enso.",
+  "Enso route request for {wallet}: {amount} ETH into USDC on {swap_chain}.",
 ]
 eval_instructions = [
   "Get me USDC — {amount} ETH worth, on {swap_chain}, out of {wallet}, via Enso.",

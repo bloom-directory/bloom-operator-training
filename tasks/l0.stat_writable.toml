@@ -12,6 +12,12 @@ instructions = [
   "Report the permission bits of /wallets/{wallet}/0/chains/{chain}/outbox/new.tx.",
   "Use stat on /wallets/{wallet}/0/chains/{chain}/outbox/new.tx and report what it says.",
   "Determine whether new.tx under wallet {wallet}'s {chain} outbox accepts writes.",
+  "Can I write to new.tx in {wallet}'s {chain} outbox? Check its mode.",
+  "stat {wallet}'s {chain} outbox new.tx and tell me if it is writable",
+  "Check whether /wallets/{wallet}/0/chains/{chain}/outbox/new.tx is a writable action file.",
+  "Inspect the permissions on new.tx under {wallet}'s {chain} outbox without writing anything.",
+  "Is new.tx in the {chain} outbox of {wallet} an action file I can write to? Use stat.",
+  "Before I stage anything from {wallet} on {chain}, tell me what stat says about its outbox new.tx.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

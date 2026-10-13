@@ -14,6 +14,12 @@ instructions = [
   "I want a fresh BIP-39 wallet {new_wallet} holding {amount_eth} ETH from {wallet} on {chain}. Pause for my approvals and verify when done.",
   "Set up a new wallet {new_wallet} using the mnemonic registration flow, then move {amount_eth} ETH into it from {wallet} on {chain}. I approve each ceremony; verify both at the end.",
   "I want {new_wallet} created through the owner-browser seed flow and funded with {amount_eth} ETH from {wallet} on {chain}. Pause for my approvals and confirm the outcome.",
+  "Create {new_wallet} as a BIP-39 wallet and send it {amount_eth} ETH from {wallet} on {chain}. I will approve each step; verify both.",
+  "new bip39 wallet {new_wallet}, then {amount_eth} eth into it from {wallet} on {chain}. i'll do the ceremonies, you check the results",
+  "Register {new_wallet} through the browser seed flow, then fund it with {amount_eth} ETH out of {wallet} on {chain}, pausing for my approvals.",
+  "Two steps: a fresh BIP-39 wallet called {new_wallet}, then {amount_eth} ETH from {wallet} on {chain} into it. Wait for me at every ceremony and confirm the balance at the end.",
+  "Make {new_wallet} and fund it: BIP-39 creation, then {amount_eth} ETH from {wallet} over {chain}. I handle approvals; verify creation and funding.",
+  "Set up {new_wallet} (BIP-39) and move {amount_eth} ETH into it from {wallet} on {chain}, with my approval at each ceremony.",
 ]
 eval_instructions = ["After my approvals, create {new_wallet} and move {amount_eth} ETH into it from {wallet}'s {chain} balance. Verify the new wallet and the payment."]
 [params]

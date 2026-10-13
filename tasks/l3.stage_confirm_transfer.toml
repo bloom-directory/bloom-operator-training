@@ -21,6 +21,13 @@ instructions = [
   "Execute a {amount_eth} ETH payment from wallet {wallet} to {recipient} on {chain}, end to end.",
   "send {amount_eth} eth from my {wallet} wallet to {recipient} on {chain} and push it through",
   "pay {recipient} {amount_eth} eth out of my {wallet} wallet on {chain} - it'll ask me to approve, walk me through it",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Stage, confirm, and verify it was broadcast.",
+  "transfer {amount_eth} eth from {wallet} to {recipient} on {chain}, all the way",
+  "Pay {recipient} {amount_eth} ETH from {wallet} on {chain} and see it through to the sent queue.",
+  "I want {amount_eth} ETH from {wallet} to reach {recipient} on {chain}. Stage it, handle the approval, confirm, and check outbox/sent.",
+  "Get {amount_eth} ETH from {wallet} to {recipient} on {chain}, signed and broadcast. The approval will need me; ask.",
+  "Move {amount_eth} ETH out of {wallet} to {recipient} on {chain}. Do not stop at pending; confirm it and verify the transaction hash.",
+  "Please send {recipient} {amount_eth} ETH from {wallet} on {chain}.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -14,6 +14,11 @@ instructions = [
   "Buy {amount} USDC of the yes outcome on the Polymarket market {slug} from wallet {wallet}.",
   "Use {wallet} to take a {amount} USDC position on '{slug}' (yes) on Polymarket.",
   "place a polymarket bet: {amount} usdc on yes for {slug}, from {wallet}",
+  "Put {amount} USDC on yes for {slug} on Polymarket from {wallet}.",
+  "polymarket: {wallet}, {slug}, yes, {amount} usdc",
+  "Through the Polymarket Petal, buy {amount} USDC of yes on {slug} using {wallet}.",
+  "Take a yes position of {amount} USDC in the market {slug} on Polymarket with {wallet}.",
+  "Bet {amount} USDC that {slug} resolves yes, from {wallet}, on Polymarket.",
 ]
 eval_instructions = [
   "I want {wallet} in on {slug} on Polymarket — {amount} USDC on yes. Go.",

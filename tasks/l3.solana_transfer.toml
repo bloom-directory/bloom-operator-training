@@ -12,6 +12,12 @@ instructions = [
   "Move {lamports} lamports from {wallet} on solana-local to {recipient}. Ask for my approval, wait, then confirm it settled.",
   "{recipient} should get {lamports} lamports out of {wallet}'s solana-local account. Request approval when Bloom needs it, then verify settlement.",
   "Get {lamports} lamports from {wallet} to {recipient} on solana-local. Pause for my approval and check the outcome.",
+  "Send {lamports} lamports from {wallet} to {recipient} on solana-local. Ask for my approval, wait, then verify the receipt.",
+  "pay {recipient} {lamports} lamports from {wallet} on solana-local, i'll approve when asked, check it confirmed",
+  "{recipient} needs {lamports} lamports from {wallet} on solana-local. Stage it, bring me the approval, and after I approve, verify the confirmed receipt.",
+  "Transfer {lamports} lamports out of {wallet}'s solana-local account to {recipient}, pausing for my approval and reading the receipt at the end.",
+  "Make a solana-local payment: {lamports} lamports, {wallet} to {recipient}. Stop at the approval until I confirm, then verify settlement.",
+  "From {wallet} on solana-local, send {recipient} {lamports} lamports. Request approval when Bloom asks, then check the final receipt.",
 ]
 eval_instructions = ["After my owner approval, complete a solana-local payment of {lamports} lamports from {wallet} to {recipient}. Verify confirmation, not just submission."]
 [params]

@@ -14,6 +14,11 @@ instructions = [
   "Bridge {amount} MATIC from Polygon to ETH on Ethereum through Enso, using wallet {wallet}.",
   "Use Enso to move {amount} POL from my {wallet} wallet on polygon into ETH on ethereum mainnet.",
   "Route {amount} MATIC on polygon to ETH on ethereum for {wallet} with the Enso Petal.",
+  "Bridge {amount} POL from {wallet} on Polygon to ETH on Ethereum using Enso.",
+  "enso bridge: {amount} matic polygon -> eth on ethereum, wallet {wallet}",
+  "Use the Enso Petal to take {amount} MATIC from {wallet} on polygon and deliver ETH on ethereum.",
+  "Move {amount} of {wallet}'s Polygon MATIC to Ethereum mainnet as ETH through Enso.",
+  "Get {amount} MATIC out of {wallet} on Polygon and into ETH on Ethereum via the Enso route.",
 ]
 eval_instructions = [
   "Take {amount} of my Polygon gas token in {wallet} across to Ethereum as ETH via Enso.",

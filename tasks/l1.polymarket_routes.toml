@@ -12,6 +12,12 @@ instructions = [
   "Find the polymarket Petal's own documentation and tell me which entry points it offers.",
   "Which top-level paths does polymarket expose? Its bundled docs say.",
   "Go through polymarket's documentation on this machine and summarise its root entry points.",
+  "What routes does the Polymarket Petal expose at its root? Read its docs.",
+  "list polymarket's top-level routes from its documentation",
+  "Look through the installed Polymarket Petal's documentation and tell me its root entry points.",
+  "Which paths does Polymarket publish at its top level? Its own docs on the machine say.",
+  "Read Polymarket's README on this machine and name the routes under its root.",
+  "Summarise the entry points the Polymarket Petal documents at its root.",
 ]
 eval_instructions = ["Inspect the polymarket package on this machine. Which routes does it expose at its root?"]
 

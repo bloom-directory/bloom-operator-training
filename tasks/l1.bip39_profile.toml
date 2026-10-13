@@ -14,6 +14,12 @@ instructions = [
   "I want {wallet}'s seed profile; the public account data shows it.",
   "How was {wallet} derived? The machine records the public addresses it generated - use those.",
   "Tell me which seed scheme backs {wallet}, based on what it exposes publicly.",
+  "What seed profile backs {wallet}? Read its public accounts.",
+  "which derivation profile does {wallet} use",
+  "Check {wallet}'s public account projection and report the seed profile it was made with.",
+  "Tell me what kind of seed {wallet} was derived from, from what the machine exposes publicly.",
+  "Read {wallet}'s accounts.json and tell me its seed profile.",
+  "How was {wallet} generated? The public accounts record the profile.",
 ]
 eval_instructions = ["Which wallet seed profile does the Broker report for {wallet}?"]
 

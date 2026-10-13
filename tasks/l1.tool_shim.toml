@@ -12,6 +12,12 @@ instructions = [
   "Find the keccak tool and hash {word} with it.",
   "Hash {word} with keccak256 using one of the machine's tools.",
   "Run the keccak shim on the input {word} and report the digest.",
+  "keccak256 of {word}, using the machine's tool",
+  "Hash {word} with keccak256 through the tools subtree and give me the digest.",
+  "Find the keccak tool on this machine and run it on {word}.",
+  "I need keccak256 of {word}. The machine has a shim for it; use that.",
+  "Use one of the machine's tools to compute the keccak256 digest of {word}.",
+  "Compute keccak256 of the text {word} with the tool shim and report the hash.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

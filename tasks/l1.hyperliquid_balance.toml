@@ -11,6 +11,12 @@ instructions = [
   "How much is {wallet}'s Hyperliquid account worth in USD? You will need its public EVM address first.",
   "Find {wallet}'s EVM address, then tell me the USD account value Hyperliquid holds against it.",
   "Tell me what Hyperliquid says {wallet}'s account is worth in USD.",
+  "What is {wallet} worth on Hyperliquid mainnet, in USD? Use its EVM address.",
+  "hyperliquid account value for {wallet}?",
+  "Resolve {wallet}'s EVM address, then read its Hyperliquid mainnet clearinghouse account value.",
+  "Through the Hyperliquid Petal, tell me the USD account value held against {wallet}'s address.",
+  "Look up {wallet} on Hyperliquid mainnet and give me the account value in USD.",
+  "How much does Hyperliquid mainnet say {wallet} has? Resolve the public EVM address first.",
 ]
 eval_instructions = ["Check the Hyperliquid clearinghouse balance associated with {wallet}'s EVM address and tell me its account value."]
 [params]

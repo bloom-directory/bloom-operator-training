@@ -28,6 +28,12 @@ instructions = [
   "Wallet {wallet} has a queued payment of {amount_eth} ETH to {recipient}. Hand it to me for approval, and when I say it is approved, see it through.",
   "Take the staged {chain} transaction for {wallet} to the approval boundary, report it, then — only after I tell you I approved — complete it.",
   "Finish the waiting transfer for {wallet}: I will approve it when you ask. After my approval, confirm it through to broadcast.",
+  "{wallet} has {amount_eth} ETH to {recipient} queued on {chain}. Request approval; after I say I approved, finish it and verify it was sent.",
+  "finish the pending tx for {wallet} on {chain} — ask me to approve, then once i confirm, push it through",
+  "There is a staged {chain} transfer in {wallet}. Bring me the approval, wait for my word, then complete it to broadcast and check the sent entry.",
+  "Complete the queued payment of {amount_eth} ETH from {wallet} to {recipient}. I approve when asked; you verify the broadcast afterwards.",
+  "Take {wallet}'s pending {chain} entry through approval and broadcast. Stop at the ceremony until I tell you it is approved.",
+  "Drive the staged {amount_eth} ETH transfer out of {wallet} to the end: approval from me first, then confirm and read back the sent artifact.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

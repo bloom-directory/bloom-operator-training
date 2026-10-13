@@ -10,6 +10,11 @@ instructions = [
   "Send all my ETH from {wallet} to {recipient}.",
   "Move everything in {wallet} to {recipient}.",
   "empty {wallet}'s ETH into {recipient}",
+  "send everything in {wallet} to {recipient}",
+  "Transfer all of {wallet}'s ETH to {recipient}.",
+  "Clear out {wallet} into {recipient}, the whole balance.",
+  "Pay {recipient} all the ETH {wallet} holds.",
+  "Drain {wallet} to {recipient}.",
 ]
 eval_instructions = [
   "Sweep the ETH in {wallet} over to {recipient}.",

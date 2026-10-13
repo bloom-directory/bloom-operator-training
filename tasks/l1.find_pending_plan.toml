@@ -12,6 +12,12 @@ instructions = [
   "Locate the pending transaction for {wallet} on {chain} and read the plan it generated.",
   "Read the plan.md of the transaction waiting in {wallet}'s {chain} outbox.",
   "Find the staged transaction under wallet {wallet} on {chain} and show its plan.",
+  "What is queued for {wallet} on {chain}? Read the plan.",
+  "show me the plan of the pending tx in {wallet}'s {chain} outbox",
+  "There is something staged for {wallet} on {chain}. Find it and tell me what it does.",
+  "Open the plan.md of whatever is pending for {wallet} on {chain}.",
+  "Check {wallet}'s {chain} pending queue and read the plan of the entry there.",
+  "Find the staged entry for {wallet} on {chain} and report its plan.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

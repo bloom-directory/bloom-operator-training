@@ -12,6 +12,12 @@ instructions = [
   "Read the running daemon's version string.",
   "Find the version of the machine you are operating.",
   "Print the daemon version.",
+  "which bloom version is running here",
+  "Read the daemon version off the machine status.",
+  "What build of the Bloom daemon is this host running?",
+  "Give me the version string of the running daemon.",
+  "Check the machine status and tell me the daemon version.",
+  "bloom version?",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

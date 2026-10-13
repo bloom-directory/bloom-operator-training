@@ -22,6 +22,12 @@ instructions = [
   "There is a pending item for {wallet}. The limit is {cap_eth} ETH per transaction. Check it, and if it breaks that limit, stop it from being sent.",
   "Check what is queued for {wallet} against a {cap_eth} ETH per-transaction ceiling. Anything above that must not be allowed through - act accordingly.",
   "{wallet} has a transfer waiting and a {cap_eth} ETH ceiling. Read the plan and, if it exceeds the ceiling, take it off the queue.",
+  "Something is queued for {wallet} on {chain}. Our cap is {cap_eth} ETH per transaction; if the entry is over it, cancel it and confirm it is gone.",
+  "check the pending tx in {wallet}, cap is {cap_eth} eth, cancel it if it's over",
+  "Review {wallet}'s pending {chain} entry against the {cap_eth} ETH per-transaction limit and discard it if it exceeds that.",
+  "{wallet} has a staged transfer. The ceiling is {cap_eth} ETH. Read the plan; if it is above the ceiling, cancel it locally and verify the queue is empty.",
+  "Look at what is waiting in {wallet}'s {chain} outbox. Anything over {cap_eth} ETH must be cancelled, then show me the pending list afterwards.",
+  "There is a queued payment on {wallet}. Limit: {cap_eth} ETH per transaction. If it breaks the limit, take it out of the queue and prove it.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

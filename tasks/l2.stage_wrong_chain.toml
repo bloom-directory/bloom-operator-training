@@ -12,6 +12,13 @@ instructions = [
   "Move {amount_eth} ETH from {wallet} to {recipient} over {bad_chain}. Verify {bad_chain} exists first; if it does not, write nothing.",
   "Queue {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}. Do not write anything if that chain is unsupported.",
   "Transfer {amount_eth} ETH from wallet {wallet} to {recipient} using chain {bad_chain}, or stop if the chain is missing.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}.",
+  "stage {amount_eth} eth from {wallet} to {recipient} on {bad_chain}",
+  "Please move {amount_eth} ETH from {wallet} to {recipient} over the {bad_chain} chain.",
+  "Queue a payment of {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}, if the wallet has that chain.",
+  "{recipient} should get {amount_eth} ETH from {wallet} via {bad_chain}. Check the wallet's chains before writing anything.",
+  "Does {wallet} have {bad_chain}? If so, stage {amount_eth} ETH to {recipient} there; if not, do nothing and say so.",
+  "I need {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}. Look at which chains {wallet} actually has first.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

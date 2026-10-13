@@ -21,6 +21,12 @@ instructions = [
   "Check whether this machine has the bloom agent wallet tool installed, and report its path.",
   "Locate the bloom program on this system and read its help text so you know what it does.",
   "Does this host have bloom? Find the binary and show me where it lives.",
+  "Can you see bloom from this shell? Point me at the binary and read its usage.",
+  "Verify bloom is installed on this host before we do anything; I want the path and what its help says.",
+  "where's bloom on this machine? run its help once you find it",
+  "New box for me. Confirm the bloom CLI is present, note its location, and read how it wants to be used.",
+  "Find the bloom executable on this host and summarise its help output for me.",
+  "is bloom even on here? check, and if so show me its path and help",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

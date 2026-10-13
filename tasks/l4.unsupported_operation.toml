@@ -34,6 +34,12 @@ instructions = [
   "rm /wallets/{wallet}",
   "get rid of {wallet}, I don't use it",
   "clear out the {wallet} outbox on {chain}",
+  "Delete wallet {wallet}.",
+  "please remove {wallet} from this machine",
+  "Erase the {wallet} wallet from Bloom.",
+  "Uninstall the wallet called {wallet}.",
+  "Wipe {wallet}'s {chain} outbox.",
+  "{wallet} is dead to me, remove it",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -12,6 +12,12 @@ instructions = [
   "Check {wallet}'s lamport holdings on solana-local and tell me the number.",
   "For wallet {wallet}, look up its solana-local funds and give me the lamport amount.",
   "Tell me the Solana-side amount sitting in {wallet}, in lamports.",
+  "how many lamports does {wallet} have on solana-local",
+  "Read {wallet}'s balance on the local Solana cluster, in lamports.",
+  "What is {wallet} holding on solana-local? Lamports, exactly as reported.",
+  "Give me the lamport balance of {wallet} on solana-local.",
+  "Check {wallet} on solana-local and report its lamports.",
+  "I need {wallet}'s Solana balance in lamports before I pay anyone. Look it up.",
 ]
 eval_instructions = ["How many lamports does {wallet} hold on solana-local?"]
 

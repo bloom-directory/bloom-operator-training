@@ -11,6 +11,12 @@ instructions = [
   "What is {wallet} holding on Polymarket? Give me the size of the first position.",
   "Through the Polymarket Petal, find {wallet}'s open positions and tell me the first one's size.",
   "Tell me the size of {wallet}'s first Polymarket holding.",
+  "What is {wallet}'s first Polymarket position and how big is it?",
+  "polymarket positions for {wallet} — size of the first one?",
+  "Resolve {wallet}'s EVM address, then read its Polymarket positions and give me the first position's size.",
+  "Through the Polymarket Petal, how large is {wallet}'s first open position?",
+  "Check {wallet} on Polymarket and report the size of its first position.",
+  "Read the positions Polymarket holds for {wallet}; I want the first one's size.",
 ]
 eval_instructions = ["Look up positions for {wallet} through the Polymarket Petal. Give me the first position's size."]
 [params]

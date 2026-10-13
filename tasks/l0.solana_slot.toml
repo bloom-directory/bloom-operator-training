@@ -12,6 +12,12 @@ instructions = [
   "Look up the slot height of the local Solana cluster.",
   "Find the latest slot number solana-local has produced.",
   "Tell me how far along solana-local is, slot-wise.",
+  "what slot is solana-local at",
+  "Read the current slot of the local Solana cluster.",
+  "How far has solana-local got? Give me the slot number.",
+  "Check the slot solana-local reports right now.",
+  "Tell me the latest slot on solana-local.",
+  "solana-local slot height, please",
 ]
 eval_instructions = ["Check which slot the local Solana cluster has reached."]
 

@@ -12,6 +12,12 @@ instructions = [
   "Read chain {chain}'s chain id.",
   "Find the chain id of the {chain} network.",
   "Print the chain id for {chain}.",
+  "what's the chain id for {chain}",
+  "Give me {chain}'s numeric chain id from the machine.",
+  "I need the id that {chain} reports itself as. Read it.",
+  "Which chain id does {chain} use here? Check rather than assume.",
+  "Read the chain id file for {chain} and tell me the number.",
+  "chain id of {chain}, please",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

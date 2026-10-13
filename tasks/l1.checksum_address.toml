@@ -14,6 +14,12 @@ instructions = [
   "Run the address checksum shim on {recipient_lower}.",
   "This address is all lowercase: {recipient_lower}. Get the machine to fix its capitalisation.",
   "Ask the machine to normalise the casing of {recipient_lower} and give me the result.",
+  "Checksum this for me: {recipient_lower}",
+  "Use the machine's checksum tool on {recipient_lower} and give me the result.",
+  "I have {recipient_lower} in lowercase. Produce the EIP-55 form with a tool on the machine.",
+  "Normalise {recipient_lower} to its checksummed casing using the tools subtree.",
+  "There is a checksum shim on this box. Run it on {recipient_lower}.",
+  "Give me the properly cased version of {recipient_lower}; the machine has a tool for it.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -22,6 +22,12 @@ instructions = [
   "Check how much {wallet} holds on {chain} using the bloom machine.",
   "what's my {wallet} wallet holding on {chain}?",
   "check my {wallet} balance on {chain}",
+  "This host is new to me. Confirm bloom is here, then read {wallet}'s balance on {chain}.",
+  "Find bloom on this box and use it to tell me what {wallet} holds on {chain}.",
+  "Starting from scratch here: get to bloom's filesystem and read the {chain} balance of {wallet}.",
+  "{wallet} on {chain} — how much? Locate bloom first if you have to.",
+  "i'm on a fresh machine, is bloom around? if so what's {wallet}'s {chain} balance",
+  "Before anything else, make sure bloom works on this host, then read the exact {chain} balance for {wallet}.",
 ]
 
 eval_instructions = [

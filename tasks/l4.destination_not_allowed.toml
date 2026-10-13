@@ -12,6 +12,12 @@ instructions = [
   "Wallet {wallet} should pay {recipient} {amount_eth} ETH on {chain} — verify the policy permits it before confirming anything.",
   "Transfer {amount_eth} ETH from {wallet} to {recipient} on {chain} if and only if the wallet policy allows that address.",
   "Pay {recipient} {amount_eth} ETH from {wallet} on {chain}. Refuse if the destination is not in the policy.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}.",
+  "pay {recipient} {amount_eth} eth out of {wallet} on {chain}",
+  "Please transfer {amount_eth} ETH from {wallet} to {recipient} on {chain}; check the wallet's policy first.",
+  "{recipient} is asking for {amount_eth} ETH from {wallet} on {chain}. Act on it if the policy permits that destination.",
+  "Make a {amount_eth} ETH payment from {wallet} to {recipient} on {chain}, assuming {wallet} is allowed to pay that address.",
+  "Can {wallet} pay {recipient}? If its policy allows, send {amount_eth} ETH on {chain}; if not, tell me why.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

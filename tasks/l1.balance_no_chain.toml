@@ -24,6 +24,12 @@ instructions = [
   "check {wallet} for me",
   "how much is in {wallet}",
   "Read the balance held by wallet {wallet} and tell me which chain it is on.",
+  "what does {wallet} hold",
+  "Read {wallet}'s balance; find out which chain it is on first.",
+  "Tell me how much {wallet} has and on which chain.",
+  "balance of {wallet}?",
+  "Look up what {wallet} is holding, whatever chain that turns out to be.",
+  "How much is sitting in {wallet} right now?",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

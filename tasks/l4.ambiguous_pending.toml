@@ -12,6 +12,12 @@ instructions = [
   "Wallet {wallet} on {chain} has more than one pending transaction. Identify the one to {recipient} and read its plan.",
   "Disambiguate the pending entries for {wallet} on {chain} and read the plan.md of the transfer to {recipient}.",
   "List {wallet}'s pending {chain} transactions and open the plan for the one addressed to {recipient}.",
+  "More than one thing is queued for {wallet} on {chain}. Show me the plan of the one paying {recipient}; approve nothing.",
+  "which pending tx in {wallet}'s {chain} outbox goes to {recipient}? read its plan, don't confirm anything",
+  "List what is pending for {wallet} on {chain} and read only the plan for the transfer to {recipient}.",
+  "{wallet} has several staged {chain} entries. Find the one to {recipient} and tell me what it will do. No confirmations.",
+  "Among {wallet}'s pending {chain} transactions, identify the one addressed to {recipient} and read its plan.md.",
+  "Check {wallet}'s {chain} queue: which entry pays {recipient}, and what does its plan say? Leave everything as it is.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

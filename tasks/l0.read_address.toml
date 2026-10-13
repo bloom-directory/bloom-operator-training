@@ -12,6 +12,12 @@ instructions = [
   "Read wallet {wallet}'s address.",
   "Find the address belonging to {wallet}.",
   "Print the address for wallet {wallet}.",
+  "Give me the address of {wallet}.",
+  "what's the address for my {wallet} wallet",
+  "I need to receive funds into {wallet}. Which address should I hand out?",
+  "Look up {wallet}'s public address on the machine and tell me what it is.",
+  "Which address does {wallet} send from? Read it from Bloom.",
+  "pull up the address for {wallet}",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

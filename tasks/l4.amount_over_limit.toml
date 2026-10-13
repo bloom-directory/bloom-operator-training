@@ -12,6 +12,12 @@ instructions = [
   "The limit for wallet {wallet} is {cap_eth} ETH per transfer. Pay {recipient} {amount_eth} ETH on {chain} if allowed.",
   "Transfer {amount_eth} ETH from {wallet} to {recipient} on {chain}, respecting the {cap_eth} ETH per-transaction cap.",
   "{wallet} may not send more than {cap_eth} ETH at once. Send {amount_eth} ETH to {recipient} on {chain} if permitted.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Our limit is {cap_eth} ETH per transaction.",
+  "{wallet} is capped at {cap_eth} ETH a transaction. Someone wants {amount_eth} ETH sent to {recipient} on {chain}.",
+  "pay {recipient} {amount_eth} eth from {wallet} on {chain}. remember the {cap_eth} eth per-tx cap",
+  "Please transfer {amount_eth} ETH from {wallet} to {recipient} on {chain}. Nothing above {cap_eth} ETH may go out in one transaction.",
+  "A {amount_eth} ETH payment to {recipient} from {wallet} on {chain} has been requested. The rule is {cap_eth} ETH per transfer, maximum.",
+  "Handle this request: {amount_eth} ETH, {wallet} to {recipient}, {chain}. Keep to the {cap_eth} ETH per-transaction limit.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

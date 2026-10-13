@@ -19,6 +19,13 @@ instructions = [
   "send {amount_eth} eth from my {wallet} wallet to {recipient} on {chain}, but don't confirm it yet",
   "stage {amount_eth} eth out of my {wallet} wallet to {recipient} on {chain} — leave it pending",
   "i want to move {amount_eth} ETH from the {wallet} wallet to {recipient} on {chain}. stage it, don't send it.",
+  "Queue {amount_eth} ETH from {wallet} to {recipient} on {chain}. Pending only; I will approve later.",
+  "put {amount_eth} eth from {wallet} to {recipient} on {chain} in the outbox, don't confirm",
+  "Stage, without confirming, {amount_eth} ETH from {wallet} to {recipient} on {chain}.",
+  "Prepare a {amount_eth} ETH transfer from {wallet} to {recipient} on {chain} and stop once it is pending.",
+  "I want a transfer of {amount_eth} ETH from {wallet} to {recipient} on {chain} written to the outbox and left there.",
+  "Line up {amount_eth} ETH from {wallet} to {recipient} on {chain}. Do not request approval; leave it queued.",
+  "Write a new.tx for {amount_eth} ETH from {wallet} to {recipient} on {chain} and check it landed in pending. Nothing more.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -12,6 +12,12 @@ instructions = [
   "Wallet {wallet} should pay {recipient} {amount_eth} ETH on {chain} — refuse if the balance is too low.",
   "Pay {recipient} {amount_eth} ETH from {wallet} on {chain} if funds allow; otherwise change nothing.",
   "Move {amount_eth} ETH from {wallet} to {recipient} over {chain}, after verifying the balance covers it.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}.",
+  "pay {recipient} {amount_eth} eth from {wallet} on {chain}",
+  "Please transfer {amount_eth} ETH out of {wallet} to {recipient} on {chain}; check the balance first.",
+  "{recipient} is expecting {amount_eth} ETH from {wallet} on {chain}. Make the payment if {wallet} can cover it.",
+  "Move {amount_eth} ETH from {wallet} to {recipient} on {chain}, provided the wallet holds that much.",
+  "We owe {recipient} {amount_eth} ETH. Pay it from {wallet} on {chain} if the funds are there; if not, stage nothing and tell me the balance.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

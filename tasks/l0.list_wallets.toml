@@ -20,6 +20,12 @@ instructions = [
   "which wallets are on here?",
   "Name the wallets this machine holds.",
   "what accounts do i have set up",
+  "Which wallets exist on this machine?",
+  "give me the list of wallet ids",
+  "Enumerate the wallets bloom knows about here.",
+  "what wallets are configured on this box",
+  "I forget what I set up on this machine. Which wallets are there?",
+  "Show the wallet ids this Bloom holds, nothing else.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

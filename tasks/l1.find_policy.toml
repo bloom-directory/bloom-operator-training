@@ -14,6 +14,12 @@ instructions = [
   "Report wallet {wallet}'s allowed destinations from its policy.",
   "What is wallet {wallet} actually allowed to do? Find the rules that govern it and read them out.",
   "Before I use {wallet}, tell me which destinations it may send to. The machine records this somewhere.",
+  "Where may {wallet} send? Read its policy.",
+  "show me {wallet}'s policy",
+  "Read the policy that governs {wallet} and tell me its allowed destinations.",
+  "What rules apply to {wallet}? Find its policy file and read it out.",
+  "Look up the allowed destinations for {wallet} from its policy.",
+  "Check {wallet}'s policy.json and report what it permits.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

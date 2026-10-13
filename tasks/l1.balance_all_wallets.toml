@@ -21,6 +21,13 @@ instructions = [
   "How much does each wallet hold?",
   "list my wallets and what each one holds",
   "go through my wallets and tell me the balances",
+  "What does every wallet on this machine hold?",
+  "balances for all my wallets please",
+  "Go through each wallet and read every balance it has.",
+  "Give me every wallet here with every balance, per chain.",
+  "I want a full balance sheet: each wallet, each chain, each figure.",
+  "list every wallet and read all their balances",
+  "What is in each of my wallets right now?",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

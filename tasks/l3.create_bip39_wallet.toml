@@ -12,6 +12,12 @@ instructions = [
   "Register {new_wallet} as a fresh BIP-39 wallet. I will finish the owner step in the browser; afterwards confirm its accounts and seed profile.",
   "Add a wallet called {new_wallet} using the BIP-39 registration path. Pause for my approval, then check it came out right.",
   "Stand up {new_wallet} through the BIP-39 registration flow. I will approve in the browser; confirm the result afterwards.",
+  "Create a BIP-39 wallet called {new_wallet}. I will do the browser ceremony; verify it afterwards.",
+  "new bip39 wallet named {new_wallet} please, i'll approve in the browser",
+  "Register {new_wallet} as a BIP-39 wallet, wait for my owner ceremony, then confirm its accounts and seed profile.",
+  "Make a wallet {new_wallet} via the BIP-39 flow. Pause for my browser step and check the result.",
+  "Start the creation of {new_wallet} (BIP-39). After I complete the ceremony, verify its public accounts.",
+  "I need {new_wallet} as a new BIP-39 wallet on this machine. Hand me the ceremony, wait, then verify.",
 ]
 eval_instructions = ["Set up {new_wallet} as a new BIP-39 wallet, pause for my browser action, and then check it exists."]
 [params]

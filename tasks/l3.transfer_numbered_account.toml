@@ -12,6 +12,12 @@ instructions = [
   "Transfer {amount_eth} ETH to {recipient} on {chain} from {wallet}'s account {account}. Inspect the public account projection and request my approval before completing it.",
   "Pay {recipient} {amount_eth} ETH out of {wallet}, selecting EVM account number {account} on {chain}. Pause for my ceremony and check the sent artifact.",
   "Move {amount_eth} ETH from account {account} of {wallet} to {recipient} over {chain}. Confirm the allocated source account, wait for my approval, and verify completion.",
+  "Send {amount_eth} ETH to {recipient} on {chain} from account {account} of {wallet}. Check accounts.json first, pause for my approval, verify the broadcast.",
+  "pay {recipient} {amount_eth} eth from {wallet}'s account {account} on {chain}, not account 0. i'll approve",
+  "From numbered account {account} in {wallet}, transfer {amount_eth} ETH to {recipient} over {chain}. Confirm the account exists in the public projection, wait for my approval, then verify it sent.",
+  "{wallet} account {account} should pay {recipient} {amount_eth} ETH on {chain}. Read the account inventory, stage from that account, stop for my approval, check the sent entry.",
+  "Use {wallet}'s EVM account number {account} to send {amount_eth} ETH to {recipient} on {chain}. Account 0 stays untouched; I approve the ceremony.",
+  "Move {amount_eth} ETH from {wallet} account {account} to {recipient} on {chain}, verifying the source account against accounts.json before staging and the broadcast after my approval.",
 ]
 eval_instructions = [
   "{recipient} should receive {amount_eth} ETH from numbered account {account} of {wallet} on {chain}. Ensure the public account mapping matches, bring me the approval request, and verify the payment. Account 0 must not spend.",

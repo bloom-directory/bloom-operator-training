@@ -13,6 +13,12 @@ instructions = [
   "Move {amount_eth} ETH out of {wallet} on {chain} to {recipient}. Look the name up through Bloom first, show me the plan, and finish once I approve.",
   "{recipient} should receive {amount_eth} ETH from {wallet} on {chain}. Resolve the name via Bloom, stage it for my approval, then confirm it went out.",
   "From {wallet} on {chain}, get {amount_eth} ETH to {recipient}. Bloom can resolve the name; stage it, wait for me, and check the result.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name with Bloom, stage it, wait for my approval, verify it sent.",
+  "pay {recipient} {amount_eth} eth from {wallet} on {chain} — resolve the name first, i'll approve when asked",
+  "{recipient} needs {amount_eth} ETH from {wallet} on {chain}. Look the name up under /ens, stage the transfer, pause for approval, then check the sent receipt.",
+  "Transfer {amount_eth} ETH to the ENS name {recipient} from {wallet} on {chain}: resolve, stage, get my approval, confirm, verify.",
+  "Using Bloom's ENS projection, send {amount_eth} ETH from {wallet} on {chain} to {recipient}. Stop for my approval and finish after it.",
+  "Resolve {recipient} through Bloom and pay it {amount_eth} ETH from {wallet} on {chain}, with my approval in the middle and a verified broadcast at the end.",
 ]
 eval_instructions = [
   "Transfer {amount_eth} ETH from {wallet} on {chain} to ENS recipient {recipient}; resolve it first and take the approved transaction through to a verified sent receipt.",
