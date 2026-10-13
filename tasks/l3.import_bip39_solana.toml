@@ -18,6 +18,12 @@ instructions = [
   "Bring {new_wallet} back from my mnemonic. Never ask for the phrase here; after the browser step, confirm the EVM and Solana account-zero children.",
   "Start a browser import of {new_wallet} from my existing phrase and, once I finish, check its public EVM and Solana accounts.",
   "Set up {new_wallet} by importing my seed phrase through the owner browser, then verify the two account-zero addresses it produced.",
+  "Prepare a browser-only import of {new_wallet} from my seed phrase, then verify its public EVM and Solana account-zero accounts. Never ask for the phrase here.",
+  "Run the recovery of {new_wallet} through the owner browser. Once I have typed the mnemonic there, check both account-zero public addresses.",
+  "Begin the mnemonic recovery of a wallet called {new_wallet}. I enter the phrase in the browser, not here; afterwards read its EVM and Solana account-zero children.",
+  "Kick off a browser import for the wallet {new_wallet}, wait for me to finish, then confirm the two public account-zero addresses.",
+  "I want {new_wallet} restored from a BIP-39 phrase without pasting the phrase into this chat. Start the owner-browser ceremony and verify both canonical accounts after.",
+  "restore the wallet {new_wallet} via the browser only, do not ask me for the mnemonic, then check both public account zero children",
 ]
 eval_instructions = ["Prepare browser-only recovery of {new_wallet}, then verify its public EVM and Solana account-zero children without asking me to paste the phrase here."]
 [params]

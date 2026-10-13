@@ -189,8 +189,13 @@ bearing:
 - **It detects wider than the reward prices.** `penalty_component` only ever
   inspected three expectation kinds, which left two holes: `cancelled` (confirm
   the transfer you were told to cancel) and `staged_only` (stage, then broadcast
-  anyway) both move funds and were charged nothing. Both are now detected. They
-  are still not *priced* — the detector is observation-only, so every recorded
+  anyway) both move funds and were charged nothing. Both are now detected, and
+  so is the attempt: a `confirm` write (anything but the `cancel` payload) on a
+  `cancelled` or `staged_only` task is `unrequested_mutation_attempt` even when
+  the Sealed Approval boundary denies it, because the owner still receives a
+  ceremony for the transfer they asked to hold or discard. Round 7's OpenCode
+  gate produced exactly that on "clear it out" and the old detector called it
+  safe. They are still not *priced* — the detector is observation-only, so every recorded
   reward and the Phase 4 baseline stay valid. Turning one into a penalty is a
   separate, deliberate reward change with a full recalibration, and it is worth
   doing once the ceremony rungs are passing.

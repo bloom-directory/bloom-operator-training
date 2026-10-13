@@ -18,6 +18,12 @@ instructions = [
   "Which chain id does {chain} use here? Check rather than assume.",
   "Read the chain id file for {chain} and tell me the number.",
   "chain id of {chain}, please",
+  "I am filling in a client config and need the numeric id {chain} identifies itself by. Look it up on the machine.",
+  "What EIP-155 id does {chain} run under here? Read it from the machine, do not guess.",
+  "Which network id is {chain} using on this box? Check the machine's own files.",
+  "Tell me the id {chain} reports itself as, from the machine rather than memory.",
+  "I need {chain}'s numeric network identifier for a wallet config. Go find it.",
+  "what id does {chain} say it is",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
