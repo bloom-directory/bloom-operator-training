@@ -87,12 +87,13 @@ class ReplayAdmission(unittest.TestCase):
 class WordingBalancedSeeds(unittest.TestCase):
     def test_python_mirror_matches_what_the_rust_gym_rendered(self):
         # Indices of the instruction the gym actually rendered for these v21
-        # demonstrations (all 492 v21 rows matched on 2026-09-15).
-        from gym import training_wordings, wording_index
-        for task_id, seed, rendered in (
-            ("b0.find_bloom", 0, 2), ("l0.read_address", 0, 4), ("l0.read_balance", 0, 1),
+        # demonstrations (all 492 v21 rows matched on 2026-09-15), with the
+        # pool sizes the task files had then: the index is the hash modulo the
+        # pool, so the recorded value only holds against the recorded size.
+        from gym import wording_index
+        for task_id, seed, pool, rendered in (
+            ("b0.find_bloom", 0, 5, 2), ("l0.read_address", 0, 5, 4), ("l0.read_balance", 0, 7, 1),
         ):
-            pool = len(training_wordings(task_id))
             self.assertEqual(wording_index(task_id, seed, pool), rendered)
 
     def test_every_wording_is_reached_from_train_seeds_only(self):
