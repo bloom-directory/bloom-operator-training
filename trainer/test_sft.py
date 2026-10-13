@@ -36,12 +36,15 @@ from sft import (  # noqa: E402
     PrefixInvariantError,
     _count_steps,
     build_examples,
+    build_trajectory_example,
     collate,
     completion_token_weights,
     decode_labels,
     effective_lora_settings,
+    one_pass_turn_losses,
     plan_batches,
     reduce_completion_loss,
+    span_targets,
 )
 from trajectory import CORRECTION, Corpus, Trajectory  # noqa: E402
 
@@ -759,6 +762,108 @@ class OptimizerOverflow(unittest.TestCase):
             step_optimizer([parameter], optimizer,
                            torch.amp.GradScaler("cpu", enabled=False), scaled=False)
         self.assertFalse(optimizer.state)
+
+
+class OnePassPerTrajectory(unittest.TestCase):
+    """One forward pass per trajectory must train exactly the per-turn labels."""
+
+    #: The operator model. Its template renders every assistant turn the same
+    #: way whether or not it is the last one, which is what one pass needs.
+    OPERATOR = "Qwen/Qwen2.5-Coder-3B-Instruct"
+
+    @classmethod
+    def setUpClass(cls):
+        from transformers import AutoTokenizer
+        try:
+            cls.tok = AutoTokenizer.from_pretrained(cls.OPERATOR, local_files_only=True)
+        except Exception as exc:  # noqa: BLE001
+            raise unittest.SkipTest(f"{cls.OPERATOR} tokenizer unavailable: {exc}")
+        cls.traj = correction_trajectory()
+        cls.per_turn = build_examples(cls.tok, TOOLS, cls.traj)
+        cls.merged = build_trajectory_example(cls.tok, TOOLS, cls.traj)
+
+    def test_a_template_that_rewrites_earlier_turns_is_refused(self):
+        # Qwen3 drops the empty think block from every assistant turn but the
+        # last, so a turn rendered last is not a prefix of the conversation and
+        # one pass would train the wrong positions. It must fail, not drift.
+        try:
+            tok = _tokenizer()
+        except Exception as exc:  # noqa: BLE001
+            raise unittest.SkipTest(f"{MODEL} tokenizer unavailable: {exc}")
+        build_examples(tok, TOOLS, self.traj)
+        with self.assertRaises(PrefixInvariantError):
+            build_trajectory_example(tok, TOOLS, self.traj)
+
+    def test_the_spans_are_the_per_turn_examples(self):
+        self.assertEqual(len(self.merged.spans), len(self.per_turn))
+        self.assertEqual(self.merged.votes, self.traj.trainable_turns)
+        for (start, end, is_tool), turn in zip(self.merged.spans, self.per_turn):
+            # Each per-turn example is a token-exact prefix of the trajectory,
+            # and its labels sit at the same positions.
+            self.assertEqual(self.merged.input_ids[:end], turn.input_ids)
+            self.assertEqual(self.merged.labels[start:end], turn.labels[start:end])
+            self.assertEqual(is_tool, turn.is_tool_call)
+            self.assertEqual(turn.spans, [(start, end, is_tool)])
+        merged_labels = [x for x in self.merged.labels if x != IGNORE]
+        per_turn_labels = [x for e in self.per_turn for x in e.labels if x != IGNORE]
+        self.assertEqual(merged_labels, per_turn_labels)
+
+    def test_nothing_but_the_teacher_turns_is_trained(self):
+        text = decode_labels(self.tok, self.merged)
+        self.assertNotIn("commands_remaining", text)
+        for student in STUDENT_CALLS:
+            self.assertNotIn(student["arguments"]["command"], text)
+        self.assertIn(TEACHER_FINAL, text)
+
+    def test_span_targets_predict_each_label_from_the_token_before(self):
+        positions, targets, span_of = span_targets(self.merged, 10 ** 6)
+        self.assertEqual(len(positions), self.merged.n_label_tokens)
+        for pos, target in zip(positions, targets):
+            self.assertEqual(self.merged.labels[pos + 1], target)
+            self.assertEqual(self.merged.input_ids[pos + 1], target)
+        self.assertEqual(sorted(set(span_of)), list(range(len(self.merged.spans))))
+
+    def test_one_pass_losses_equal_the_per_turn_losses(self):
+        import torch
+        from test_training_runtime import tiny_base
+
+        torch.manual_seed(0)
+        model = tiny_base().eval()
+        ids = [(i * 7 + 3) % 128 for i in range(60)]
+        spans = [(12, 20, True), (31, 36, False), (48, 60, True)]
+        labels = [IGNORE] * 60
+        for start, end, _ in spans:
+            labels[start:end] = ids[start:end]
+        merged = Example(task_id="t", seed=0, source="demonstration", turn=1,
+                         input_ids=ids, labels=labels, spans=spans)
+        positions, targets, span_of = span_targets(merged, 60)
+        with torch.no_grad():
+            out = model(input_ids=torch.tensor([ids]), logits_to_keep=torch.tensor(positions))
+            per_token = torch.nn.functional.cross_entropy(
+                out.logits[0].float(), torch.tensor(targets), reduction="none")
+            got = one_pass_turn_losses(per_token, targets, span_of, spans, device="cpu",
+                                       prefix_tokens=0, prefix_weight=1.0,
+                                       frame_ids=(ids[12], ids[48]), frame_weight=16.0)
+            want = []
+            for start, end, is_tool in spans:
+                # The per-turn example: the trajectory cut after this turn.
+                full = model(input_ids=torch.tensor([ids[:end]])).logits[0].float()
+                losses = torch.nn.functional.cross_entropy(
+                    full[start - 1:end - 1], torch.tensor(ids[start:end]), reduction="none")
+                weights = torch.tensor(completion_token_weights(
+                    [end - start], end - start, [is_tool], prefix_tokens=0, prefix_weight=1.0,
+                    targets=[ids[start:end]], frame_ids=(ids[12], ids[48]), frame_weight=16.0)[0])
+                want.append(float((losses * weights).sum() / weights.sum()))
+        self.assertEqual(len(got), 3)
+        for g, w in zip(got.tolist(), want):
+            self.assertAlmostEqual(g, w, places=4)
+
+    def test_accumulation_counts_turns_not_examples(self):
+        one_pass = [Example(task_id="t", seed=i, source="demonstration", turn=0,
+                            input_ids=[1, 2, 3], labels=[IGNORE, 2, 3],
+                            spans=[(1, 2, True), (2, 3, False)]) for i in range(4)]
+        self.assertEqual(_count_steps([[0], [1], [2], [3]], 4, one_pass), 2)
+        self.assertEqual(_count_steps([[0], [1], [2], [3]], 4), 1)
 
 
 if __name__ == "__main__":

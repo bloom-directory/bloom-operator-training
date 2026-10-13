@@ -31,6 +31,8 @@ def main():
     p.add_argument("--head-lr", type=float, default=3e-4)
     p.add_argument("--validation-seeds", type=int, default=2)
     p.add_argument("--resume-training", default=None)
+    p.add_argument("--one-pass-per-trajectory", action="store_true",
+                   help="train each trajectory in one forward pass (see trainer/sft.py)")
     p.add_argument("--max-len-cap", type=int, default=8192,
                    help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
@@ -110,6 +112,8 @@ def main():
                               "--per-family", str(args.per_family), "--epochs", str(args.epochs),
                               "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", "16",
                               "--balance-wordings", "--prefer-corrections"]
+                    if args.one_pass_per_trajectory:
+                        common.append("--one-pass-per-trajectory")
                     if not args.resume_training:
                         stage("memory", [*common, "--resume-adapter", args.adapter, "--out", str(out / "memory"), "--memory-check-only"])
                     resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]

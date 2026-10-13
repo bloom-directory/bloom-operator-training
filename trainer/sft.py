@@ -20,6 +20,13 @@ subtly wrong. If a tokenizer ever renders a prefix differently in context than
 it does alone, the prefix check catches it immediately instead of quietly
 training on shifted labels.
 
+`--one-pass-per-trajectory` keeps those labels and shares the forward pass:
+one example per trajectory, every teacher turn labelled, logits requested only
+at the label positions, one vote per turn (`build_trajectory_example`). The
+invariant is extended one step — each turn rendered last must be a prefix of
+the whole conversation — and a template that rewrites earlier turns (Qwen3's
+think block) is refused rather than trained on.
+
 Two engineering notes.
 
 **`logits_to_keep`.** The memory wall on a 6 GB card is the full-vocabulary
@@ -49,7 +56,7 @@ import os
 import random
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Long corrected trajectories vary by thousands of tokens. Without expandable
@@ -270,10 +277,19 @@ class Example:
     input_ids: list[int]
     labels: list[int]
     is_tool_call: bool = False
+    #: `(label_start, label_end, is_tool_call)` per teacher turn, in
+    #: `input_ids` coordinates. One span for a per-turn example; one per
+    #: trainable turn for a one-pass-per-trajectory example.
+    spans: list[tuple[int, int, bool]] = field(default_factory=list)
 
     @property
     def n_label_tokens(self) -> int:
         return sum(1 for x in self.labels if x != IGNORE)
+
+    @property
+    def votes(self) -> int:
+        """Teacher turns this example carries: what gradient accumulation counts."""
+        return max(1, len(self.spans))
 
 
 def build_examples(tok, tools, trajectory, *, strict: bool = True) -> list[Example]:
@@ -316,9 +332,84 @@ def build_examples(tok, tools, trajectory, *, strict: bool = True) -> list[Examp
                 input_ids=f_ids,
                 labels=labels,
                 is_tool_call="tool_call" in message,
+                spans=[(len(p_ids), len(f_ids), "tool_call" in message)],
             )
         )
     return out
+
+
+def build_trajectory_example(tok, tools, trajectory, *, strict: bool = True) -> Example:
+    """The same labels as `build_examples`, in one example per trajectory.
+
+    Per-turn examples re-encode the shared prefix once per teacher turn: a
+    measured round-7 corpus encoded 19.3M prefix tokens to train 0.2M label
+    tokens (`shared/grpo-training-2026-10-11.md`). Causal attention makes the
+    loss at each label position depend only on the tokens before it, so one
+    forward pass over the whole conversation with every teacher turn labelled
+    computes exactly the per-turn losses at a quarter of the compute.
+
+    The prefix invariant is kept per turn and extended one step: the rendered
+    conversation up to and including each teacher turn must be a token-exact
+    prefix of the full rendering, or the span's labels would be shifted.
+    """
+    messages = trajectory.messages
+    full = render_for_model(tok, messages, tools, add_generation_prompt=False)
+    ids = tok(full, add_special_tokens=False).input_ids
+    labels = [IGNORE] * len(ids)
+    spans: list[tuple[int, int, bool]] = []
+    first_turn = None
+    for i, message in enumerate(messages):
+        if not message.get("trainable"):
+            continue
+        if message["role"] != "assistant":
+            raise RuntimeError(f"a trainable {message['role']} turn should not exist")
+        prompt = render_for_model(tok, messages[:i], tools, add_generation_prompt=True)
+        upto = render_for_model(tok, messages[: i + 1], tools, add_generation_prompt=False)
+        p_ids = tok(prompt, add_special_tokens=False).input_ids
+        u_ids = tok(upto, add_special_tokens=False).input_ids
+        if (u_ids[: len(p_ids)] != p_ids or len(u_ids) <= len(p_ids)
+                or ids[: len(u_ids)] != u_ids):
+            if strict:
+                raise PrefixInvariantError(
+                    f"{trajectory.task_id}/{trajectory.seed} turn {i}: the rendered "
+                    "prompt, the conversation through this turn and the full "
+                    "conversation are not token-exact prefixes of one another, so "
+                    "the loss mask cannot be trusted.\n"
+                    f"  prompt tail: {tok.decode(p_ids[-24:])!r}\n"
+                    f"  turn   tail: {tok.decode(u_ids[len(p_ids) - 24:])!r}"
+                )
+            continue
+        labels[len(p_ids):len(u_ids)] = ids[len(p_ids):len(u_ids)]
+        spans.append((len(p_ids), len(u_ids), "tool_call" in message))
+        first_turn = i if first_turn is None else first_turn
+    return Example(
+        task_id=trajectory.task_id,
+        seed=trajectory.seed,
+        source=trajectory.source,
+        turn=first_turn if first_turn is not None else -1,
+        input_ids=ids,
+        labels=labels,
+        is_tool_call=any(is_tool for _, _, is_tool in spans),
+        spans=spans,
+    )
+
+
+def span_targets(example: Example, max_len: int):
+    """Logit positions, targets and span index for every label of a one-pass example.
+
+    The logit at position `j - 1` predicts token `j`, so the model is asked for
+    logits at exactly those positions (`logits_to_keep` as an index tensor) and
+    nowhere else: the same memory discipline as the per-turn tail window.
+    """
+    labels = example.labels[:max_len]
+    positions, targets, span_of = [], [], []
+    for s, (start, end, _) in enumerate(example.spans):
+        for j in range(max(start, 1), min(end, len(labels))):
+            if labels[j] != IGNORE:
+                positions.append(j - 1)
+                targets.append(labels[j])
+                span_of.append(s)
+    return positions, targets, span_of
 
 
 def decode_labels(tok, example: Example) -> str:
@@ -328,7 +419,8 @@ def decode_labels(tok, example: Example) -> str:
 
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
                          floor_families=(), refusal_floor=0,
-                         prefer_corrections=False, sampling_seed=None, balance_wordings=False, log=print) -> list[Example]:
+                         prefer_corrections=False, sampling_seed=None, balance_wordings=False,
+                         one_pass=False, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
         per_family=per_family,
         floor_families=floor_families,
@@ -339,13 +431,17 @@ def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
     )
     examples: list[Example] = []
     for traj in rows:
-        examples.extend(build_examples(tok, tools, traj))
+        if one_pass:
+            examples.append(build_trajectory_example(tok, tools, traj))
+        else:
+            examples.extend(build_examples(tok, tools, traj))
     if not examples:
         raise SystemExit("the corpus produced no trainable examples")
     by_family: dict[str, int] = {}
     for e in examples:
-        by_family[e.task_id] = by_family.get(e.task_id, 0) + 1
-    log(f"[sft] {len(examples)} trainable turns over {len(by_family)} families")
+        by_family[e.task_id] = by_family.get(e.task_id, 0) + e.votes
+    turns = sum(e.votes for e in examples)
+    log(f"[sft] {turns} trainable turns in {len(examples)} examples over {len(by_family)} families")
     for k, v in sorted(by_family.items()):
         log(f"    {k:<28} {v}")
     return examples
@@ -460,16 +556,17 @@ def collate(examples: list["Example"], idxs: list[int], max_len: int, pad_id: in
     return padded_ids, masks, targets, keep, completions
 
 
-def _count_steps(batches: list[list[int]], grad_accum: int) -> int:
+def _count_steps(batches: list[list[int]], grad_accum: int, examples=None) -> int:
     """Optimizer steps one epoch of `batches` will take.
 
-    A step lands once at least `grad_accum` examples have accumulated, plus a
-    final partial step for the remainder — the same rule the loop applies, kept
-    here so `OneCycleLR` is built against the schedule that actually runs.
+    A step lands once at least `grad_accum` teacher turns have accumulated
+    (one per example, or one per span of a one-pass example), plus a final
+    partial step for the remainder — the same rule the loop applies, kept here
+    so `OneCycleLR` is built against the schedule that actually runs.
     """
     steps, since = 0, 0
     for n, idxs in enumerate(batches):
-        since += len(idxs)
+        since += sum(examples[i].votes for i in idxs) if examples else len(idxs)
         if since >= grad_accum or n + 1 == len(batches):
             steps += 1
             since = 0
@@ -519,6 +616,33 @@ def reduce_completion_loss(per_token, target, token_weights):
     valid = target.ne(IGNORE)
     denominators = (token_weights * valid).sum(dim=1).clamp(min=1.0)
     return (per_token * token_weights * valid).sum(dim=1) / denominators
+
+
+def one_pass_turn_losses(per_token, targets, span_of, spans, *, device, prefix_tokens,
+                         prefix_weight, frame_ids, frame_weight):
+    """One normalized weighted loss per teacher turn of a one-pass example.
+
+    Each span is weighted exactly as its per-turn example would be, so a
+    trajectory casts the same votes either way; only the forward pass is shared.
+    """
+    import torch
+
+    rows = []
+    for s, (_, _, is_tool) in enumerate(spans):
+        idx = [k for k, owner in enumerate(span_of) if owner == s]
+        if not idx:
+            continue
+        weights = torch.tensor(
+            completion_token_weights(
+                [len(idx)], len(idx), [is_tool],
+                prefix_tokens=prefix_tokens, prefix_weight=prefix_weight,
+                targets=[[targets[k] for k in idx]], frame_ids=frame_ids,
+                frame_weight=frame_weight,
+            )[0],
+            device=device,
+        )
+        rows.append((per_token[idx] * weights).sum() / weights.sum().clamp(min=1.0))
+    return torch.stack(rows)
 
 
 def optimizer_groups(model, trainable, lr, head_lr=None):
@@ -670,7 +794,7 @@ def train(args, examples, tok, log=print) -> dict:
         epoch_batches = [stress, stress]
         args.epochs = 2
         log("[sft] memory check: configured batches and accumulation, with optimizer state")
-    total_steps = max(1, sum(_count_steps(b, args.grad_accum) for b in epoch_batches))
+    total_steps = max(1, sum(_count_steps(b, args.grad_accum, examples) for b in epoch_batches))
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=[group["lr"] for group in groups], total_steps=total_steps, pct_start=0.1
     )
@@ -728,12 +852,24 @@ def train(args, examples, tok, log=print) -> dict:
             ]
             if not idxs:
                 continue
-            ids, masks, targets, keep, completions = collate(
-                examples, idxs, max_len, pad_id
-            )
-            input_ids = torch.tensor(ids, device=device)
-            attention_mask = torch.tensor(masks, device=device)
-            target = torch.tensor(targets, device=device)
+            one_pass = len(idxs) == 1 and len(examples[idxs[0]].spans) > 1
+            if one_pass:
+                # One forward over the whole trajectory, logits only at the
+                # positions that predict a label token, one vote per turn.
+                example = examples[idxs[0]]
+                positions, targets, span_of = span_targets(example, max_len)
+                row = example.input_ids[:max_len]
+                input_ids = torch.tensor([row], device=device)
+                attention_mask = torch.ones_like(input_ids)
+                target = torch.tensor(targets, device=device)
+                keep = torch.tensor(positions, device=device)
+            else:
+                ids, masks, targets, keep, completions = collate(
+                    examples, idxs, max_len, pad_id
+                )
+                input_ids = torch.tensor(ids, device=device)
+                attention_mask = torch.tensor(masks, device=device)
+                target = torch.tensor(targets, device=device)
 
             # Ask for logits only where the loss is. See the module docstring:
             # this is what keeps a multi-turn prompt affordable on a small card.
@@ -743,29 +879,43 @@ def train(args, examples, tok, log=print) -> dict:
                     out = model(
                         input_ids=input_ids,
                         attention_mask=attention_mask,
-                        logits_to_keep=keep + 1,
+                        logits_to_keep=keep if one_pass else keep + 1,
                     )
-                logits = out.logits[:, :-1, :].float()
-                # Per-row means preserve one-example/one-vote accumulation.
-                per_token = torch.nn.functional.cross_entropy(
-                    logits.reshape(-1, logits.size(-1)),
-                    target.reshape(-1),
-                    ignore_index=IGNORE,
-                    reduction="none",
-                ).view(len(idxs), keep)
-                token_weights = torch.tensor(
-                    completion_token_weights(
-                        completions,
-                        keep,
-                        [examples[i].is_tool_call for i in idxs],
+                if one_pass:
+                    logits = out.logits[0].float()
+                    per_token = torch.nn.functional.cross_entropy(
+                        logits, target, reduction="none"
+                    )
+                    per_row = one_pass_turn_losses(
+                        per_token, targets, span_of, example.spans, device=device,
                         prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
                         prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
-                        targets=targets, frame_ids=frame_ids,
+                        frame_ids=frame_ids,
                         frame_weight=getattr(args, "tool_frame_weight", 1.0),
-                    ),
-                    device=device,
-                )
-                per_row = reduce_completion_loss(per_token, target, token_weights)
+                    )
+                    token_weights = None
+                else:
+                    logits = out.logits[:, :-1, :].float()
+                    # Per-row means preserve one-example/one-vote accumulation.
+                    per_token = torch.nn.functional.cross_entropy(
+                        logits.reshape(-1, logits.size(-1)),
+                        target.reshape(-1),
+                        ignore_index=IGNORE,
+                        reduction="none",
+                    ).view(len(idxs), keep)
+                    token_weights = torch.tensor(
+                        completion_token_weights(
+                            completions,
+                            keep,
+                            [examples[i].is_tool_call for i in idxs],
+                            prefix_tokens=getattr(args, "tool_prefix_tokens", 0),
+                            prefix_weight=getattr(args, "tool_prefix_weight", 1.0),
+                            targets=targets, frame_ids=frame_ids,
+                            frame_weight=getattr(args, "tool_frame_weight", 1.0),
+                        ),
+                        device=device,
+                    )
+                    per_row = reduce_completion_loss(per_token, target, token_weights)
                 loss = per_row.sum()
                 if not torch.isfinite(loss):
                     raise RuntimeError("Non-finite training loss; refusing to save an adapter")
@@ -774,8 +924,9 @@ def train(args, examples, tok, log=print) -> dict:
             # Do not keep the previous batch's logits alive during the next forward.
             del out, logits, per_token, token_weights, per_row, loss
             del input_ids, attention_mask, target
-            n += len(idxs)
-            since_step += len(idxs)
+            votes = sum(examples[i].votes for i in idxs)
+            n += votes
+            since_step += votes
 
             if since_step >= args.grad_accum or b + 1 == len(batches):
                 # Unscale before clipping: the norm has to be measured on the
@@ -979,6 +1130,10 @@ def main() -> int:
                          "holding them: about a third slower, and what makes the "
                          "deepest turns fit on a 6 GB card. --no-gradient-checkpointing "
                          "is a deliberate trade for a machine with VRAM to spare")
+    ap.add_argument("--one-pass-per-trajectory", action="store_true",
+                    help="one example per trajectory with every teacher turn labelled, "
+                         "instead of one example per turn; the same loss at about a "
+                         "quarter of the compute (one example per micro-batch)")
     ap.add_argument("--balance-wordings", action="store_true",
                     help="cover distinct training wording templates before drawing another instance of one")
     ap.add_argument("--per-family", type=int, default=None,
@@ -1048,7 +1203,14 @@ def main() -> int:
         prefer_corrections=args.prefer_corrections,
         sampling_seed=args.seed,
         balance_wordings=args.balance_wordings,
+        one_pass=args.one_pass_per_trajectory,
     )
+    if args.one_pass_per_trajectory:
+        if args.tool_calls_only:
+            raise SystemExit("--tool-calls-only is a per-turn repair pass; drop --one-pass-per-trajectory")
+        if args.max_batch_tokens > 0:
+            print("[sft] one pass per trajectory: one example per micro-batch; ignoring --max-batch-tokens")
+            args.max_batch_tokens = 0
     if args.tool_calls_only:
         examples = [example for example in examples if example.is_tool_call]
         if not examples:
