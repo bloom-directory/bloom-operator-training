@@ -253,8 +253,8 @@ class StudentPolicy:
         #: Shared with every other policy wrapping these weights.
         self._lock = generate_lock(model)
 
-    @staticmethod
-    def load(model_id: str, adapter: str | None, tools: list[dict], **kw) -> "StudentPolicy":
+    @classmethod
+    def load(cls, model_id: str, adapter: str | None, tools: list[dict], **kw) -> "StudentPolicy":
         from transformers import AutoTokenizer
 
         tok = AutoTokenizer.from_pretrained(adapter if load_runtime(adapter) else model_id)
@@ -262,7 +262,7 @@ class StudentPolicy:
             tok.pad_token = tok.eos_token
         model = load_inference_model(model_id, adapter)
         kw.setdefault("strict_frames", load_runtime(adapter) is not None)
-        return StudentPolicy(tok, model, tools, adapter=adapter, **kw)
+        return cls(tok, model, tools, adapter=adapter, **kw)
 
     @property
     def name(self) -> str:

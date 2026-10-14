@@ -286,8 +286,10 @@ def main() -> int:
                 print(f"[env] {key}: {exc}")
                 row = None
             finally:
-                policy.drop(key)
-                g.release(ep.episode_id)
+                try:
+                    policy.drop(key)
+                finally:
+                    g.release(ep.episode_id)
             if row is not None:
                 with lock:
                     rows.append(row)

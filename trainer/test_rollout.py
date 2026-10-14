@@ -136,6 +136,17 @@ class KvReuse(unittest.TestCase):
         self.assertEqual(cache.crops, [2])
         self.assertEqual(policy.model.calls[1], (3, 2))
 
+    def test_load_returns_the_cached_subclass(self):
+        tok = FakeTok()
+        tok.pad_token = None
+        tok.eos_token = 0
+        with patch("transformers.AutoTokenizer.from_pretrained", return_value=tok), \
+             patch("policies.load_inference_model", return_value=FakeModel()), \
+             patch("policies.load_runtime", return_value=None):
+            policy = CachedStudentPolicy.load("model", None, [])
+        self.assertIsInstance(policy, CachedStudentPolicy)
+        policy.drop("missing")
+
     def test_caches_are_per_episode_and_dropped(self):
         policy = self.policy()
         with patch("rollout.render_for_model", side_effect=lambda tok, m, t, add_generation_prompt: "".join(m)), \
