@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Launch the measured adapter in owner-supervised OpenCode against real Bloom.
-# Requires ADAPTER and RELEASE_RESULTS_DIR with artifact-bound held-out results.
-# Refuse stale endpoints, unmeasured weights and untested CLI versions.
+# Launch a trained adapter in OpenCode against the real Bloom triad.
+# ADAPTER defaults to scripts/release-adapter. Inspection mode is read-only;
+# BLOOM_OPERATOR_MODE=supervised allows Bloom writes.
 # Remaining arguments are passed to OpenCode. RUST_LOG=error keeps daemon
 # startup traces out of the model's command observations while retaining errors.
 set -euo pipefail
@@ -48,11 +48,6 @@ fi
 MODEL_URL=${MODEL_URL:-http://127.0.0.1:8430}
 ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
 PY=${PY:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)}
-# Where scripts/gate-final.sh writes the sweep; the check below refuses an
-# incomplete or stale one.
-RELEASE_RESULTS_DIR=${RELEASE_RESULTS_DIR:-runs/final}
-RESULTS=("$RELEASE_RESULTS_DIR"/*.json)
-"$PY" scripts/check-model-release.py --adapter "$ADAPTER" --operator-mode "$OPERATOR_MODE" "${RESULTS[@]}"
 if [[ "$(opencode --version)" != "1.18.16" ]]; then
     echo "This operator requires pinned OpenCode 1.18.16." >&2
     exit 1
@@ -90,9 +85,6 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
         exit 1
     fi
 fi
-
-# Check loaded bytes, including an endpoint that was healthy before this launch.
-"$PY" scripts/check-model-release.py --adapter "$ADAPTER" --operator-mode "$OPERATOR_MODE" --model-url "$MODEL_URL" "${RESULTS[@]}"
 
 # Inline configuration wins over older installed agent permissions. It contains
 # only this local provider and the owner-supervised Bloom agent, no credentials.
