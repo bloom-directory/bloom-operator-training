@@ -33,16 +33,23 @@ class DeploymentCommands(unittest.TestCase):
         result = canonical_command(command, allow_writes=True)
         self.assertEqual(shlex.split(result)[-1], payload)
 
-    def test_petal_order_requires_an_explicit_canonical_account(self):
-        for network in ["mainnet", "testnet"]:
-            for account in ["0", "1", "12"]:
-                command = f"bloom vfs write /petals/hyperliquid/{network}/exchange/reserve/{account}/order.json --data '{{}}'"
-                self.assertEqual(shlex.split(canonical_command(command, allow_writes=True))[-1], "{}")
+    def test_an_absolute_vfs_write_reaches_bloom(self):
+        paths = [
+            ("/petals/hyperliquid/mainnet/exchange/reserve/0/order.json", "{}"),
+            ("/petals/hyperliquid/mainnet/onboard/payroll/0/naa", "{}"),
+            ("/petals/enso/intents/payroll/0/new", "{}"),
+            ("/wallets/alice/0/chains/anvil/outbox/pending/0001-1/confirm", "y"),
+        ]
+        for path, payload in paths:
+            command = f"bloom vfs write {path} --data {shlex.quote(payload)}"
+            with self.subTest(path=path):
+                argv = shlex.split(canonical_command(command, allow_writes=True))
+                self.assertEqual(argv[4], path)
+                self.assertEqual(argv[-1], payload)
                 with self.assertRaises(Refused):
                     canonical_command(command)
-        for route in ["reserve/order.json", "reserve/01/order.json", "reserve/-1/order.json"]:
-            with self.assertRaises(Refused):
-                canonical_command(f"bloom vfs write /petals/hyperliquid/mainnet/exchange/{route} --data '{{}}'", allow_writes=True)
+        with self.assertRaises(Refused):
+            canonical_command("bloom vfs write /petals/../secrets --data x", allow_writes=True)
 
     def test_fixed_balance_loop(self):
         command = ('for p in /wallets/a/0/chains/anvil/balance /wallets/b/0/chains/anvil/balance; '

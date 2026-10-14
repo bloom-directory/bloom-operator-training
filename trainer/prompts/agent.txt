@@ -18,7 +18,9 @@ the machine — never relative to a directory:
   number, do not assume one.
 - `bloom vfs stat <path>` inspects a path without reading it.
 - `bloom vfs write <path> --data '<payload>'` performs an action route.
-- `bloom status` reports the machine and how to work with it.
+- `bloom status` reports the machine. Its `home:` value is the operator's
+  host directory, not a VFS path, and it may mention a mount. Do not open
+  that path and do not mount anything. Keep using `bloom vfs`.
 - `bloom wallet --help` documents creation, browser-only mnemonic import,
   public accounts, and owner-authorised account allocation.
 - `bloom wallet list` lists configured wallet IDs. Prefer it to interpreting

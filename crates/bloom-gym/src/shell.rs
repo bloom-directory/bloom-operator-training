@@ -57,6 +57,42 @@ pub const BLOOM_VERSION: &str = "bloom 0.3.2";
 /// outbox, the Sealed Approval denial — is the real pinned `bloom-vfs` /
 /// `bloom-daemon` behind this worker's live mount, so a demonstration and a
 /// deployment differ in the transport and nothing else.
+/// Host directory printed by a real `bloom status`. It is not a VFS path.
+///
+/// The value is stable and is not this worker's temporary directory. A
+/// changing host path would be a different lesson on every episode, and the
+/// prompt tells the model not to open it.
+pub const STATUS_HOME: &str = "/home/operator/.bloom";
+
+/// The workflow line a Bloom 0.3.2 daemon prints once a wallet exists.
+pub const STATUS_WORKFLOW: &str =
+    "agent workflow: browse the mounted VFS or use bloom vfs cat/ls/write";
+
+/// `bloom status` as the pinned CLI prints it for a home that has wallets.
+///
+/// Field order matches `MachineCommand::Status` in bloom 0.3.2. The update
+/// checker is omitted: it depends on a release cache and is not part of the
+/// machine the model operates. `chains` uses the same Debug formatting as
+/// `ChainRegistry::list_names`.
+pub fn bloom_status_text(
+    version: &str,
+    chains: &[String],
+    default_chain: &str,
+    default_wallet: Option<&str>,
+) -> String {
+    let wallet = default_wallet.unwrap_or("<none>");
+    format!(
+        "version: {version}\n\
+         home: {STATUS_HOME}\n\
+         chains: {chains:?}\n\
+         default_chain: {default_chain}\n\
+         default_wallet: {wallet}\n\
+         try: bloom vfs ls /\n\
+         deposit: bloom wallet address <wallet> --qr\n\
+         {STATUS_WORKFLOW}\n"
+    )
+}
+
 pub fn write_bloom_shim(scratch: &Path, mount: &Path) -> std::io::Result<()> {
     use std::io::Write as _;
     let bin = scratch.join("bin");
@@ -110,7 +146,7 @@ case "$1" in
     # — reaching for `bsc` and `polkadot`, which are in the machine's own
     # `/chains` listing but under no wallet.
     echo "version: 0.3.2"
-    echo "home: /"
+    echo "home: {STATUS_HOME}"
     chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
     echo "chains: [${{chains% }}]"
     # The chain the wallets actually carry, read from the first wallet that
@@ -144,7 +180,8 @@ case "$1" in
       break
     done
     echo "try: bloom vfs ls /"
-    echo "agent workflow: use bloom vfs cat/ls/write" ;;
+    echo "deposit: bloom wallet address <wallet> --qr"
+    echo "{STATUS_WORKFLOW}" ;;
   wallet) shift; exec "$(dirname "$0")/bloom-wallet" "$@" ;;
   vfs)
     verb="$2"; shift 2 2>/dev/null || shift $#
@@ -798,6 +835,35 @@ mod tests {
             status.contains("version: 0.3.2"),
             "status must carry the version, got:\n{status}"
         );
+        assert!(
+            status.contains(&format!("home: {STATUS_HOME}")),
+            "status must name a host home, not the VFS root, got:\n{status}"
+        );
+        assert!(
+            status.contains(STATUS_WORKFLOW),
+            "status must use the CLI workflow line, got:\n{status}"
+        );
+        assert!(
+            status.contains("deposit: bloom wallet address <wallet> --qr"),
+            "status must carry the deposit line, got:\n{status}"
+        );
+    }
+
+    #[test]
+    fn status_text_uses_the_configured_chain_not_the_first_name() {
+        let text = bloom_status_text(
+            "0.3.2",
+            &["arbitrum".into(), "solana-local".into()],
+            "solana-local",
+            None,
+        );
+        assert!(text.contains("default_chain: solana-local\n"), "{text}");
+        assert!(text.contains("default_wallet: <none>\n"), "{text}");
+        assert!(
+            text.contains("chains: [\"arbitrum\", \"solana-local\"]\n"),
+            "{text}"
+        );
+        assert!(!text.contains("home: /\n"), "{text}");
     }
 
     #[test]

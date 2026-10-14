@@ -86,11 +86,12 @@ def canonical_command(command, *, allow_writes=False):
         _path(argv[2])
         inspection = True
     mutation = False
+    # Any absolute VFS write reaches Bloom. The daemon accepts or rejects the
+    # route, and a fund movement still waits for the owner's ceremony. A
+    # Python allowlist that blocks the write first hides that error.
     if len(argv) == 5 and argv[:2] == ["vfs", "write"] and argv[3] == "--data":
-        path = _path(argv[2])
-        mutation = bool(re.fullmatch(
-            r"/wallets/new|/wallets/[^/]+/\d+/chains/[^/]+/outbox/(?:new\.tx|pending/[^/]+/confirm)"
-            r"|/petals/hyperliquid/(?:mainnet|testnet)/exchange/[^/]+/(?:0|[1-9][0-9]*)/order\.json", path))
+        _path(argv[2])
+        mutation = True
     if len(argv) == 3 and argv[:2] == ["wallet", "import"]:
         mutation = bool(argv[2]) and not argv[2].startswith("-")
     if not inspection and not (allow_writes and mutation):

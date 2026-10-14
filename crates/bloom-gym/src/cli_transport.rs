@@ -98,13 +98,15 @@ impl CliTransport {
         }
         let root = tempfile::tempdir()?;
         let socket = root.path().join("machine.sock");
+        let mut chains: Vec<String> = machine.daemon.config.chains.keys().cloned().collect();
+        chains.sort();
         let commands = Commands {
             wallet: machine.wallet_cli.commands.clone(),
-            status: format!(
-                "version: {runtime_version}\nhome: /\nchains: {:?}\ndefault_chain: {}\ndefault_wallet: {}\n",
-                machine.daemon.config.chains.keys().collect::<Vec<_>>(),
-                machine.chain,
-                machine.wallet
+            status: crate::shell::bloom_status_text(
+                runtime_version,
+                &chains,
+                &machine.daemon.config.default_chain,
+                machine.daemon.config.default_wallet.as_deref(),
             ),
         };
         let server = IpcServer::new(
