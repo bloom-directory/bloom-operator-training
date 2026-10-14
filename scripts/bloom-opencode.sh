@@ -47,7 +47,18 @@ fi
 
 MODEL_URL=${MODEL_URL:-http://127.0.0.1:8430}
 ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
-PY=${PY:-$([ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)}
+if [[ -z ${PY:-} ]]; then
+    if [[ -x .venv/bin/python ]]; then
+        PY=.venv/bin/python
+    else
+        common=$(git rev-parse --git-common-dir 2>/dev/null || true)
+        if [[ -n $common && -x $common/../.venv/bin/python ]]; then
+            PY=$(cd "$common/../.venv/bin" && pwd)/python
+        else
+            PY=python3
+        fi
+    fi
+fi
 if [[ "$(opencode --version)" != "1.18.16" ]]; then
     echo "This operator requires pinned OpenCode 1.18.16." >&2
     exit 1
@@ -76,12 +87,13 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
       nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
-    for _ in $(seq 1 120); do
+    for _ in $(seq 1 300); do
         curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1 && break
         sleep 1
     done
     if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
         echo "model server did not become healthy; see runs/serve/server.log" >&2
+        tail -n 30 runs/serve/server.log >&2 || true
         exit 1
     fi
 fi
