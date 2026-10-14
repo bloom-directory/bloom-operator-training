@@ -113,15 +113,6 @@ PY
 # `error`, not `off`: a real failure inside bloom should still reach the model.
 export RUST_LOG=${RUST_LOG:-error}
 
-# One successful directory listing per session. A repeated ls comes back as a
-# failed command, which the prompt already tells the model not to retry.
-export BLOOM_REAL_BIN=$(command -v bloom)
-export BLOOM_SEEN_LS=$TMPDIR/seen-ls
-rm -rf "$BLOOM_SEEN_LS"
-mkdir -p "$BLOOM_SEEN_LS"
-PATH="$PWD/scripts/bin:$PATH"
-export PATH
-
 # This agent carries its own purpose-built, contract-hashed instructions.
 # Do not append an unrelated global Claude compatibility prompt to them.
 export OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1

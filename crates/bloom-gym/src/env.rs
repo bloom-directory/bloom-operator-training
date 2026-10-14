@@ -230,6 +230,23 @@ pub fn host_can_mount() -> bool {
 /// leaving the gym waiting on a network that must not be reached.
 const UNREACHABLE_LOOPBACK: &str = "http://127.0.0.1:1";
 
+/// One chain from Bloom's `Config::local_default`, pointed at a closed port.
+///
+/// The names match `default_chains` in the pinned bloom-proto. The public
+/// RPC URLs are not copied: a projected chain must fail on this machine, not
+/// answer with Anvil's balance and not dial the network.
+fn unreachable_known_chain(name: &str, chain_id: u64, op_stack: bool) -> ChainSpec {
+    let mut spec = ChainSpec::anvil_default();
+    spec.name = name.to_string();
+    spec.chain_id = chain_id;
+    spec.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
+    spec.rpc_endpoints.clear();
+    spec.etherscan_api_url = None;
+    spec.display_name = Some(name.to_string());
+    spec.op_stack = op_stack;
+    spec
+}
+
 pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     let mut cfg = Config::local_default();
     cfg.petals.preinstalled.clear();
@@ -237,40 +254,57 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     cfg.solana_chains.clear();
     cfg.chains.clear();
     cfg.default_chain = chain.to_string();
+
+    // A normal Bloom home lists every chain `Config::local_default` knows.
+    // Deleting those names taught the student a two-chain directory. On the
+    // real machine `bloom vfs ls .../chains` returns this set, and the student
+    // re-listed it instead of acting. Project the names. Point them at a
+    // closed port, never at a public RPC and never at this gym's Anvil: a
+    // read must fail locally rather than return another chain's balance.
+    // `reachable_chains` still ignores them, so a reference that should read
+    // a balance does not treat that failure as a figure.
+    //
+    // `arc` and `solana-mainnet` are also the names v0.3.1's post-load
+    // migration fills in with public RPCs when the saved config lacks them
+    // (measured 2026-09-23: `scripts/smoke-reward.sh` hung on
+    // `rpc.arc-scan.org`). Claiming them is what keeps the daemon off the
+    // network. A future release that adds a chain belongs in this list; the
+    // config test fails until it is there.
+    for (name, chain_id, op_stack) in [
+        ("ethereum", 1_u64, false),
+        ("base", 8453, true),
+        ("tempo", 4217, false),
+        ("robinhood", 4663, false),
+        ("arbitrum", 42161, false),
+        ("optimism", 10, true),
+        ("polygon", 137, false),
+        ("bsc", 56, false),
+        ("avalanche", 43114, false),
+        ("gnosis", 100, false),
+        ("linea", 59144, false),
+        ("hyperliquid", 999, false),
+        ("arc", 5042, false),
+    ] {
+        if name == chain {
+            continue;
+        }
+        cfg.chains.insert(
+            name.to_string(),
+            unreachable_known_chain(name, chain_id, op_stack),
+        );
+    }
+
     let mut spec = ChainSpec::anvil_default();
+    spec.name = chain.to_string();
     spec.rpc_urls = vec![rpc_url.to_string()];
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
-    // No `allow_broadcast`: Bloom removed the per-chain broadcast gate, and
-    // v0.3.1 parses the old key only to ignore it
-    // (`bloom-proto/src/chain.rs`, `legacy_broadcast_values_are_ignored_and_
-    // _not_serialized`). Nothing here is relaxed by dropping it — what keeps
-    // this gym off a real chain is the loopback assertion below, and what
-    // authorises a broadcast is the Sealed Approval ceremony.
+    // The gym chain is inserted last so it wins when `chain` is also one of
+    // the projected names. What keeps this gym off a real chain is the
+    // loopback assertion below. A broadcast is authorised by the Sealed
+    // Approval ceremony, not by a per-chain flag (Bloom v0.3.1 ignores the
+    // old `allow_broadcast` key).
     cfg.chains.insert(chain.to_string(), spec);
-
-    // Occupy the names v0.3.1's post-load migration would otherwise fill in
-    // for us. `Config::migrate` (bloom-proto/src/config.rs) inserts `arc` at
-    // https://rpc.arc-scan.org and `solana-mainnet` at its public endpoint
-    // whenever the loaded config does not already name them — *after* this
-    // function has run and saved, so the assertion below never saw them and
-    // the gym quietly dialled a public RPC. Measured 2026-09-23:
-    // `scripts/smoke-reward.sh` hung until its timeout on
-    // `rpc.health.chronic_failer_escalated chain=arc url=https://rpc.arc-scan.org`.
-    //
-    // Claiming the names is the whole fix: the migration skips any chain the
-    // config already declares. They point at a closed loopback port rather
-    // than at this gym's Anvil, because they are not this gym's chains — a
-    // read of them must fail immediately and locally, not quietly answer with
-    // another chain's balance.
-    // If a future release migrates in another EVM chain, claim it here too;
-    // `the_generated_config_names_no_remote_endpoint` fails loudly until you do.
-    let mut arc = ChainSpec::anvil_default();
-    arc.name = "arc".to_string();
-    arc.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
-    arc.rpc_endpoints.clear();
-    arc.etherscan_api_url = None;
-    cfg.chains.insert("arc".to_string(), arc);
     cfg.solana_chains.insert(
         "solana-mainnet".into(),
         bloom_proto::SolanaSpec {
@@ -616,11 +650,31 @@ mod tests {
     fn the_generated_config_names_no_remote_endpoint() {
         let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");
         assert!(cfg.chains.contains_key("anvil"));
-        // Exactly one chain is *this gym's*. The others are names claimed from
-        // v0.3.1's post-load migration so it cannot fill them with public
-        // RPCs, and each must point somewhere unreachable — a claimed name
-        // that answered would be worse than the migration, because it would
-        // answer with the wrong chain's data.
+        // The directory a wallet lists must name the chains a normal Bloom
+        // home lists. Exactly one of them answers: the gym's own. The rest
+        // are projected so the student sees the production listing, and each
+        // must be unreachable — a claimed name that answered would teach the
+        // wrong balance.
+        for name in [
+            "ethereum",
+            "base",
+            "tempo",
+            "robinhood",
+            "arbitrum",
+            "optimism",
+            "polygon",
+            "bsc",
+            "avalanche",
+            "gnosis",
+            "linea",
+            "hyperliquid",
+            "arc",
+        ] {
+            assert!(
+                cfg.chains.contains_key(name),
+                "production chain {name} is missing from the gym listing"
+            );
+        }
         assert_eq!(
             cfg.chains["anvil"].rpc_urls,
             vec!["http://127.0.0.1:9999".to_string()],

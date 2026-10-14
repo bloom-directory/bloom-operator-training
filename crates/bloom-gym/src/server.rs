@@ -168,6 +168,9 @@ struct EpisodeView {
     instruction: String,
     observation: String,
     max_commands: usize,
+    /// Commands in the reference script. The RL reward uses this as the
+    /// length a correct episode should meet.
+    expected_commands: usize,
     wording: &'static str,
     /// `"mounted"` or `"neutral"`: whether the model starts inside the VFS
     /// mount or in a scratch directory that holds a `bloom` shim and no
@@ -222,6 +225,7 @@ async fn create_episode(
             instruction,
             observation,
             max_commands: ep.inst.max_commands(),
+            expected_commands: ep.inst.expected_commands(),
             wording: wording.as_str(),
             start: ep.inst.start.as_str(),
             mount_path: Some(launch_dir.to_string_lossy().into_owned()),

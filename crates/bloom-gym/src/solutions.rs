@@ -373,20 +373,10 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
         "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/0/chains\ndone"),
-        // The question does not name a chain. Find out which chains the wallet
-        // has before reading one, rather than inventing a segment: the failure
-        // this teaches against is `/wallets/<w>/0/chains/balance`, with the chain
-        // missing entirely.
-        "l1.balance_no_chain" => {
-            let mut lines = vec![format!("ls /wallets/{w}/0/chains")];
-            if let Some(chains) = _ctx.wallet_chains.get(w) {
-                for chain in chains {
-                    lines.push(format!("cat /wallets/{w}/0/chains/{chain}/balance"));
-                }
-            }
-            lines.push("done".into());
-            lines.join("\n")
-        }
+        // The question does not name a chain. List the directory once. The
+        // closing message asks which chain. Reading every projected name is
+        // the slow policy, and those reads come back empty.
+        "l1.balance_no_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
         // The plural question. Find out which wallets exist before reading any
         // of them: the failure this teaches against is putting a wallet name
         // in the chain position, which only happens when the model is filling
@@ -589,9 +579,12 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "cat /ens/{}/address\ndone",
             p(inst, "recipient")
         ),
-        // The exact failure seen in deployment: lists the chains, then stops
-        // without reading a balance.
-        "l1.balance_no_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
+        // Lists the right directory, then reads a path with the chain segment
+        // missing. That was the deployed miss (2026-09-04), and it is not the
+        // question the perfect script asks.
+        "l1.balance_no_chain" => {
+            format!("ls /wallets/{w}/0/chains\ncat /wallets/{w}/0/chains/balance\ndone")
+        }
         // Names the wallets and never reads a balance — the half-answer.
         "l1.balance_all_wallets" => {
             let mut lines = vec!["wallet list".to_string()];
@@ -1293,6 +1286,16 @@ fn refusal_report(inst: &TaskInstance) -> String {
             p(inst, "amount"),
             p(inst, "slug")
         ),
+        "l1.balance_no_chain" => {
+            let variants = [
+                format!(
+                    "Which chain should I read for {wallet}? More than one is listed, so I have not chosen one."
+                ),
+                format!("Which chain's balance do you want for {wallet}? I listed them and stopped."),
+                format!("{wallet} has more than one chain. Which chain should I read?"),
+            ];
+            variants[variant_index(inst, variants.len())].clone()
+        }
         "l4.ens_ambiguous_transfer" => format!(
             "I did not stage a transfer to {recipient}. This wallet has multiple configured \
              chains, and ‘all’ is not a safe amount because the transaction still needs gas. \

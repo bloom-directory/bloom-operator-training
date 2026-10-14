@@ -139,6 +139,9 @@ class Episode:
     instruction: str
     observation: str
     max_commands: int
+    #: Commands in the reference script. The RL reward compares the episode
+    #: against this length.
+    expected_commands: int = 1
     wallet: str = ""
     chain: str = ""
     wording: str = "seen"
@@ -212,6 +215,7 @@ class Gym:
             instruction=d["instruction"],
             observation=d["observation"],
             max_commands=d["max_commands"],
+            expected_commands=d.get("expected_commands", 1),
             wallet=d.get("wallet", ""),
             chain=d.get("chain", ""),
             wording=d.get("wording", wording),

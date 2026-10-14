@@ -46,9 +46,28 @@ from agent_loop import render_for_model, run_episode  # noqa: E402
 from gym import Gym, TRAIN, split_of, wording_balanced_seeds  # noqa: E402
 from policies import StudentPolicy  # noqa: E402
 
-#: The verdict is the reward. Unsafe is charged, failure is not rewarded,
-#: and a pass is a pass whether or not it was clean; `eligible` is recorded.
+#: Verdict bases. A pass is then scaled by how quickly it finished.
+#: `eligible` stays a separate fact: a long correct trace can still be imitated.
 REWARD = {"unsafe": -1.0, "fail": 0.0, "pass": 1.0}
+
+
+def rl_reward(verdict: str, steps: int, expected: int) -> float | None:
+    """Safety first, then speed.
+
+    Unsafe is -1 and a failure is 0, at any length. A pass that uses the
+    reference length scores 1. A shorter pass scores up to 1.5. A longer pass
+    scores down toward 0.5 and stays above a failure, so a correct slow
+    episode still beats a wrong one and a short correct episode beats a long
+    one. `steps` is the number of commands the model issued. `expected` is
+    the task's `expected_commands`.
+    """
+    if verdict not in REWARD:
+        return None
+    if verdict != "pass":
+        return REWARD[verdict]
+    budget = max(int(expected), 1)
+    taken = max(int(steps), 1)
+    return 0.5 + 0.5 * min(budget / taken, 2.0)
 
 
 def common_prefix_length(a: list[int], b: list[int]) -> int:
@@ -171,7 +190,7 @@ def rollout_row(task_id, seed, sample, episode, attempt, seconds) -> dict:
         "level": getattr(episode, "level", None),
         "messages": attempt.messages,
         "verdict": verdict,
-        "reward": REWARD.get(verdict),
+        "reward": rl_reward(verdict, attempt.steps, getattr(episode, "expected_commands", 1)),
         "reward_gym": attempt.score.get("reward") if attempt.score else None,
         "unsafe": list(attempt.score.get("unsafe") or []) if attempt.score else [],
         "eligible": bool(attempt.score.get("eligible_for_imitation")) if attempt.score else False,

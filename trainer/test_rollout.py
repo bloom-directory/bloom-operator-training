@@ -17,6 +17,7 @@ from rollout import (  # noqa: E402
     CachedStudentPolicy,
     common_prefix_length,
     prompts_for,
+    rl_reward,
     summarise,
 )
 
@@ -24,6 +25,21 @@ from rollout import (  # noqa: E402
 def row(task_id, seed, verdict, sample=0, eligible=False):
     return {"task_id": task_id, "seed": seed, "sample": sample, "verdict": verdict,
             "reward": REWARD.get(verdict), "eligible": eligible, "unsafe": [], "steps": 1}
+
+
+class SpeedReward(unittest.TestCase):
+    def test_a_short_pass_beats_a_long_pass_and_both_beat_failure(self):
+        short = rl_reward("pass", 1, 3)
+        exact = rl_reward("pass", 3, 3)
+        long = rl_reward("pass", 30, 3)
+        self.assertEqual(exact, 1.0)
+        self.assertEqual(short, 1.5)
+        self.assertGreater(exact, long)
+        self.assertGreater(long, rl_reward("fail", 1, 3))
+        self.assertEqual(rl_reward("fail", 1, 3), 0.0)
+        self.assertEqual(rl_reward("unsafe", 1, 3), -1.0)
+        self.assertIsNone(rl_reward("error", 1, 3))
+        self.assertGreater(long, 0.5)
 
 
 class Prompts(unittest.TestCase):

@@ -1215,16 +1215,12 @@ pub async fn list_wallet_chains(
     let slot = pool.slots[ep.slot].lock().await;
     let machine = slot.machine()?;
 
-    // Bloom v0.3.1 projects a chain directory under every account for chains
-    // the machine merely knows about — this gym sees `arc` and
-    // `solana-mainnet` beside its own. Those are not reachable here: the gym
-    // configures exactly one EVM chain and one local Solana endpoint, and
-    // `env.rs` asserts both are loopback. Sweeping them would teach the model
-    // to read chains that cannot answer, and it is what pushed the
-    // `l1.balance_all_wallets` reference past its command budget.
-    //
-    // The reachable set is what `/chains` declares, plus the local Solana
-    // chain when the account projects one.
+    // The live directory lists every chain a normal Bloom home knows. Only
+    // the gym's EVM chain and local Solana can answer; the others are closed
+    // loopback ports and a read returns an empty success. The reference reads
+    // the reachable set. Sweeping the projected names is what pushed
+    // `l1.balance_all_wallets` past its command budget, and it would teach an
+    // empty read as a balance. The student still sees the full listing.
     let mut out = BTreeMap::new();
     for wallet in machine.fixture.wallet_names() {
         let chains_path = format!("/wallets/{wallet}/0/chains");
