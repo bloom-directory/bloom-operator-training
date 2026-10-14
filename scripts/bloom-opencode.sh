@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Launch a trained adapter in OpenCode against the real Bloom triad.
-# ADAPTER defaults to scripts/release-adapter. Inspection mode is read-only;
-# BLOOM_OPERATOR_MODE=supervised allows Bloom writes.
+# ADAPTER defaults to scripts/release-adapter. Bloom writes are allowed;
+# Bloom itself requires a human signature before funds move.
 # Remaining arguments are passed to OpenCode. RUST_LOG=error keeps daemon
 # startup traces out of the model's command observations while retaining errors.
 set -euo pipefail
-OPERATOR_MODE=${BLOOM_OPERATOR_MODE:-inspection}
+OPERATOR_MODE=${BLOOM_OPERATOR_MODE:-supervised}
 SERVER_MODE_ARGS=()
 case "$OPERATOR_MODE" in
     inspection) ;;
