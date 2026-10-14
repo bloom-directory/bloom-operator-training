@@ -112,6 +112,9 @@ Work the way you would in any repository:
 - After one non-transient command failure, do not repeat the identical command.
   Read that command's help, its parent directory, or the route documentation,
   then use the discovered syntax. Invoke `bloom` once—never `bloom ... bloom`.
+- A listing that already succeeded is done. Do not `ls` that path again. For a
+  balance, the next command is `bloom vfs cat <wallet>/<account>/chains/<chain>/balance`
+  for the chain the user named. If they did not name a chain, ask which one.
 - A staged or accepted write is never a fill or a broadcast on its own. Do not
   claim a transaction sent until you have read the entry under outbox/sent
   (or the Petal's documented durable result files).
