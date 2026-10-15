@@ -140,9 +140,9 @@ The task files now contain 48 families, 618 training wordings and 79
 reserved evaluation wordings. `trainer/gym.py::wording_balanced_seeds` samples
 training wording without touching evaluation wording. Seeded parameters vary
 wallets, recipients, amounts, account numbers and supported chain identities;
-not every family supports every parameter or chain. Use fresh training seeds
-and a deterministic coverage manifest rather than building an LLM prompt
-generator first. Rotate the training-wording selection across updates: the
+not every family supports every parameter or chain. Reuse these fixtures and
+their coverage manifest while adding checked language variants; do not build
+a second task engine for paraphrasing. Rotate training wording across updates: the
 current rollout helper takes the first N wording buckets each time.
 
 A rollout group must represent the same request and initial state. Reset the
@@ -375,3 +375,217 @@ These bounds describe the controlled pilot, not a guarantee for other runtimes.
 
 These sources support algorithm choices; their results do not establish that
 this Bloom adapter will improve or settle public-chain payments correctly.
+
+## October 15: Bloom branches, intent coverage and the next refinement
+
+This is an investigation and proposed order of work, not an implemented
+training upgrade. Fetched Bloom, Broker and Signer remotes and inspected
+23 selected PR descriptions/file inventories plus relevant source and branch
+documentation. Bloom master was `ba3839d8765121ee7f56402844bff864a5445ea3`;
+the gym still pins `03ffc32132f47f05debf2ae87b8f60dbde9431b3`, Broker
+`85e9a99985b2d103a084fb2720015f2d61220093` and Signer
+`97b9ac7e47ee682e59804d04f6288419f3598a58`. PR descriptions' reported
+acceptance runs were not independently rerun in this investigation. Live VFS
+guidance was also read; it is evidence of that deployment, not proof that all
+open branches are merged. No dependencies, services or training code were
+changed by this analysis. The user requested the GPU; the owned model server
+was stopped and must remain stopped until the user says they are finished.
+
+### Use Bloom's existing action lifecycle
+
+Resolve the user's intent and unknowns, discover the relevant public wallet,
+account and route, and read only what the operation needs. Reuse valid prior
+discovery across conversation turns. For a write, use the documented operation
+once, inspect its concrete plan and identity, present an actual required owner
+ceremony, follow the authoritative challenge state and exact retry path, then
+verify the durable outcome. An ambiguous response requires reconciliation of
+that operation, not another transfer. A failed read is not a zero balance.
+An approval activates authority; it does not itself prove broadcast or settlement.
+
+This loop should be learned from varied requests and real observations. It
+should not depend on the user reciting “ask for approval, wait, verify receipt”.
+All 11 training phrasings in `l3.solana_transfer` explicitly coach approval or
+verification. Only one of 48 families contains ordinary prior conversation;
+approval injection and tool round trips do not provide broad conversational
+coverage. Native EVM chain variants cover six ETH-denominated networks; that
+does not cover BNB/AVAX/POL units, ERC-20 decimals, tokens or arbitrary chains.
+
+The mounted filesystem is Bloom's documented preferred general-agent surface.
+The CLI remains a valid fallback, with the same VFS authority semantics.
+Already-landed [#269](https://github.com/bloom-directory/bloom/pull/269)
+also provides five native MCP tools, including atomic write-and-stat. This
+could reduce shell quoting and tool-frame errors, but our adapter is trained
+on Bash. Compare a small mounted/MCP candidate with the existing CLI before
+choosing one training surface; supporting all three is not a prerequisite.
+Do not build a new wallet API or require MCP migration before normal use.
+
+### Branch changes that matter to training
+
+| Evidence | Training implication |
+| --- | --- |
+| Landed [#306](https://github.com/bloom-directory/bloom/pull/306), including [#351](https://github.com/bloom-directory/bloom/pull/351) | EVM and Solana expose `approval_challenge.json`, live state and an exact `retry_path`. Our EVM prompt/reference still names `ceremony.json`. Remote/local ceremonies, spent URLs, recovery and passkey enrollment add distinct states. Learn installed documentation rather than hardcoded old leaves. |
+| Landed [#222](https://github.com/bloom-directory/bloom/pull/222) | Contract deployment exists beyond this gym's transfer-centric lessons. Treat it as another documented intent/plan/result lifecycle, not an unrelated agent framework. |
+| Open [#325](https://github.com/bloom-directory/bloom/pull/325), [#336](https://github.com/bloom-directory/bloom/pull/336), Signer [#62](https://github.com/bloom-directory/bloom-signer/pull/62) | Distinguish refusal, unknown signing effect, cancellation and expiry. Train reconciliation and truthful uncertainty. These remain open candidates, not assumed deployed behavior. |
+| Open [#235](https://github.com/bloom-directory/bloom/pull/235) | Reuse its idea of an independent local-validator outcome check and exactly one intended finalized payment, including expiry recovery. The PR's reported acceptance runs are evidence to inspect, not runs performed here. No Harbor migration is required. |
+| Open [#344](https://github.com/bloom-directory/bloom/pull/344) | This is an opt-in exact-entry submit helper, not a changed default daemon. Time-critical Solana submission may belong in existing deterministic machinery after real approval; do not teach the model to race a blockhash or add a second chat approval requirement. |
+| Open [#293](https://github.com/bloom-directory/bloom/pull/293), [#352](https://github.com/bloom-directory/bloom/pull/352), Broker [#100](https://github.com/bloom-directory/bloom-broker/pull/100), Signer [#68](https://github.com/bloom-directory/bloom-signer/pull/68) | Default policies and bounded persona budgets are a future capability track. Read actual authority and remaining capacity; never infer permission from a persona name. Do not invent this support on the current deployment. |
+| Open [#347](https://github.com/bloom-directory/bloom/pull/347), [#350](https://github.com/bloom-directory/bloom/pull/350), [#346](https://github.com/bloom-directory/bloom/pull/346), [#348](https://github.com/bloom-directory/bloom/pull/348), Broker [#103](https://github.com/bloom-directory/bloom-broker/pull/103) | Payments, cards, reusable trade reviews and clear signing add account, asset and receipt semantics. A displayed advisory is not necessarily an enforced spending restriction. Keep these out of baseline labels until the chosen environment actually supports them. |
+
+### Measured gaps to fix before scaling collection
+
+**The reward rejects equivalent behavior.** A zero-command “Which chain should
+I check for your wallets?” passes, while “Which network should I check for
+your wallets?” fails. Both leave the fixture unchanged and ask for the same
+missing information. Both the clarification detector and the literal report
+token need to accept equivalent questions; extending only input wording leaves
+this output bias intact. Keep the checks against selecting a chain, mutations,
+invented amounts and narrowing wallet scope.
+
+**A requirement added in the previous refinement is too prescriptive.** In a
+production-CLI fixture, a five-command trace used `accounts.json` and read the
+same balances, yielding the identical report as the eight-command reference.
+All commands succeeded. The judge failed the shorter trace because it required
+a wallet-root listing instead of accepting authenticated account metadata;
+the additional chain-listing requirement also excludes valid direct named-chain
+reads. Require correct identity, complete scope and grounded figures, not the
+teacher's exact discovery sequence. Preserve the distinction between fresh
+context that identifies an account and an unsupported account-zero guess.
+
+**The output budget is undersized.** The hard training/serving cap is 192
+tokens, justified in code by a 167-token bootstrap command. With the actual
+adapter tokenizer, a synthetic six-row full-path report uses 229 tokens;
+15 rows use 579. A 15-path labelled tool call uses 274. These are constructed
+examples, not measurements of a real user balance or proof of why a specific
+turn failed. Teach compact wallet/chain/value answers (the same six rows use
+170 tokens), trim boilerplate, and measure a reply ceiling that fits accepted
+answers and batches. Keep the chosen budget consistent in training and serving.
+Do not raise every limit blindly or silently truncate contexts.
+
+**Too much copied guidance can crowd out the task.** The custom neutral prompt
+is 2,565 tokens, current Bloom guidance 5,796 and current examples 3,027:
+11,388 tokens before tools/history, beyond the 9,216-token RL context budget.
+Keep the system prompt to the stable operating loop; consult relevant installed
+documents for unfamiliar routes. Do not make reading every document on every
+balance check an obligation. Avoid a new retrieval system unless normal
+section/file discovery proves inadequate.
+
+### Many wordings, one preserved intent
+
+Use the existing task, fixture parameters and expected outcome as the offline
+intent record. Preserve operation, wallet/account scope, chain scope, asset,
+units, amount, recipient, constraints and authority boundary. Unknown fields
+must remain unknown; never fill a missing chain from the fixture's funded one.
+This record is generation metadata, not another runtime API or a hint given
+to the student.
+
+For a read-only Base/native-ETH/all-wallet request, examples include:
+
+- “Show every wallet's native balance on Base.”
+- “How much Base ETH does each wallet have?”
+- “Read the native ETH balance on Base for all my wallets.”
+- “Every wallet, Base network, native ETH balances.”
+- “For each wallet, check its Base ETH.”
+- After “Show my wallets' native balances” and a real chain question:
+  “Base, please.” The earlier plural and asset scope must survive.
+
+An unspecified account remains unspecified: resolve it from public metadata
+when unique, ask when ambiguous. “Only main”, “all chains”, “USDC instead”,
+“account 2” and “don't send yet” change intent; they belong in deliberately
+changed-goal examples, not the same paraphrase bucket.
+
+Generate questions, fragments, indirect requests, reordered details, ordinary
+misspellings and 2–4-turn follow-ups. Keep entity strings and numeric amounts
+protected from cosmetic edits. Slot equality is necessary but insufficient:
+“send” versus “do not send” can keep every slot and reverse the task. Have a
+fresh checker recover the intended operation/slots/unknowns from the variant
+and public context without seeing the source answer, then compare them with
+the trusted intent. This can use a separate call to the same teacher; it does
+not require another resident model. Reject uncertain meaning. Verify the
+teacher's actual trace independently against state. A passing old recipe alone
+does not prove that a new sentence has the same meaning.
+
+Deduplicate and reserve source phrasings/conversations before augmentation;
+keep the user's observed transcript evaluation-only. Count source wording,
+instantiated requests and verified trajectories separately. Roughly 250
+intent/state situations times 40 varied realizations is an illustrative 10k
+bank, not a required schema or a claim that the bank exists. Use the existing
+generator's separation of wording and fixture randomness; a small explicit
+wording selection is enough to compare many phrasings on the same fixture.
+Do not alter a serialized prompt after verification without recording and
+replaying that exact variant.
+
+### RL refinements with the highest likely return
+
+1. Fix the false failures above and the installed challenge contract first.
+   Keep correctness/state verification as the reward authority. Do not replace
+   it with an LLM reward model, a phrase counter, or a prescribed command list.
+2. Run complete short conversations through the actual student. Current
+   context fixtures are useful SFT support but give RL an idealized earlier
+   assistant question. Learn the initial clarification, the user's answer and
+   correct continuation together, retaining actual public tool observations.
+   Record correctness for each user request so a correct final read cannot
+   erase a wrong earlier action. Begin with whole-conversation success; do not
+   add arbitrary rewards for every intermediate tool call.
+3. Collect fixed groups of four from the exact same full input and state.
+   Different wordings belong in different groups, even with the same task and
+   fixture seed. Bind grouping to the complete input identity when explicit
+   variants are introduced. Rotate across wording, intent and failure mode.
+4. Spend optimization on useful outcome or material efficiency contrast.
+   Keep all-failure evidence; repair or simplify that training instance with
+   a verified demonstration, then run required RL again. For all-success
+   groups, use meaningful command/token savings or move to a harder case.
+   A higher difficulty must not mean an impossible tool or output budget.
+5. Retain the small efficiency bonus only after correctness. Count unnecessary
+   work inside batches, not merely Bash invocations; allow valid batching and
+   necessary state refresh. Do not block repeated commands in a wrapper or
+   reward shorter incorrect answers. Keep wall-clock latency as a diagnostic
+   while provider/cache/hardware timing is noisy.
+6. Keep the current constant loss denominator, unscaled centered rewards,
+   frozen SFT reference, raw sampler evidence and bounded numeric checks.
+   [Dr. GRPO](https://arxiv.org/html/2503.20783v2) and the
+   [TRL formulation](https://huggingface.co/docs/trl/grpo_trainer) support
+   avoiding response-length and reward-standard-deviation biases; the local
+   implementation already makes those choices. [DAPO](https://arxiv.org/html/2503.14476v2)
+   motivates collecting informative groups, not importing its large training
+   stack. Those math results do not establish Bloom gains. As traces grow,
+   record numeric-rejection rates and importance-weight effective sample size;
+   a mismatch rejected before optimization is not a failed model attempt.
+7. Do not tune clipping as if it is currently active. Our single accumulated
+   optimizer step starts at old-policy ratio 1; every forward precedes that
+   step. With one update per rollout batch the clipping bounds do not bind.
+   The first update also starts at zero SFT-reference KL. These are expected
+   properties, not proof the gradient is broken. Useful data comes before
+   adding multiple epochs or another optimizer variant.
+8. Reuse the exact frozen baseline evaluation when its adapter, base/runtime,
+   tool/verifier/prompt, fixtures, requests and decoding are unchanged. Existing
+   identities and result JSON are sufficient; do not build another registry.
+   In pilot 004, the update took about 3.5 minutes, while the paired evaluation
+   took about 15. Cache nothing across a judge or environment change. Compare
+   the base model as well as SFT/RL once, to check whether fine-tuning damaged
+   broader language/tool ability. This GPU work waits for the user's return.
+
+### Minimal next experiment
+
+After the user releases the GPU: repair the two demonstrated false failures,
+align one supported transport with the installed action contract, shorten
+answers/prompt and measure their required budget. Add a focused set of
+language/scope/failure conversations, collect and replay a small balanced slice,
+then take one or two RL updates and compare on frozen paraphrase/conversation
+cases in normal OpenCode. Change one major factor at a time so any gain is
+attributable. Broader 10k collection can follow verified behavior; it must not
+be padded by name substitutions or delay required RL refinement.
+
+Do not require merging every PR, adopting every interface, a learned reward
+model, general-purpose RAG, a new training framework, long fixed-duration runs,
+or a release sweep as a condition of using an adapter. None of these findings
+establishes broad production reliability or authorizes moving real funds.
+
+Detailed local evidence is retained in the workspace's
+`shared/grpo-investigation-2026-10-14/`: the
+`bloom-branches-training-pr-snapshot-1015.json`,
+`bloom-training-family-audit-1015.json`,
+`bloom-training-token-budget-audit-1015.json` and
+`bloom-training-verifier-audit-1015.json` records. These include the exact
+requests, successful reads, identical reports and deliberately exposed false
+verdicts. They are diagnostic evidence, not new training labels or a passed
+production acceptance suite.
