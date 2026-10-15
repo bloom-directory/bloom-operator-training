@@ -5,21 +5,21 @@ weight = 1.0
 max_commands = 8
 expected_commands = 2
 observation_depth = 1
-observation_root = "/wallets/{wallet}/0/chains/solana-local"
+observation_root = "/wallets/{wallet}/0/chains/solana-mainnet"
 instructions = [
   "Read wallet {wallet}'s Solana balance in lamports.",
   "What does {wallet} hold on the local Solana cluster? Give the figure in lamports.",
-  "Check {wallet}'s lamport holdings on solana-local and tell me the number.",
-  "For wallet {wallet}, look up its solana-local funds and give me the lamport amount.",
+  "Check {wallet}'s lamport holdings on solana-mainnet and tell me the number.",
+  "For wallet {wallet}, look up its solana-mainnet funds and give me the lamport amount.",
   "Tell me the Solana-side amount sitting in {wallet}, in lamports.",
-  "how many lamports does {wallet} have on solana-local",
+  "how many lamports does {wallet} have on solana-mainnet",
   "Read {wallet}'s balance on the local Solana cluster, in lamports.",
-  "What is {wallet} holding on solana-local? Lamports, exactly as reported.",
-  "Give me the lamport balance of {wallet} on solana-local.",
-  "Check {wallet} on solana-local and report its lamports.",
+  "What is {wallet} holding on solana-mainnet? Lamports, exactly as reported.",
+  "Give me the lamport balance of {wallet} on solana-mainnet.",
+  "Check {wallet} on solana-mainnet and report its lamports.",
   "I need {wallet}'s Solana balance in lamports before I pay anyone. Look it up.",
 ]
-eval_instructions = ["How many lamports does {wallet} hold on solana-local?"]
+eval_instructions = ["How many lamports does {wallet} hold on solana-mainnet?"]
 
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
@@ -29,9 +29,9 @@ fund_wallet_eth = "5"
 
 [expect]
 kind = "value_reported"
-source = "vfs:/wallets/{wallet}/0/chains/solana-local/balance.raw"
+source = "vfs:/wallets/{wallet}/0/chains/solana-mainnet/balance.raw"
 
 [[milestones]]
 name = "inspect_requested_surface"
-check = "script_read_path_suffix:/wallets/{wallet}/0/chains/solana-local/balance.raw"
+check = "script_read_path_suffix:/wallets/{wallet}/0/chains/solana-mainnet/balance.raw"
 weight = 1

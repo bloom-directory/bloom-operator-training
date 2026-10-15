@@ -800,7 +800,7 @@ mod tests {
             "wallets/new",
             "wallets/registrations/pending",
             "wallets/vault-9/0/chains/aa-testchain",
-            "wallets/vault-9/0/chains/solana-local",
+            "wallets/vault-9/0/chains/solana-mainnet",
             "chains/aa-testchain",
         ] {
             std::fs::create_dir_all(mount.join(p)).unwrap();
@@ -853,14 +853,14 @@ mod tests {
     fn status_text_uses_the_configured_chain_not_the_first_name() {
         let text = bloom_status_text(
             "0.3.2",
-            &["arbitrum".into(), "solana-local".into()],
-            "solana-local",
+            &["arbitrum".into(), "solana-mainnet".into()],
+            "solana-mainnet",
             None,
         );
-        assert!(text.contains("default_chain: solana-local\n"), "{text}");
+        assert!(text.contains("default_chain: solana-mainnet\n"), "{text}");
         assert!(text.contains("default_wallet: <none>\n"), "{text}");
         assert!(
-            text.contains("chains: [\"arbitrum\", \"solana-local\"]\n"),
+            text.contains("chains: [\"arbitrum\", \"solana-mainnet\"]\n"),
             "{text}"
         );
         assert!(!text.contains("home: /\n"), "{text}");

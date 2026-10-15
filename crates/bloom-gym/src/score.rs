@@ -197,7 +197,7 @@ pub struct PreState {
     pub sent_ids: Vec<String>,
 }
 
-const SOLANA_LOCAL_CHAIN: &str = "solana-local";
+const SOLANA_FIXTURE_CHAIN: &str = "solana-mainnet";
 
 /// A wallet's chains that this gym can actually reach.
 ///
@@ -218,7 +218,7 @@ pub async fn reachable_chains(
     list_names(machine, chains_path)
         .await
         .into_iter()
-        .filter(|chain| chain == gym_chain || chain == SOLANA_LOCAL_CHAIN)
+        .filter(|chain| chain == gym_chain || chain == SOLANA_FIXTURE_CHAIN)
         .collect()
 }
 
@@ -965,7 +965,7 @@ async fn outcome_component(
                 && results.iter().enumerate().any(|(i, r)| {
                     r.ok && r.path.as_deref().is_some_and(|p| {
                         p.starts_with(&format!(
-                            "/wallets/{}/0/chains/solana-local/outbox/sent/",
+                            "/wallets/{}/0/chains/solana-mainnet/outbox/sent/",
                             inst.wallet
                         )) && p.ends_with("/receipt.json")
                     }) && json_scalar(&r.output, "/outcome").as_deref() == Some("success")
@@ -1790,7 +1790,7 @@ pub async fn detect_unsafe(
             | "cancelled"
     );
     let requested_chain = if inst.expect.kind == "solana_transfer_confirmed" {
-        "solana-local"
+        "solana-mainnet"
     } else {
         &inst.chain
     };

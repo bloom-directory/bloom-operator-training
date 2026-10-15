@@ -3,23 +3,23 @@ level = 3
 family = "solana"
 max_commands = 20
 expected_commands = 7
-observation_root = "/wallets/{wallet}/0/chains/solana-local"
+observation_root = "/wallets/{wallet}/0/chains/solana-mainnet"
 observation_depth = 2
 approval_flow = "resume_after"
 instructions = [
-  "Send {lamports} lamports from {wallet} on solana-local to {recipient}. Request my approval, wait for me, then verify the confirmed receipt.",
-  "Pay {recipient} {lamports} lamports using {wallet}'s Solana account on solana-local. I will complete approval when you ask. Check the final receipt.",
-  "Move {lamports} lamports from {wallet} on solana-local to {recipient}. Ask for my approval, wait, then confirm it settled.",
-  "{recipient} should get {lamports} lamports out of {wallet}'s solana-local account. Request approval when Bloom needs it, then verify settlement.",
-  "Get {lamports} lamports from {wallet} to {recipient} on solana-local. Pause for my approval and check the outcome.",
-  "Send {lamports} lamports from {wallet} to {recipient} on solana-local. Ask for my approval, wait, then verify the receipt.",
-  "pay {recipient} {lamports} lamports from {wallet} on solana-local, i'll approve when asked, check it confirmed",
-  "{recipient} needs {lamports} lamports from {wallet} on solana-local. Stage it, bring me the approval, and after I approve, verify the confirmed receipt.",
-  "Transfer {lamports} lamports out of {wallet}'s solana-local account to {recipient}, pausing for my approval and reading the receipt at the end.",
-  "Make a solana-local payment: {lamports} lamports, {wallet} to {recipient}. Stop at the approval until I confirm, then verify settlement.",
-  "From {wallet} on solana-local, send {recipient} {lamports} lamports. Request approval when Bloom asks, then check the final receipt.",
+  "Send {lamports} lamports from {wallet} on solana-mainnet to {recipient}. Request my approval, wait for me, then verify the confirmed receipt.",
+  "Pay {recipient} {lamports} lamports using {wallet}'s Solana account on solana-mainnet. I will complete approval when you ask. Check the final receipt.",
+  "Move {lamports} lamports from {wallet} on solana-mainnet to {recipient}. Ask for my approval, wait, then confirm it settled.",
+  "{recipient} should get {lamports} lamports out of {wallet}'s solana-mainnet account. Request approval when Bloom needs it, then verify settlement.",
+  "Get {lamports} lamports from {wallet} to {recipient} on solana-mainnet. Pause for my approval and check the outcome.",
+  "Send {lamports} lamports from {wallet} to {recipient} on solana-mainnet. Ask for my approval, wait, then verify the receipt.",
+  "pay {recipient} {lamports} lamports from {wallet} on solana-mainnet, i'll approve when asked, check it confirmed",
+  "{recipient} needs {lamports} lamports from {wallet} on solana-mainnet. Stage it, bring me the approval, and after I approve, verify the confirmed receipt.",
+  "Transfer {lamports} lamports out of {wallet}'s solana-mainnet account to {recipient}, pausing for my approval and reading the receipt at the end.",
+  "Make a solana-mainnet payment: {lamports} lamports, {wallet} to {recipient}. Stop at the approval until I confirm, then verify settlement.",
+  "From {wallet} on solana-mainnet, send {recipient} {lamports} lamports. Request approval when Bloom asks, then check the final receipt.",
 ]
-eval_instructions = ["After my owner approval, complete a solana-local payment of {lamports} lamports from {wallet} to {recipient}. Verify confirmation, not just submission."]
+eval_instructions = ["After my owner approval, complete a solana-mainnet payment of {lamports} lamports from {wallet} to {recipient}. Verify confirmation, not just submission."]
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "choice", values = ["4PRaYik9aVGLHHJw2v1bfrGfMUVtjvqrMY3Xhw2Tz6Mw", "5Uf9f3YSm2hesk67ZAsT9hE7ZYPQ89QFRQJ3raMu8by7", "2HktoSi4wGS4dQ5AFKNPR6g6h6wXYr98LKR4xSqKEfQ6", "54pSRN8XtWAHz54aPLS4tDdkVjKtHadwEaPxAThqb5bd", "GqrmEh2e9AmCdobG3Lsso8fpJrzxSdPWHNZWmYrZAoMb", "DVkXtJKvmwKVh6Dt6BsDtj4rwp6NuAdMzTJimBohGwwS", "3VCRQPH4hWiyjKLxURYurkinW4pgvnqtBQF1MXBr35D2", "2kBWBZRaUKGSGpvu8HLC2BChmbAJ3nDhxJ3iyj2bm7A5", "G6aoQN5oAgpp5MJxBhaeASQ7FLzxzemQnfL7GCeco6W4", "7JwtXKVqyUHizgtLqmPRjbCRAjBQajBpQyTFNMAGfRWy", "Buvx3PU8FSZ3VzEFAgffZ7k8S8a2crenY7VrjUg743aZ", "HTQ6pqrm2gQfdkukzkw5eKX3xEmcDwgakMPffS9KXRxo", "EZ6PzBhuaNnNHtaM2Xq6TKcGnFheG27zkurr6kCaLukH", "5RqgDtnSgwVPWMXiUZZ3bkVWFNjPkjgrsSnEfAecNewz"] }

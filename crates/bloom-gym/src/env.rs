@@ -335,10 +335,12 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
 fn write_config(home_root: &Path, rpc_url: &str, chain: &str, solana_url: &str) -> Result<()> {
     let mut cfg = gym_config(rpc_url, chain)?;
     assert_local_only(solana_url)?;
+    // Keep the real home directory's name; only its transport is a fixture.
+    // The extra solana-local entry does not exist on the host.
     cfg.solana_chains.insert(
-        "solana-local".into(),
+        "solana-mainnet".into(),
         bloom_proto::SolanaSpec {
-            name: "solana-local".into(),
+            name: "solana-mainnet".into(),
             endpoints: vec![bloom_proto::EndpointSpec {
                 url: solana_url.into(),
                 weight: 100,
@@ -739,6 +741,32 @@ mod tests {
                 "written config names a remote endpoint: {line}"
             );
         }
+    }
+
+    #[test]
+    fn solana_fixture_keeps_the_production_name_and_loopback_transport() {
+        let dir = tempfile::tempdir().unwrap();
+        super::write_config(
+            dir.path(),
+            "http://127.0.0.1:9999",
+            "anvil",
+            "http://127.0.0.1:18899",
+        )
+        .unwrap();
+        let cfg = bloom_proto::Config::load(&dir.path().join("config.toml")).unwrap();
+        assert_eq!(
+            cfg.solana_chains
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["solana-mainnet"]
+        );
+        let spec = &cfg.solana_chains["solana-mainnet"];
+        assert_eq!(spec.endpoints[0].url, "http://127.0.0.1:18899");
+        assert_eq!(
+            spec.expected_genesis_base58.as_deref(),
+            Some(bs58::encode([7u8; 32]).into_string().as_str())
+        );
     }
 
     #[test]

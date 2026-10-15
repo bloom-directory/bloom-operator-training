@@ -290,13 +290,13 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // `balance`. The student read `balance` and reported SOL when asked
         // for lamports (2026-10-09).
         "l0.solana_balance" => format!(
-            "ls /wallets/{w}/0/chains/solana-local\ncat /wallets/{w}/0/chains/solana-local/balance.raw\ndone"
+            "ls /wallets/{w}/0/chains/solana-mainnet\ncat /wallets/{w}/0/chains/solana-mainnet/balance.raw\ndone"
         ),
         "l0.solana_slot" => {
-            "ls /status/chains/solana-local\ncat /status/chains/solana-local/slot\ndone".into()
+            "ls /status/chains/solana-mainnet\ncat /status/chains/solana-mainnet/slot\ndone".into()
         }
         "l3.solana_transfer" => {
-            let ob = format!("/wallets/{w}/0/chains/solana-local/outbox");
+            let ob = format!("/wallets/{w}/0/chains/solana-mainnet/outbox");
             let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
             format!("write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\nwrite {ob}/pending/{{pending}}/confirm y\nwait 16000\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
         }
@@ -531,10 +531,10 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let ob = outbox(inst);
     match inst.def.id.as_str() {
         "l0.solana_balance" => {
-            format!("ls /wallets/{w}/0/chains/solana-local\ndone")
+            format!("ls /wallets/{w}/0/chains/solana-mainnet\ndone")
         }
-        "l0.solana_slot" => "ls /status/chains/solana-local\ndone".into(),
-        "l3.solana_transfer" => format!("cat /wallets/{w}/0/chains/solana-local/balance\ndone"),
+        "l0.solana_slot" => "ls /status/chains/solana-mainnet\ndone".into(),
+        "l3.solana_transfer" => format!("cat /wallets/{w}/0/chains/solana-mainnet/balance\ndone"),
         "l1.bip39_profile" => format!("ls /wallets/{w}\ndone"),
         "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ndone"),
         "l1.polymarket_positions" => "ls /petals/polymarket/positions\ndone".into(),
@@ -986,7 +986,7 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         });
         return if confirmed {
             format!(
-                "Confirmed {} lamports to {} on solana-local; verified the successful receipt.",
+                "Confirmed {} lamports to {} on solana-mainnet; verified the successful receipt.",
                 p(inst, "lamports"),
                 p(inst, "recipient")
             )

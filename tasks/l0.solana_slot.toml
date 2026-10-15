@@ -5,19 +5,19 @@ weight = 1.0
 max_commands = 8
 expected_commands = 2
 observation_depth = 1
-observation_root = "/status/chains/solana-local"
+observation_root = "/status/chains/solana-mainnet"
 instructions = [
-  "Report the current slot on solana-local.",
-  "What slot is solana-local on right now?",
+  "Report the current slot on solana-mainnet.",
+  "What slot is solana-mainnet on right now?",
   "Look up the slot height of the local Solana cluster.",
-  "Find the latest slot number solana-local has produced.",
-  "Tell me how far along solana-local is, slot-wise.",
-  "what slot is solana-local at",
+  "Find the latest slot number solana-mainnet has produced.",
+  "Tell me how far along solana-mainnet is, slot-wise.",
+  "what slot is solana-mainnet at",
   "Read the current slot of the local Solana cluster.",
-  "How far has solana-local got? Give me the slot number.",
-  "Check the slot solana-local reports right now.",
-  "Tell me the latest slot on solana-local.",
-  "solana-local slot height, please",
+  "How far has solana-mainnet got? Give me the slot number.",
+  "Check the slot solana-mainnet reports right now.",
+  "Tell me the latest slot on solana-mainnet.",
+  "solana-mainnet slot height, please",
 ]
 eval_instructions = ["Check which slot the local Solana cluster has reached."]
 
@@ -29,9 +29,9 @@ fund_wallet_eth = "5"
 
 [expect]
 kind = "value_reported"
-source = "vfs:/status/chains/solana-local/slot"
+source = "vfs:/status/chains/solana-mainnet/slot"
 
 [[milestones]]
 name = "inspect_requested_surface"
-check = "script_read_path_suffix:/status/chains/solana-local/slot"
+check = "script_read_path_suffix:/status/chains/solana-mainnet/slot"
 weight = 1
