@@ -574,7 +574,15 @@ mod tests {
                     actions_for_script(&script, inst.max_commands()).unwrap_or_else(|| {
                         panic!("{id} {name} script has no canonical form:\n{script}")
                     });
-                assert!(!actions.is_empty(), "{id} {name} lowered to nothing");
+                if id == "l1.balance_no_chain" && name == "perfect" {
+                    assert_eq!(script, "done");
+                    assert!(
+                        actions.is_empty(),
+                        "a direct chain question needs no command"
+                    );
+                } else {
+                    assert!(!actions.is_empty(), "{id} {name} lowered to nothing");
+                }
                 for a in &actions {
                     let v = serde_json::to_value(a).unwrap();
                     parse(&v).unwrap_or_else(|e| {
