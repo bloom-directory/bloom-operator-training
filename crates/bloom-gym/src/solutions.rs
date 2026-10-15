@@ -383,6 +383,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" => {
             let mut lines = vec!["wallet list".to_string()];
             for (wallet, chains) in &_ctx.wallet_chains {
+                if !inst.expect.balance_chains.is_empty() {
+                    lines.push(format!("ls /wallets/{wallet}"));
+                }
                 lines.push(format!("ls /wallets/{wallet}/0/chains"));
                 for chain in chains {
                     if !inst.balance_chains().contains(chain) {

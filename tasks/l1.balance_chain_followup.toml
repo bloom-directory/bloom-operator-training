@@ -2,8 +2,8 @@ id = "l1.balance_chain_followup"
 level = 1
 family = "read"
 weight = 1.0
-max_commands = 10
-expected_commands = 7
+max_commands = 13
+expected_commands = 10
 observation_depth = 1
 observation_root = "/wallets"
 # No earlier tool outputs are invented. The previous question establishes

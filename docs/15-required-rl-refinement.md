@@ -174,6 +174,9 @@ and chain question as masked conversation context, then supplies a short reply
 such as “Base please”. Its verified answer must retain every wallet and must
 not read another chain. Earlier context is never a training label or a replayed
 tool action. Replay binds the whole conversation, not just its first two turns.
+The scoped references discover numbered accounts before using account 0;
+these fixtures contain one allocated account per wallet. They do not certify
+a sweep across multiple allocated accounts.
 The OpenCode gate sends earlier user turns to the actual model in one session;
 it does not inject the expected earlier assistant question as a model result.
 The verifier also rejects raw tool-call tags in final prose.

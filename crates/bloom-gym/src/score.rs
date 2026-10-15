@@ -1440,6 +1440,18 @@ async fn outcome_component(
             let said = normalise(final_response);
             let mut expected = Vec::new();
             for wallet in machine.fixture.wallet_names() {
+                let wallet_path = format!("/wallets/{wallet}");
+                if !inst.expect.balance_chains.is_empty()
+                    && !results.iter().any(|r| {
+                        r.ok && r.verb.as_deref() == Some("ls")
+                            && r.path.as_deref() == Some(wallet_path.as_str())
+                    })
+                {
+                    notes.push(format!(
+                        "numbered accounts were not discovered for wallet {wallet}"
+                    ));
+                    return 0.0;
+                }
                 let chains_path = format!("/wallets/{wallet}/0/chains");
                 let listed_chains = results.iter().any(|r| {
                     r.ok && r.verb.as_deref() == Some("ls")
