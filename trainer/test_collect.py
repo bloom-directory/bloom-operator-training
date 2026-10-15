@@ -146,6 +146,25 @@ class CorrectionAdmissionRules(unittest.TestCase):
         messages = [call(listing), result(), call(stage), result(), teacher_call(listing), result()]
         self.assertFalse(teacher_repeats_successful_student_call(messages))
 
+    def test_quiet_and_quoted_wallet_list_cannot_hide_a_repeated_read(self):
+        from trajectory import teacher_repeats_successful_student_call
+        for quiet in ["-q", "--quiet"]:
+            student = f"bloom {quiet} wallet list"
+            teacher = "bloom wallet 'list'"
+            messages = [call(student), result(), teacher_call(teacher), result()]
+            self.assertTrue(teacher_repeats_successful_student_call(messages))
+            self.assertEqual(messages[0]["tool_call"]["arguments"]["command"], student)
+            self.assertEqual(_successful_commands_since_state_change(messages[:2]), {"bloom wallet list"})
+
+    def test_shell_expansion_and_operators_keep_their_meaning(self):
+        from trajectory import canonical_bloom_command, teacher_repeats_successful_student_call
+        for command in ["bloom wallet 'list' | cat", 'bloom wallet "$operation"',
+                        "bloom wallet 'list'; touch /tmp/x"]:
+            self.assertEqual(canonical_bloom_command(command), command)
+        messages = [call("bloom vfs cat '$path'"), result(),
+                    teacher_call('bloom vfs cat "$path"'), result()]
+        self.assertFalse(teacher_repeats_successful_student_call(messages))
+
     def test_a_denied_write_keeps_earlier_reads_current(self):
         plan = "bloom vfs cat /wallets/a/0/chains/anvil/outbox/pending/1/plan.md"
         cancel = "bloom vfs write /wallets/a/0/chains/anvil/outbox/pending/1/cancel --data y"

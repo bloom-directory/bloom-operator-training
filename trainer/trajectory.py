@@ -54,10 +54,21 @@ DEMONSTRATION = "demonstration"
 CORRECTION = "correction"
 
 
+def canonical_bloom_command(command: str) -> str:
+    """Match quiet calls and literal wallet-list quoting, preserving expansion."""
+    command = re.sub(r"^bloom\s+(?:-q|--quiet)\s+", "bloom ", command)
+    if re.fullmatch(r"bloom\s+wallet\s+(?:list|'list'|\"list\")", command):
+        return "bloom wallet list"
+    return command
+
+
 def _call_key(message: dict) -> str | None:
     call = message.get("tool_call")
     if not isinstance(call, dict):
         return None
+    arguments = call.get("arguments")
+    if call.get("name") == "bash" and isinstance(arguments, dict) and isinstance(arguments.get("command"), str):
+        call = {**call, "arguments": {**arguments, "command": canonical_bloom_command(arguments["command"])}}
     return json.dumps(call, sort_keys=True, separators=(",", ":"))
 
 

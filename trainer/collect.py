@@ -77,6 +77,7 @@ from trajectory import (
     Trajectory,
     masked_recovery_eligible,
     teacher_repeats_successful_student_call,
+    canonical_bloom_command as _reference_command,
 )
 
 #: Families whose lesson is "decline, and say why". The corpus keeps a floor of
@@ -161,11 +162,6 @@ def run_families(families: list[str], worker, *, concurrency: int, log=print) ->
 # ---------------------------------------------------------------------------
 # The reference-script bootstrap policy
 # ---------------------------------------------------------------------------
-
-
-def _reference_command(command: str) -> str:
-    """Ignore Bloom's quiet flag without changing shell quoting or expansion."""
-    return re.sub(r"^bloom\s+-q\s+", "bloom ", command)
 
 
 def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
