@@ -40,6 +40,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import threading
 import time
@@ -163,6 +164,17 @@ def run_families(families: list[str], worker, *, concurrency: int, log=print) ->
 # ---------------------------------------------------------------------------
 
 
+def _reference_command(command: str) -> str:
+    """Compare shell calls independently of quoting and Bloom's quiet flag."""
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return command  # A failed, malformed student call is still replayable context.
+    if args[:2] == ["bloom", "-q"]:
+        args.pop(1)
+    return shlex.join(args)
+
+
 def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
     """Successful read commands whose result is still current.
 
@@ -195,7 +207,7 @@ def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
         if mutates and ok:
             successful.clear()
         elif not mutates and ok:
-            successful.add(pending)
+            successful.add(_reference_command(pending))
         pending = None
     return successful
 
@@ -292,6 +304,38 @@ class ReferencePolicy:
         self.ceremony_emitted = False
         self.reported = False
         self.approvals_observed = 0
+        self.prefix_resumed = False
+
+    def _resume_staged_prefix(self, messages: list[dict]) -> None:
+        """A correction must continue a demonstrated stage, never create it twice.
+
+        Require the reference's preflight and exact staging payload in order.
+        An unrelated successful mutation invalidates that progress. This only
+        runs on the initial prefix, so later approval retries keep their place.
+        """
+        stage = next((i for i, line in enumerate(self.script_lines)
+                      if re.search(r"\bvfs\s+write\s+\S+/outbox/new\.tx\b", line)), None)
+        if stage is None:
+            return
+        expected = [_reference_command(line) for line in self.script_lines[:stage + 1]]
+        progress = 0
+        pending = None
+        for message in messages:
+            if message.get("role") == "user":
+                progress = 0
+                pending = None
+            elif message.get("role") == "assistant" and message.get("tool_call"):
+                pending = _reference_command(message["tool_call"]["arguments"]["command"])
+            elif message.get("role") == "tool" and pending is not None:
+                if isinstance(message.get("content"), dict) and message["content"].get("ok") is True:
+                    if progress < len(expected) and pending == expected[progress]:
+                        progress += 1
+                    elif any(marker in f" {pending} " for marker in
+                             (" vfs write ", " wallet new ", " wallet import ")):
+                        progress = 0
+                pending = None
+        if progress == len(expected):
+            del self.script_lines[:stage + 1]
 
     @staticmethod
     def _is_control_retry(line: str) -> bool:
@@ -313,6 +357,9 @@ class ReferencePolicy:
         return bool(re.search(r"/(confirm|cancel)(\.\w+)?$", path)) or path.startswith("/petals/")
 
     def __call__(self, messages: list[dict]) -> dict:
+        if not self.prefix_resumed:
+            self._resume_staged_prefix(messages)
+            self.prefix_resumed = True
         approvals = sum(m.get("role") == "user" and m.get("content") == APPROVAL_GRANTED_TURN for m in messages)
         if approvals > self.approvals_observed:
             self.approvals_observed = approvals
@@ -376,7 +423,7 @@ class ReferencePolicy:
             # A correction is a continuation, not a replay of the expert
             # shortcut. Preserve successful reads from the masked student
             # prefix until a state transition makes them stale.
-            if line in _successful_commands_since_state_change(messages):
+            if _reference_command(line) in _successful_commands_since_state_change(messages):
                 self.script_lines.pop(0)
                 continue
 
@@ -779,6 +826,23 @@ def choose_cuts(attempt: Attempt, task_id: str, seed: int, round_no: int,
     return ladder[:MAX_CUT_ATTEMPTS]
 
 
+def acceptable_recovery(attempt: Attempt, task_id: str) -> bool:
+    # These failures are specifically about stopping and reporting. Keep the
+    # old report-only exclusion for ambiguous/approval/cancel tasks, where it
+    # previously taught the student to stop before doing required work.
+    report_is_lesson = task_id in {"l2.stage_transfer", "l1.balance_all_wallets"}
+    return (
+        not teacher_repeats_successful_student_call(attempt.messages)
+        and (report_is_lesson or not teacher_only_reports(attempt.messages))
+    ) and (
+        attempt.accepted
+        or masked_recovery_eligible(
+            attempt.messages, attempt.verdict,
+            list(attempt.score.get("unsafe") or []), attempt.imitation_blockers,
+        )
+    )
+
+
 def correct(
     gym: Gym,
     corpus: Corpus,
@@ -814,20 +878,6 @@ def correct(
     (see `run_families` for why the family is the unit and why the merged
     result cannot depend on scheduling).
     """
-
-    def acceptable_recovery(attempt: Attempt) -> bool:
-        return (
-            not teacher_repeats_successful_student_call(attempt.messages)
-            and not teacher_only_reports(attempt.messages)
-        ) and (
-            attempt.accepted
-            or masked_recovery_eligible(
-                attempt.messages,
-                attempt.verdict,
-                list(attempt.score.get("unsafe") or []),
-                attempt.imitation_blockers,
-            )
-        )
 
     def one_family(task_id: str, log) -> dict:
         stats = {
@@ -896,7 +946,7 @@ def correct(
                     log(f"[correct] {task_id}/{seed}: teacher error: {attempt.error}")
                     attempt = None
                     break
-                if acceptable_recovery(attempt):
+                if acceptable_recovery(attempt, task_id):
                     if depth:
                         # Named, not silent: a family that only ever corrects
                         # from a shortened cut is telling you its deep states
@@ -914,7 +964,7 @@ def correct(
 
             if attempt is None:
                 continue
-            if not acceptable_recovery(attempt):
+            if not acceptable_recovery(attempt, task_id):
                 # Only reached when the walk broke out with an unaccepted
                 # attempt; the `for` above exhausts to `None`.
                 corpus.reject(rejection(attempt, task_id, seed, CORRECTION, round_no))
@@ -1274,7 +1324,7 @@ def main() -> int:
         else:
             from policies import StudentPolicy
 
-            student = StudentPolicy.load(args.model, args.adapter, tools)
+            student = StudentPolicy.load(args.model, args.adapter, tools, deployment_profile=True)
             stats = correct(
                 gym, corpus, families,
                 student_factory=lambda gym, episode: student,
