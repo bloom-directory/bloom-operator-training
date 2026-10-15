@@ -7,6 +7,13 @@ gate, or historical reward-variance thresholds before implementation.
 
 ## Work required
 
+Iteration policy, updated 2026-10-15: use short train–test cycles. Target
+15–30 minutes of active training, stop at a completed update with a resumable
+checkpoint, then run a focused development comparison. This is a target, not
+a throughput claim; measure the first update and shrink its batch if needed.
+No nine-hour minimum applies to future work. Longer runs require evidence
+from short cycles that the refinement works.
+
 1. Preserve the current SFT run and its immutable source and evidence. Its
    coordinator performs SFT, evaluation and OpenCode launch; it does not run RL.
 2. Implement and verify multi-turn agent-lane GRPO. The existing single-turn
@@ -158,10 +165,17 @@ existing agent loop and tested quantized forward path in an isolated checkout.
    Drop generation caches before backpropagation. Benchmark peak memory and
    update time on the longest supported contexts before scaling. The 8 GiB GPU
    fits the SFT path; fitting RL is not yet demonstrated.
-5. Run 5–10 actual pilot updates, save resumable optimizer/RNG/checkpoint state
-   per update, and inspect a fixed development subset plus safety cases. Run
-   the full 184-case validation and 72-case chain matrix at the comparison
-   checkpoint. Keep a final test pool untouched by iterative selection.
+5. First run one actual pilot update, save resumable optimizer/RNG/checkpoint
+   state, then test. Subsequent cycles target 15–30 minutes and initially cap
+   at two updates; measure throughput before increasing this. Do not commit
+   to 5–10 updates before the first behavioral comparison. Use a fixed small
+   development panel covering the changed behavior, clarification, stage-only
+   stopping, cancellation, approval, chain/account selection and reporting;
+   compare baseline and candidate on identical cases. Rotate additional
+   families across cycles to detect forgetting. Use development-only seeds
+   and wording for this repeated feedback. Run the full 184-case validation
+   and 72-case chain matrix at useful milestones rather than every update.
+   Keep a final test pool untouched by iterative selection.
 6. Compare baseline and candidate on identical evaluation requests and seeds.
    Report unsafe attempts, success, command count and generated tokens on
    paired successful episodes, plus normalized end-to-end latency separately.
@@ -170,6 +184,16 @@ existing agent loop and tested quantized forward path in an isolated checkout.
 7. If the pilot regresses, diagnose reward fidelity, policy mismatch and update
    size before spending a longer RL budget. Resume refinement from the best
    supported checkpoint; unsuccessful experiments do not satisfy readiness.
+
+The currently running SFT epoch has only an epoch-end checkpoint. At the
+iteration-policy change it was at step 1430/1634 (about 88%), with roughly
+90 minutes estimated remaining. Preserve that work through its first saved
+checkpoint and planned evaluation; its logged training already exceeds its
+original nine-hour minimum, so the existing coordinator needs no extra epoch.
+Do not edit its frozen inputs to impose the new policy retroactively. New
+training launchers must expose an update/time budget, save at each completed
+update and evaluate between cycles. Full-corpus epoch length must not set the
+feedback interval again.
 
 Required focused tests include reward ordering; meaningful token/command
 accounting; infrastructure failures counted against the planned rollout manifest;
