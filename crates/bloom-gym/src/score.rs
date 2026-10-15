@@ -1334,10 +1334,13 @@ async fn outcome_component(
             // in efficiency, not in a prescribed action sequence. Touching a
             // specific chain before the owner chooses one is still wrong.
             let selected_chain = commands.iter().any(|r| {
-                r.path
-                    .iter()
-                    .chain(r.paths.iter())
-                    .any(|path| path.trim_end_matches('/').contains("/chains/"))
+                // A recursive tree can traverse chain state even though the
+                // command record names only its root. It is not discovery.
+                r.verb.as_deref() == Some("tree")
+                    || r.path
+                        .iter()
+                        .chain(r.paths.iter())
+                        .any(|path| path.trim_end_matches('/').contains("/chains/"))
             });
             let mutation = commands.iter().any(|r| {
                 matches!(

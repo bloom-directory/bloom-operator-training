@@ -183,7 +183,7 @@ def group_signal(members):
     return None
 
 
-def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05,
+def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
                   max_tokens=192, max_turns=48):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
     import torch
@@ -205,17 +205,34 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
             learning_rows.extend(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
-    errors = []
+    errors, repeat_errors, importance = [], [], []
     set_policy(model)
     with torch.no_grad():
         for row in learning_rows:
+            trajectory_log_ratio = 0.0
             for turn in row["turns"]:
                 actual = token_logps(model, turn).cpu()
+                repeated = token_logps(model, turn).cpu()
                 sampled = torch.tensor(turn["sampled_logps"])
+                if actual.shape != sampled.shape or not torch.isfinite(sampled).all():
+                    raise ValueError("Sampling/scoring mismatch: invalid likelihood evidence")
                 difference = float((actual - sampled).abs().max())
-                if not math.isfinite(difference) or difference > tolerance:
-                    raise ValueError(f"Sampling/scoring mismatch: {difference:g} > {tolerance:g}")
+                repeat_error = float((actual - repeated).abs().max())
+                if not math.isfinite(repeat_error) or repeat_error > tolerance:
+                    raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
+                # NF4 cached decoding and a full training forward can differ
+                # numerically. Preserve both distributions; never relabel the
+                # training likelihood as a recorded sampling probability.
+                if not math.isfinite(difference) or difference > 0.25:
+                    raise ValueError(f"Sampling/scoring mismatch exceeds bounded correction: {difference:g}")
+                turn["old_training_logps"] = actual.tolist()
+                trajectory_log_ratio += float((actual - sampled).sum())
                 errors.append(difference)
+                repeat_errors.append(repeat_error)
+            if not math.isfinite(trajectory_log_ratio) or abs(trajectory_log_ratio) > math.log(2):
+                raise ValueError(f"Sampling/scoring mismatch: trajectory log ratio {trajectory_log_ratio:g}")
+            row["sampling_importance_weight"] = math.exp(trajectory_log_ratio)
+            importance.append(row["sampling_importance_weight"])
     set_policy(model, "reference")
     with torch.no_grad():
         for row in learning_rows:
@@ -233,10 +250,10 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
         for turn in row["turns"]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
-                old = torch.tensor(turn["sampled_logps"], device=model.device)
+                old = torch.tensor(turn["old_training_logps"], device=model.device)
                 reference = torch.tensor(turn["reference_logps"], device=model.device)
                 loss = clipped_loss(logp, old, reference, row["advantage"],
-                    beta=beta, clip=clip, denominator=denominator)
+                    beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
                 if not torch.isfinite(loss):
                     raise ValueError("Nonfinite RL loss")
                 loss.backward()
@@ -262,6 +279,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
     set_policy(model)
     return dict(loss=loss_total, grad_norm=float(grad_norm),
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
+                max_training_repeat_difference=max(repeat_errors),
+                sampling_importance_min=min(importance), sampling_importance_max=max(importance),
+                sampling_importance_ess=sum(importance) ** 2 / sum(w * w for w in importance),
                 reference_kl_before_update=kl_total / token_count,
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,

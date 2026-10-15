@@ -211,8 +211,8 @@ harness-written refusal message.
 
 Disable dropout for sampling and likelihood comparisons. Begin with full-support
 sampling at temperature 1, top_p 1 and top_k 0, explicitly overriding inherited
-generation defaults. Verify recomputed old-policy log-probabilities match the
-recorded sampling policy. EOS and truncation must be explicit; do not silently
+generation defaults. Retain both the recorded sampling likelihoods and the
+recomputed old training likelihoods. EOS and truncation must be explicit; do not silently
 turn a truncated frame into a complete action. Mask tool results, system/user
 text and simulated human approval turns out of the policy loss.
 
@@ -294,6 +294,26 @@ assistant-only gradients; positive/negative advantage direction; clipping;
 zero-variance stability; frozen reference weights; and resume equivalence.
 At policy=old policy, the likelihood ratio is one, but the policy gradient need
 not be zero. Do not copy the older DPO plan's erroneous zero-gradient test.
+
+### Measured sampling/training numeric drift
+
+The second pilot stopped before updating when a token's sampling/training
+log-probabilities differed by 0.101. Diagnostic repeats of the full training
+forward were bit-identical, while generation/full-forward trajectory ratios
+were 0.94–1.23 across the eight attempts. This is a measured numeric mismatch,
+not a reason to overwrite the recorded sampler likelihoods.
+
+The trainer now uses old *training* likelihoods in the clipped policy ratio,
+and explicitly weights each trajectory by the product of old-training/sampler
+probability ratios over assistant tokens. It rejects nonrepeatable training
+scores (>1e-5), token drift >0.25, nonfinite data, and trajectory weights outside
+[0.5, 2]. All original sampler likelihoods remain in the evidence. No outlier
+trajectory is silently dropped. Metrics include both distributions' difference,
+weight range and effective sample size. CPU tests check correction direction,
+repeat failures and accumulation of small errors beyond the trajectory bound.
+See the official [TRL explanation of training/inference mismatch and sequence
+importance sampling](https://huggingface.co/docs/trl/grpo_trainer#dealing-with-the-training-inference-mismatch).
+These bounds describe the controlled pilot, not a guarantee for other runtimes.
 
 ### Sources and limits
 

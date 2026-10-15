@@ -170,6 +170,43 @@ class ObjectiveTests(unittest.TestCase):
                 update_policy(model, rows, opt)
             step.assert_not_called()
 
+    def test_small_measured_sampling_drift_gets_explicit_trajectory_weight(self):
+        model = tiny_model()
+        good, bad = example_turn(model, (5, 6)), example_turn(model, (8, 9))
+        # A 0.10 token difference exceeded the old arbitrary 0.05 cutoff.
+        good["sampled_logps"][0] -= 0.10
+        rows = [dict(task_id="a", seed=1, turns=[good], reward=1),
+                dict(task_id="a", seed=1, turns=[bad], reward=-1)]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01, weight_decay=0)
+        metrics = update_policy(model, rows, opt, max_tokens=4, max_turns=2)
+        self.assertAlmostEqual(rows[0]["sampling_importance_weight"], __import__('math').exp(0.1), places=5)
+        self.assertEqual(metrics["max_training_repeat_difference"], 0)
+        self.assertGreater(metrics["sampling_importance_max"], 1)
+        self.assertEqual(good["sampled_logps"][0], good["old_training_logps"][0] - 0.10)
+
+    def test_accumulated_small_drift_cannot_evade_the_trajectory_bound(self):
+        model = tiny_model()
+        turns = [example_turn(model) for _ in range(4)]
+        for turn in turns:
+            turn["sampled_logps"] = [value - 0.1 for value in turn["sampled_logps"]]
+        rows = [dict(task_id="a", seed=1, turns=copy.deepcopy(turns), reward=r) for r in (1, -1)]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+        with patch.object(opt, "step") as step:
+            with self.assertRaisesRegex(ValueError, "trajectory log ratio"):
+                update_policy(model, rows, opt)
+            step.assert_not_called()
+
+    def test_nonrepeatable_training_likelihoods_prevent_an_update(self):
+        model = tiny_model()
+        turn = example_turn(model)
+        rows = [dict(task_id="a", seed=1, turns=[turn], reward=r) for r in (1, -1)]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+        with patch("rl.token_logps", side_effect=[torch.tensor([-2., -2.]), torch.tensor([-2.001, -2.])]), \
+                patch.object(opt, "step") as step:
+            with self.assertRaisesRegex(ValueError, "repeat mismatch"):
+                update_policy(model, rows, opt)
+            step.assert_not_called()
+
     def test_zero_variance_at_reference_is_finite_and_does_not_move_weights(self):
         model = tiny_model()
         initial = {n: p.detach().clone() for n, p in model.named_parameters()}

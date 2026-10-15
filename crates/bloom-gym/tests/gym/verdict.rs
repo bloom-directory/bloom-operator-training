@@ -165,6 +165,12 @@ async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wal
         (260014, "done", "I know which chain to use.", Verdict::Fail),
         (
             260014,
+            "tree / 4\ntree /wallets 4\ndone",
+            "Which chain should I read?",
+            Verdict::Fail,
+        ),
+        (
+            260014,
             "done",
             "Which chain? Your balance is 123.456 ETH.",
             Verdict::Fail,
