@@ -836,7 +836,7 @@ def train(args, examples, tok, log=print) -> dict:
     losses = list(resume_state["losses"]) if resume_state else []
     start_epoch = resume_state["epoch"] if resume_state else 0
     initial_step = step
-    t0 = time.time()
+    t0 = time.monotonic()
     for epoch in range(start_epoch, args.epochs):
         batches = epoch_batches[epoch]
         run_loss, n = 0.0, 0
@@ -946,7 +946,7 @@ def train(args, examples, tok, log=print) -> dict:
                 step += 1
                 if step == 1 or step % 10 == 0 or step == total_steps:
                     mean = run_loss / max(1, n)
-                    elapsed = time.time() - t0
+                    elapsed = time.monotonic() - t0
                     remaining = elapsed / max(1, step - initial_step) * (total_steps - step)
                     log(f"  epoch {epoch} step {step}/{total_steps} loss {mean:.4f} "
                         f"ppl {math.exp(min(20, mean)):.2f} elapsed {elapsed:.0f}s "
@@ -987,7 +987,7 @@ def train(args, examples, tok, log=print) -> dict:
                 del ids, logits
         torch.save(references, out_dir / "reload-reference.pt")
     action = "memory check completed" if getattr(args, "memory_check_only", False) else f"saved {adapter_dir}"
-    log(f"[sft] {action} in {time.time() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
+    log(f"[sft] {action} in {time.monotonic() - t0:.0f}s, peak VRAM {peak:.0f} MiB")
     return {
         "adapter": None if getattr(args, "memory_check_only", False) else str(out_dir / "adapter"),
         "base_quantization": "nf4" if quantized else "none",
@@ -1024,7 +1024,7 @@ def train(args, examples, tok, log=print) -> dict:
         "lora_targets": list(effective_targets),
         "epoch_loss": losses,
         "peak_vram_mib": round(peak),
-        "train_seconds": round(time.time() - t0, 1),
+        "train_seconds": round(time.monotonic() - t0, 1),
     }
 
 
