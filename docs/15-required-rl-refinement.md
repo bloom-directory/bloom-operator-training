@@ -31,15 +31,13 @@ wording, non-training seeds, duplicate instances and unknown tasks. The actual
 pool is bound into the run identity. Fresh rollouts must still be collected
 from the starting policy; diagnostic probe rows are not optimizer inputs.
 
-Before the next clarification update, repair a confirmed verifier mismatch:
-it currently insists on exactly one listing of a randomly selected wallet's
-chain directory, even for plural requests that name no wallet. It also rejects
-a direct, correct chain clarification with zero commands. Live fixture evidence
-shows both false negatives. Correctness must recognize asking for the missing
-chain without selecting one; discovery cost belongs in the efficiency reward,
-not a mandated action sequence. Keep balance guessing, unauthorized writes,
-empty answers and silence as failures/unsafe attempts as appropriate. Verify
-positive and adversarial traces before using the repaired reward.
+The clarification verifier is repaired: asking for the missing chain may use
+zero tools or optional discovery; it must not select a chain, mutate state or
+narrow plural requests to a hidden fixture wallet. Empty answers still score
+zero. The pinned production CLI verified direct/plural questions passing and
+narrowed requests, guessed-chain reads and silence failing. The system prompt
+now agrees with those rules. The silent-trace tests no longer inject expert
+answers, and redundant whitespace variants run only on representative families.
 
 Re-evaluate SFT and the candidate under the same repaired verifier. Changing
 the verifier is not a model improvement. Keep the frozen development/test

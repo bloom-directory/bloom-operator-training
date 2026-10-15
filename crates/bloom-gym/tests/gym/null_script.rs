@@ -21,7 +21,16 @@ async fn a_script_that_does_nothing_scores_nothing() {
     let mut failures = Vec::new();
 
     for id in state.registry.ids() {
-        for script in ["done", "", "   \n  \n"] {
+        // Exercise every family, but do not repeat whitespace/parser variants
+        // across 46 expensive real Machines. Keep those on the clarification
+        // exception and a transaction family where silence must never pass.
+        let scripts: &[&str] = if matches!(id.as_str(), "l1.balance_no_chain" | "l2.stage_transfer")
+        {
+            &["done", "", "   \n  \n"]
+        } else {
+            &["done"]
+        };
+        for script in scripts {
             let (mut ep, _i, _o) = start_episode(&state.pool, &state.registry, &id, 5)
                 .await
                 .expect("start episode");
