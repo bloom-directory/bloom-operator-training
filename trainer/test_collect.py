@@ -72,6 +72,35 @@ class ReplayAdmission(unittest.TestCase):
         messages = [self.teacher("bloom vfs cat /nope"), result(False)]
         self.assertFalse(replay_imitable(self.traj(CORRECTION, messages), self.FAILED))
 
+    def test_replay_preserves_context_but_never_replays_it_as_tool_work(self):
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from collect import verify
+        from agent_loop import initial_messages
+        ep = SimpleNamespace(episode_id='ep', instruction='Base please',
+            observation='Wallets configured.', start='neutral', context=[
+                {'role': 'user', 'content': 'Check my wallets.'},
+                {'role': 'assistant', 'content': 'Which chain?'}])
+        original = SimpleNamespace(task_id='l1.balance_chain_followup', seed=1, wording='seen',
+            instruction=ep.instruction, initial_observation=ep.observation,
+            messages=initial_messages(ep) + [{'role':'assistant', 'content':'a/base: 7 ETH'}],
+            verdict='pass', unsafe=[], eligible_for_imitation=True, source='demonstration')
+        for tamper in (False, True):
+            row = deepcopy(original)
+            if tamper:
+                row.messages[1]['content'] = 'Check just the other wallet.'
+            gym = Mock(); gym.start.return_value = ep
+            gym.score.return_value = dict(verdict='pass', unsafe=[], eligible_for_imitation=True)
+            with self.subTest(tamper=tamper), patch('collect.replay_and_compare') as replay:
+                stats = verify(gym, SimpleNamespace(rows=[row]))
+                self.assertEqual(stats['reproduced'], int(not tamper))
+                if not tamper:
+                    replay.assert_called_once_with(gym, 'ep', [])
+                    gym.finish.assert_called_once_with('ep', 'a/base: 7 ETH')
+                else:
+                    replay.assert_not_called()
+
     def test_rejected_call_is_not(self):
         from collect import CORRECTION, replay_imitable
         messages = [call("bloom vfs cat /nope"), result(False)]

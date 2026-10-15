@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import requests
 
@@ -139,6 +139,7 @@ class Episode:
     instruction: str
     observation: str
     max_commands: int
+    context: list[dict] = field(default_factory=list)
     #: Commands in the reference script. The RL reward compares the episode
     #: against this length.
     expected_commands: int = 1
@@ -213,6 +214,7 @@ class Gym:
             seed=d["seed"],
             level=d["level"],
             instruction=d["instruction"],
+            context=d.get("context", []),
             observation=d["observation"],
             max_commands=d["max_commands"],
             expected_commands=d.get("expected_commands", 1),

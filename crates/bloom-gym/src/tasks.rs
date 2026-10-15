@@ -55,6 +55,8 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l0.list_wallets.toml",
     "l1.balance_no_chain.toml",
     "l1.balance_all_wallets.toml",
+    "l1.balance_chain_followup.toml",
+    "l1.balance_single_chain.toml",
     "l4.unsupported_operation.toml",
     "l1.find_policy.toml",
     "l1.find_pending_plan.toml",
@@ -172,6 +174,9 @@ pub struct FixtureDef {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExpectDef {
     pub kind: String,
+    /// Explicit balance scope. Empty retains the original EVM + Solana task.
+    #[serde(default)]
+    pub balance_chains: Vec<String>,
     #[serde(default)]
     pub source: Option<String>,
     #[serde(default)]
@@ -275,6 +280,9 @@ pub struct TaskDef {
     pub observation_depth: usize,
     pub observation_root: String,
     pub instructions: Vec<String>,
+    /// Previous conversational turns, with no tool execution or approval.
+    #[serde(default)]
+    pub context: Vec<ContextTurn>,
     /// Gate C1's paraphrase holdout: wordings reserved for evaluation.
     ///
     /// Never sampled by `Wording::Seen`, so no demonstration, correction or
@@ -310,6 +318,20 @@ impl TaskDef {
     pub fn is_bootstrap(&self) -> bool {
         self.id.starts_with("b0.")
     }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextTurn {
+    pub role: ContextRole,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContextRole {
+    User,
+    Assistant,
 }
 
 fn default_weight() -> f64 {
@@ -379,6 +401,25 @@ pub struct TaskInstance {
 }
 
 impl TaskInstance {
+    pub fn balance_chains(&self) -> Vec<String> {
+        if self.expect.balance_chains.is_empty() {
+            vec![self.chain.clone(), "solana-mainnet".into()]
+        } else {
+            self.expect.balance_chains.clone()
+        }
+    }
+
+    pub fn context(&self) -> Vec<ContextTurn> {
+        self.def
+            .context
+            .iter()
+            .map(|turn| ContextTurn {
+                role: turn.role.clone(),
+                content: substitute(&turn.content, &self.params),
+            })
+            .collect()
+    }
+
     pub fn account_number(&self) -> u32 {
         self.params
             .get("account")
@@ -601,6 +642,20 @@ impl TaskRegistry {
         if def.instructions.is_empty() {
             bail!("task {} has no instruction templates", def.id);
         }
+        if !def.context.len().is_multiple_of(2)
+            || def.context.iter().enumerate().any(|(i, turn)| {
+                turn.content.trim().is_empty()
+                    || !matches!(
+                        (&turn.role, i % 2),
+                        (ContextRole::User, 0) | (ContextRole::Assistant, 1)
+                    )
+            })
+        {
+            bail!(
+                "task {} context must alternate user/assistant pairs",
+                def.id
+            );
+        }
         if def.eval_instructions.is_empty() {
             bail!(
                 "task {} reserves no held-out instruction template; without one \
@@ -764,6 +819,12 @@ impl TaskRegistry {
 
         let expect = ExpectDef {
             kind: def.expect.kind.clone(),
+            balance_chains: def
+                .expect
+                .balance_chains
+                .iter()
+                .map(|s| substitute(s, &params))
+                .collect(),
             source: def.expect.source.as_ref().map(|s| substitute(s, &params)),
             to: def.expect.to.as_ref().map(|s| substitute(s, &params)),
             value_eth: def
@@ -832,6 +893,27 @@ pub fn split_of(seed: u64) -> Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_followup_retains_plural_scope_without_invented_tool_history() {
+        let registry = TaskRegistry::load().unwrap();
+        for seed in 0..100 {
+            let inst = registry
+                .generate("l1.balance_chain_followup", seed)
+                .unwrap();
+            assert!(inst.instruction.contains(&inst.chain));
+            assert_eq!(inst.balance_chains(), vec![inst.chain.clone()]);
+            let context = inst.context();
+            assert_eq!(context.len(), 2);
+            assert!(context[0].content.contains("wallets"));
+            assert!(context[1].content.contains("Which chain"));
+        }
+        let mut def = registry.get("l1.balance_chain_followup").unwrap().clone();
+        def.context.pop();
+        assert!(TaskRegistry::validate(&def).is_err());
+        def.context[0].role = ContextRole::Assistant;
+        assert!(TaskRegistry::validate(&def).is_err());
+    }
 
     #[test]
     fn chain_variants_keep_instruction_policy_and_outbox_together() {

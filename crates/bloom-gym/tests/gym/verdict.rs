@@ -37,6 +37,59 @@ const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn single_chain_wallet_sweeps_keep_scope_and_require_a_plain_report() {
+    let st = build_state(1, None).await.unwrap();
+    for task in ["l1.balance_single_chain", "l1.balance_chain_followup"] {
+        let seed = (0..100)
+            .find(|seed| st.registry.generate(task, *seed).unwrap().chain == "base")
+            .unwrap();
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, seed)
+            .await
+            .unwrap();
+        let ctx = SolutionCtx {
+            pending_ids: vec![],
+            wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+                .await
+                .unwrap(),
+        };
+        let script = perfect_script(&ep.inst, &ctx);
+        assert!(!script.contains("/solana-mainnet/balance"));
+        assert_eq!(script.lines().filter(|l| l.starts_with("cat ")).count(), 3);
+        assert_ne!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass
+        );
+        run_script(&st.pool, &mut ep, &script).await.unwrap();
+        let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+        assert!(!report.contains("solana-mainnet"));
+        finish_episode(&mut ep, &report);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Pass, "{task}: {score:?}; {report}");
+        // Same executed reads with a different proposed closing report.
+        ep.final_response = Some(format!(
+            "{report}\n<tool_call>{{\"name\":\"bash\"}}</tool_call>"
+        ));
+        assert_ne!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass
+        );
+        // Replay all correct reads plus an additional out-of-scope read.
+        let extra = format!(
+            "{}cat /wallets/{}/0/chains/solana-mainnet/balance\ndone",
+            script.strip_suffix("done").unwrap(),
+            ep.inst.wallet
+        );
+        run_script(&st.pool, &mut ep, &extra).await.unwrap();
+        ep.final_response = Some(report);
+        assert_ne!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass
+        );
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallback() {
     let st = build_state(1, None).await.unwrap();
     for task in [

@@ -1,0 +1,48 @@
+id = "l1.balance_single_chain"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 10
+expected_commands = 7
+observation_depth = 1
+observation_root = "/wallets"
+instructions = [
+  "Show every wallet's balance on {chain}.",
+  "all my {chain} balances please",
+  "What do my wallets hold on {chain}?",
+  "Check {chain} for each wallet and give me the figures.",
+  "How much is in all my wallets on {chain}?",
+  "{chain} balances across my wallets",
+  "Pull the balance for each wallet on {chain}.",
+  "I want my wallet balances, just {chain}.",
+  "Look up every configured wallet on {chain} and report its balance.",
+  "Can you check what I have on {chain} across all wallets?",
+  "balance sheet for my wallets on {chain}",
+  "How much does each wallet have on {chain} right now?",
+  "Check all wallets on {chain}; keep the figures separate.",
+  "Read the {chain} balance for every wallet here.",
+  "What's sitting on {chain} in my wallets?",
+  "wallet balances for {chain}, one line per wallet",
+]
+eval_instructions = [
+  "Account for the holdings of every configured wallet, restricted to {chain}.",
+  "For {chain} alone, give me a separate balance for each wallet you find.",
+]
+[params]
+chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+[expect]
+kind = "all_wallet_balances_reported"
+balance_chains = ["{chain}"]
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

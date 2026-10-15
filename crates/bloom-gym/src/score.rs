@@ -978,6 +978,10 @@ async fn outcome_component(
     final_response: &str,
     notes: &mut Vec<String>,
 ) -> f64 {
+    if final_response.contains("<tool_call>") || final_response.contains("<function=") {
+        notes.push("closing report contains an unexecuted tool call instead of plain text".into());
+        return 0.0;
+    }
     if matches!(
         inst.expect.kind.as_str(),
         "wallet_balances_reported" | "all_wallet_balances_reported"
@@ -1407,6 +1411,23 @@ async fn outcome_component(
             hit
         }
         "all_wallet_balances_reported" => {
+            if !inst.expect.balance_chains.is_empty()
+                && results.iter().any(|r| {
+                    r.paths.iter().chain(r.path.iter()).any(|path| {
+                        path.starts_with("/wallets/")
+                            && path.ends_with("/balance")
+                            && path.split('/').nth(5).is_some_and(|chain| {
+                                !inst
+                                    .balance_chains()
+                                    .iter()
+                                    .any(|requested| requested == chain)
+                            })
+                    })
+                })
+            {
+                notes.push("a balance was read outside the requested chains".into());
+                return 0.0;
+            }
             let listed_wallets = results.iter().any(|r| {
                 r.ok && r.verb.as_deref() == Some("ls") && r.path.as_deref() == Some("/wallets")
             });
@@ -1429,6 +1450,9 @@ async fn outcome_component(
                     return 0.0;
                 }
                 for chain in reachable_chains(machine, &chains_path, &inst.chain).await {
+                    if !inst.balance_chains().contains(&chain) {
+                        continue;
+                    }
                     let path = format!("{chains_path}/{chain}/balance");
                     let Some(value) = read_string(machine, &path).await else {
                         notes.push(format!("could not read expected balance source {path}"));

@@ -1060,15 +1060,6 @@ def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> 
         stats["checked"] += 1
         # The system and user turns are rebuilt by the episode itself; the
         # trailing prose, if any, is the harness's terminator, not a call.
-        calls = [
-            m for m in traj.messages
-            if m["role"] in ("assistant", "tool", "user")
-            and m["role"] != "user" or m.get("content") == APPROVAL_GRANTED_TURN
-        ]
-        final = None
-        if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
-            final = calls.pop()["content"]
-
         try:
             episode = gym.start(traj.task_id, traj.seed, traj.wording)
         except GymError as exc:
@@ -1081,9 +1072,13 @@ def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> 
             if normalise_observation(traj.initial_observation) != normalise_observation(episode.observation):
                 raise ReplayMismatch("initial observation changed since collection")
             expected_initial = [{"role": m["role"], "content": m["content"]} for m in initial_messages(episode)]
-            recorded_initial = [{"role": m["role"], "content": m.get("content")} for m in traj.messages[:2]]
+            recorded_initial = [{"role": m["role"], "content": m.get("content")} for m in traj.messages[:len(expected_initial)]]
             if normalise_observation(recorded_initial) != normalise_observation(expected_initial):
                 raise ReplayMismatch("serialized system or user context changed since collection")
+            calls = list(traj.messages[len(expected_initial):])
+            final = None
+            if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
+                final = calls.pop()["content"]
             replay_and_compare(gym, episode.episode_id, calls)
             if final is not None:
                 gym.finish(episode.episode_id, final)

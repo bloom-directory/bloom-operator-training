@@ -233,12 +233,28 @@ def system_prompt(start: str, mount_root: str = "") -> str:
     return SYSTEM_BY_START.get(start, SYSTEM)
 
 
+def context_messages(turns) -> list[dict]:
+    """Validate earlier dialogue and keep every prior turn out of the loss."""
+    context = []
+    for index, turn in enumerate(turns):
+        expected = "user" if index % 2 == 0 else "assistant"
+        if (turn.get("role") != expected or not isinstance(turn.get("content"), str)
+                or not turn["content"].strip() or set(turn) != {"role", "content"}):
+            raise ValueError("Conversation context must alternate plain user/assistant turns")
+        context.append({**turn, "trainable": False,
+                        **({"author": "context"} if expected == "assistant" else {})})
+    if len(context) % 2:
+        raise ValueError("Conversation context must end with the assistant before the current user")
+    return context
+
+
 def initial_messages(episode) -> list[dict]:
-    """The system and user turns. Neither is ever trainable."""
+    """The system and conversation turns. None is ever trainable."""
     start = getattr(episode, "start", "neutral")
     system = system_prompt(start)
     return [
         {"role": "system", "content": system, "trainable": False},
+        *context_messages(getattr(episode, "context", [])),
         {
             "role": "user",
             "content": f"{episode.instruction}\n\n{episode.observation}",

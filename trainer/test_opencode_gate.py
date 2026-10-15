@@ -90,6 +90,25 @@ class TheClosingMessageIsScored(unittest.TestCase):
         raw = _event({"type": "text", "text": "treasury holds 21 ETH."})
         self.assertNotEqual(gate.last_assistant_text(raw), "opencode session ended")
 
+    def test_followup_uses_the_actual_session_reply_instead_of_injecting_the_teacher(self):
+        from types import SimpleNamespace
+        ep = SimpleNamespace(episode_id='ep', task_id='l1.balance_chain_followup',
+            seed=1, wording='seen', instruction='Base please', observation='',
+            context=[{'role':'user', 'content':'Check my wallets.'},
+                     {'role':'assistant', 'content':'EXPECTED QUESTION, NEVER INJECT THIS'}],
+            approval_flow='none', max_commands=10, mount_path='/tmp/sandbox', mount_backend=None)
+        gym = mock.Mock(); gym.score.return_value = {'verdict':'pass'}
+        answers = [_event({'type':'text', 'text':'Actual model question'}),
+                   _event({'type':'text', 'text':'main/base: 7 ETH'})]
+        with mock.patch.object(gate, 'run_opencode', side_effect=answers) as run:
+            gate.drive_episode(gym, ep, '/cfg.json', 'm', 10)
+        self.assertEqual(run.call_args_list[0].args[1], 'Check my wallets.')
+        self.assertFalse(run.call_args_list[0].kwargs['continue_session'])
+        self.assertIn('Base please', run.call_args_list[1].args[1])
+        self.assertTrue(run.call_args_list[1].kwargs['continue_session'])
+        self.assertNotIn('EXPECTED QUESTION', str(run.call_args_list))
+        gym.finish.assert_called_once_with('ep', 'main/base: 7 ETH')
+
 
 if __name__ == "__main__":
     unittest.main()

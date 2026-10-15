@@ -434,7 +434,7 @@ class Trajectory:
             pass
 
         seen_teacher = False
-        for m in self.messages:
+        for index, m in enumerate(self.messages):
             role, trainable = m["role"], bool(m.get("trainable"))
             if role in ("system", "user", "tool"):
                 if trainable:
@@ -443,6 +443,14 @@ class Trajectory:
             if role != "assistant":
                 raise CorpusError(f"unknown role {role!r}")
             author = m.get("author")
+            if author == "context":
+                if (seen_teacher or trainable or set(m) != {"role", "content", "author", "trainable"}
+                        or not isinstance(m["content"], str) or not m["content"].strip()
+                        or index < 2 or self.messages[index - 1]["role"] != "user"
+                        or any(prior.get("author") in {"teacher", "student"}
+                               for prior in self.messages[:index])):
+                    raise CorpusError("context must be masked plain assistant text before the episode")
+                continue
             if author not in ("teacher", "student"):
                 raise CorpusError(f"assistant turn has no known author: {author!r}")
             if author == "student" and trainable:

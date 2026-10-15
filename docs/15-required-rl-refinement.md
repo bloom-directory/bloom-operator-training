@@ -136,7 +136,7 @@ These are implementation decisions to test, not completed RL results.
 
 ### Reuse the existing variation process
 
-The task files already contain 46 families, 564 training wordings and 73
+The task files now contain 48 families, 618 training wordings and 79
 reserved evaluation wordings. `trainer/gym.py::wording_balanced_seeds` samples
 training wording without touching evaluation wording. Seeded parameters vary
 wallets, recipients, amounts, account numbers and supported chain identities;
@@ -157,6 +157,54 @@ and cancellation with approval. Each is a distinct task with the correct
 verifier expectation, not an interchangeable paraphrase. Never label an
 ambiguous request with a guessed chain. Keep new paraphrase templates separate
 from a frozen final test pool. Do not use a teacher model as the reward judge.
+
+### Broader language and ordinary conversations
+
+An actual OpenCode session on October 15 failed on plural wallet balances,
+then read the correct Base balances but printed a raw tool call in its final
+answer. A later explicit all-chain request invented `bloom wallet 'list chains'`.
+This identifies separate gaps: language coverage, conversational scope,
+documented command syntax and clean terminal answers. More versions of the
+same single-turn example cannot cover all four.
+
+The original plural task required two named chains together. New
+`l1.balance_single_chain` teaches every configured wallet on exactly one
+requested chain. `l1.balance_chain_followup` carries an earlier plural request
+and chain question as masked conversation context, then supplies a short reply
+such as “Base please”. Its verified answer must retain every wallet and must
+not read another chain. Earlier context is never a training label or a replayed
+tool action. Replay binds the whole conversation, not just its first two turns.
+The OpenCode gate sends earlier user turns to the actual model in one session;
+it does not inject the expected earlier assistant question as a model result.
+The verifier also rejects raw tool-call tags in final prose.
+The unspecified-chain reference now asks directly without guessing a wallet
+path or claiming to have listed chains. This removes a privileged-label defect
+before scaling up the number of demonstrations.
+
+Target a bank of at least 10,000 verified conversations, then train on small
+balanced slices and run RL refinement after each SFT checkpoint. Count distinct
+source phrasings, distinct instantiated requests and verified trajectories
+separately: changing a wallet name or adding “please” is not a new intent.
+Generate language by intent and scope: terse requests, questions, indirect
+requests, ordinary misspellings, follow-up answers, changed chain/account/scope,
+and recovery from failed reads. Include contrasts between “all wallets”, “all
+chains”, and a named chain. Preserve amounts, recipients, accounts and approval
+boundaries when paraphrasing; changing those changes the target behavior.
+Verify the teacher's resulting trace against fixture state and reject dirty
+labels. Reserve whole phrasings and conversations, including the observed
+user transcript, for evaluation rather than reproducing them as training text.
+
+The 10,000-conversation bank has not been generated or trained. These changes
+add 54 training wordings and two behavior families; they do not demonstrate a
+linguistic-coverage gain in the served adapter. Explicit all-chain sweeps,
+unavailable-chain reporting and follow-ups that change account or scope still
+need dedicated verified lessons before bulk collection. Do not relabel an
+explicit all-chain request as an unspecified-chain clarification. The new
+single-chain lessons are not evidence that all-chain sweeps are supported.
+
+For a general synthetic-data example, [Magpie](https://arxiv.org/abs/2406.08464)
+includes filtering and multi-turn generation. It is background for designing
+the language bank, not evidence of Bloom command correctness.
 
 ### Reward correctness first, efficiency second
 

@@ -57,7 +57,7 @@ def build_dataset(gym: Gym, pairs, tokenizer, *, label: str):
     for task_id, seed in pairs:
         ep = gym.start(task_id, seed)
         gym.release(ep.episode_id)
-        messages = build_messages(ep.instruction, ep.observation)
+        messages = build_messages(ep.instruction, ep.observation, context=ep.context)
         # Render to text here rather than handing TRL a message list: TRL would
         # apply the chat template itself, with thinking left on.
         prompt = render(tokenizer, messages)

@@ -35,11 +35,32 @@ instructions = [
   "show me all my balances",
   "How much does each wallet hold?",
   "list my wallets and what each one holds",
+  "wallet balances please",
+  "can you check how much I've got in my wallets?",
+  "any funds in my wallets?",
+  "give me a balance for each of my wallets",
+  "I'd like to see what my wallets are holding",
+  "what have I got across the wallets?",
+  "how much money is in each wallet",
+  "pull up the balances for my wallets",
+  "balances for every wallet here",
+  "could you look at my wallet holdings",
+  "wallet balences pls",
+  "how much do i have in my wallets rn",
+  "check the balance in {wallet} when you can",
+  "what funds does wallet {wallet} contain?",
+  "anything sitting in {wallet}?",
+  "need the balance for {wallet}",
+  "{wallet} balance pls",
+  "how much have I got in {wallet}?",
+  "what's available in wallet {wallet}",
+  "can u check {wallet}'s balance",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
+  "show my wallet balances",
   "I need to know what {wallet} is holding before I move anything. Go look.",
   "give me the number for {wallet}, whichever chain it lives on",
 ]

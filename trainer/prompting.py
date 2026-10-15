@@ -30,9 +30,11 @@ SYSTEM = (ROOT / "trainer" / "prompts" / "system.txt").read_text()
 MAX_PROMPT_TOKENS = 832
 
 
-def build_messages(instruction: str, observation: str) -> list[dict]:
+def build_messages(instruction: str, observation: str, *, context=()) -> list[dict]:
+    from agent_loop import context_messages
     return [
         {"role": "system", "content": SYSTEM},
+        *[{"role": m["role"], "content": m["content"]} for m in context_messages(context)],
         {"role": "user", "content": f"{instruction}\n\n{observation}"},
     ]
 

@@ -628,7 +628,7 @@ def run_episode(task_id: str) -> str:
     gym = Gym()  # fresh Session per request: sessions are not thread-safe
     ep = gym.start(task_id, random.randrange(1 << 30))
     try:
-        prompt = render(state["tok"], build_messages(ep.instruction, ep.observation))
+        prompt = render(state["tok"], build_messages(ep.instruction, ep.observation, context=ep.context))
         script = generate_script(prompt).strip()
         res = gym.exec(ep.episode_id, script)
         sc = gym.score(ep.episode_id)

@@ -1,0 +1,57 @@
+id = "l1.balance_chain_followup"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 10
+expected_commands = 7
+observation_depth = 1
+observation_root = "/wallets"
+# No earlier tool outputs are invented. The previous question establishes
+# plural wallet scope; the current turn supplies only the missing chain.
+context = [
+  { role = "user", content = "Can you check what my wallets hold?" },
+  { role = "assistant", content = "Which chain should I check for your wallets?" },
+]
+instructions = [
+  "{chain}",
+  "on {chain}",
+  "{chain} please",
+  "use {chain}",
+  "the {chain} chain",
+  "just {chain}",
+  "for now, {chain}",
+  "yep, {chain}",
+  "let's do {chain}",
+  "check {chain} for those wallets",
+  "I meant {chain}",
+  "{chain}, for all of them",
+  "show those balances on {chain}",
+  "same wallets, {chain}",
+  "can you do {chain}?",
+  "ok, check {chain}",
+  "{chain} is the one I want",
+  "look on {chain} please",
+]
+eval_instructions = [
+  "ok show me the {chain} chain balances",
+  "Restrict that check to {chain}, keeping the wallet scope we discussed.",
+  "For the request above, the network I have in mind is {chain}.",
+]
+[params]
+chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+[expect]
+kind = "all_wallet_balances_reported"
+balance_chains = ["{chain}"]
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

@@ -318,11 +318,7 @@ def drive_episode(gym: Gym, ep, cfg_path: str, model: str, timeout: float) -> di
     # one builder keeps the deployment turn and the training turn identical.
     from agent_loop import initial_messages
 
-    user_turn = initial_messages(ep)[1]["content"]
-    # `mount_path` is the directory the agent launches in: an ordinary
-    # directory on every lane, holding the pinned `bloom` shim in `bin/`.
-    raw = run_opencode(ep.mount_path, user_turn, cfg_path, model,
-                       continue_session=False, timeout=timeout)
+    user_turns = [m["content"] for m in initial_messages(ep) if m["role"] == "user"]
     from agent_loop import ApprovalWatcher, APPROVAL_GRANTED_TURN
 
     watcher = ApprovalWatcher(ep.approval_flow)
@@ -330,6 +326,22 @@ def drive_episode(gym: Gym, ep, cfg_path: str, model: str, timeout: float) -> di
     followups = []
     closing = ""
     saw_bloom_vfs = False
+    # Drive previous user requests in the same real session. The earlier
+    # assistant clarification is an SFT context example, never an answer we
+    # inject into the OpenCode test on the model's behalf.
+    for index, user_turn in enumerate(user_turns):
+        raw = run_opencode(ep.mount_path, user_turn, cfg_path, model,
+                           continue_session=index > 0, timeout=timeout)
+        if index == len(user_turns) - 1:
+            break
+        turn_parts = parse_opencode_events(raw)
+        parts.extend(turn_parts)
+        saw_bloom_vfs = saw_bloom_vfs or any(p.get("bloom_vfs") for p in turn_parts)
+        for p in turn_parts:
+            step = gym.observe(ep.episode_id, p["command"],
+                int(p.get("exit_code", 0 if p.get("status") == "completed" else 1)),
+                p.get("output", ""), "")
+            watcher.observe(step)
     # Each separate custody or spending action needs its own owner event.
     # Bound continuations by the episode's command budget.
     for boundary in range(ep.max_commands + 1):

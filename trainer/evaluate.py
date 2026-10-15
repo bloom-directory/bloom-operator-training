@@ -161,7 +161,7 @@ def run_script_mode(gym, pairs, wordings, tok, model, args, workers):
         metas.append(("ok", ep, None, wording, None))
 
     live = [m for m in metas if m[0] == "ok"]
-    prompts = [build_messages(m[1].instruction, m[1].observation) for m in live]
+    prompts = [build_messages(m[1].instruction, m[1].observation, context=m[1].context) for m in live]
     scripts = generate(tok, model, prompts, temperature=args.temperature)
 
     def one(idx):

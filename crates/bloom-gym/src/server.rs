@@ -166,6 +166,7 @@ struct EpisodeView {
     wallet: String,
     chain: String,
     instruction: String,
+    context: Vec<crate::tasks::ContextTurn>,
     observation: String,
     max_commands: usize,
     /// Commands in the reference script. The RL reward uses this as the
@@ -223,6 +224,7 @@ async fn create_episode(
             wallet: ep.inst.wallet.clone(),
             chain: ep.inst.chain.clone(),
             instruction,
+            context: ep.inst.context(),
             observation,
             max_commands: ep.inst.max_commands(),
             expected_commands: ep.inst.expected_commands(),

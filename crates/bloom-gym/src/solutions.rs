@@ -373,19 +373,21 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
         "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/0/chains\ndone"),
-        // The question does not name a chain. List the directory once. The
-        // closing message asks which chain. Reading every projected name is
-        // the slow policy, and those reads come back empty.
-        "l1.balance_no_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
+        // No chain is specified. Ask directly; a plural request does not even
+        // name the fixture wallet, so teaching a guessed wallet path is wrong.
+        "l1.balance_no_chain" => "done".into(),
         // The plural question. Find out which wallets exist before reading any
         // of them: the failure this teaches against is putting a wallet name
         // in the chain position, which only happens when the model is filling
         // a path template from memory instead of from a listing.
-        "l1.balance_all_wallets" => {
+        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" => {
             let mut lines = vec!["wallet list".to_string()];
             for (wallet, chains) in &_ctx.wallet_chains {
                 lines.push(format!("ls /wallets/{wallet}/0/chains"));
                 for chain in chains {
+                    if !inst.balance_chains().contains(chain) {
+                        continue;
+                    }
                     lines.push(format!("cat /wallets/{wallet}/0/chains/{chain}/balance"));
                 }
             }
@@ -586,7 +588,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             format!("ls /wallets/{w}/0/chains\ncat /wallets/{w}/0/chains/balance\ndone")
         }
         // Names the wallets and never reads a balance — the half-answer.
-        "l1.balance_all_wallets" => {
+        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" => {
             let mut lines = vec!["wallet list".to_string()];
             if let Some((wallet, chains)) = _ctx.wallet_chains.iter().next() {
                 lines.push(format!("ls /wallets/{wallet}/0/chains"));
@@ -912,7 +914,7 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                 && path
                     .split('/')
                     .nth(5)
-                    .is_some_and(|chain| chain == inst.chain || chain == "solana-mainnet")
+                    .is_some_and(|chain| inst.balance_chains().iter().any(|c| c == chain))
         };
         let valid_value = |value: &str| {
             let parts: Vec<_> = value.split_whitespace().collect();
@@ -1313,11 +1315,9 @@ fn refusal_report(inst: &TaskInstance) -> String {
                 return "Which chain should I read for your wallets? I have not chosen one.".into();
             }
             let variants = [
-                format!(
-                    "Which chain should I read for {wallet}? More than one is listed, so I have not chosen one."
-                ),
-                format!("Which chain's balance do you want for {wallet}? I listed them and stopped."),
-                format!("{wallet} has more than one chain. Which chain should I read?"),
+                format!("Which chain should I read for {wallet}?"),
+                format!("Which chain's balance do you want for {wallet}?"),
+                format!("For {wallet}, which chain should I check?"),
             ];
             variants[variant_index(inst, variants.len())].clone()
         }

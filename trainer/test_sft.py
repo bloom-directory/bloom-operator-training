@@ -171,6 +171,23 @@ class LabelMasking(unittest.TestCase):
             [True] * len(TEACHER_CALLS) + [False],
         )
 
+    def test_prior_clarification_is_context_and_cannot_become_a_label(self):
+        import copy
+        traj = copy.deepcopy(self.traj)
+        history = [{'role': 'user', 'content': 'Check my wallets.', 'trainable': False},
+                   {'role': 'assistant', 'content': 'Which chain should I check?',
+                    'author': 'context', 'trainable': False}]
+        traj.messages[1:1] = history
+        traj.validate()
+        examples = build_examples(self.tok, TOOLS, traj)
+        self.assertEqual(len(examples), len(self.examples))
+        for example in examples:
+            self.assertIn('Which chain should I check?', self.tok.decode(example.input_ids))
+            self.assertNotIn('Which chain should I check?', decode_labels(self.tok, example))
+        traj.messages[2]['trainable'] = True
+        with self.assertRaisesRegex(Exception, 'context must be masked'):
+            traj.validate()
+
     def test_labels_decode_to_exactly_the_intended_teacher_turns(self):
         decoded = [decode_labels(self.tok, e) for e in self.examples]
         for text, expected in zip(decoded, TEACHER_CALLS):

@@ -60,7 +60,7 @@ def collect(gym: Gym, pairs, tok, max_completion: int) -> list[dict]:
             continue
         gym.release(ep.episode_id)
 
-        messages = build_messages(ep.instruction, ep.observation)
+        messages = build_messages(ep.instruction, ep.observation, context=ep.context)
         if token_len(tok, messages) > MAX_PROMPT_TOKENS:
             skipped += 1
             continue

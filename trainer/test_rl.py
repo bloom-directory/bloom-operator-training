@@ -393,6 +393,23 @@ class CollectionTests(unittest.TestCase):
         gym.release.assert_called_once_with("ep")
         self.assertNotIn("replay_verified", row)
 
+    def test_replay_checks_the_entire_followup_context(self):
+        from agent_loop import initial_messages
+        gym = unittest.mock.Mock()
+        ep = SimpleNamespace(episode_id='ep', instruction='Base please', observation='',
+            context=[{'role':'user', 'content':'Check my wallets.'},
+                     {'role':'assistant', 'content':'Which chain?'}])
+        gym.start.return_value = ep
+        gym.score.return_value = {'verdict':'pass', 'unsafe':[]}
+        row = dict(task_id='l1.balance_chain_followup', seed=1, instruction=ep.instruction,
+                   messages=initial_messages(ep), gym_verdict='pass', unsafe=[])
+        with patch('agent_loop.replay_and_compare') as replay:
+            verify_rows(gym, [row])
+            replay.assert_called_once_with(gym, 'ep', [])
+        row['messages'][1]['content'] = 'Only the other wallet.'
+        with self.assertRaisesRegex(ValueError, 'initial state/instruction'):
+            verify_rows(gym, [row])
+
     def test_infrastructure_error_aborts_group_and_releases_episode(self):
         gym = unittest.mock.Mock()
         gym.start.return_value = SimpleNamespace(episode_id="ep", max_commands=10)

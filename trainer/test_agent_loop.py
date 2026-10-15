@@ -661,6 +661,23 @@ class StartAwarePrompt(unittest.TestCase):
             self.start = start
             self.mount_root = mount_root
 
+    def test_followup_keeps_prior_wallet_scope_without_training_context(self):
+        ep = self.Ep("neutral")
+        ep.context = [{"role": "user", "content": "Check my wallets."},
+                      {"role": "assistant", "content": "Which chain?"}]
+        ep.instruction = "Base please"
+        messages = initial_messages(ep)
+        self.assertEqual([m['role'] for m in messages],
+                         ['system', 'user', 'assistant', 'user'])
+        self.assertEqual(messages[2]['author'], 'context')
+        self.assertTrue(all(m['trainable'] is False for m in messages))
+        self.assertIn('Base please', messages[-1]['content'])
+        for bad in [[ep.context[0]], [ep.context[1], ep.context[0]],
+                    [{**ep.context[0], 'tool_call': {}} , ep.context[1]]]:
+            ep.context = bad
+            with self.assertRaises(ValueError):
+                initial_messages(ep)
+
     def test_no_prompt_claims_a_mount_or_a_working_directory(self):
         """The whole class of path bugs came from the model believing it stood
         somewhere. Neither lane may imply a directory to work from."""

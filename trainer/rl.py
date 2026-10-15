@@ -376,11 +376,12 @@ def verify_rows(gym, rows):
     for row in rows:
         episode = gym.start(row["task_id"], row["seed"], "seen")
         try:
+            head = initial_messages(episode)
             if (episode.instruction != row["instruction"]
-                    or normalise_observation(initial_messages(episode))
-                    != normalise_observation(row["messages"][:2])):
+                    or normalise_observation(head)
+                    != normalise_observation(row["messages"][:len(head)])):
                 raise ValueError("Replay initial state/instruction differs from sampling")
-            calls = list(row["messages"][2:])
+            calls = list(row["messages"][len(head):])
             final = None
             if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
                 final = calls.pop()["content"]
