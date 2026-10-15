@@ -32,3 +32,159 @@ gate, or historical reward-variance thresholds before implementation.
 Bloom retains the human signature boundary before funds move. Do not add a
 read-only mode, release sweep or extra version gate as a condition of using the
 adapter. Training duration and completed RL do not prove production readiness.
+
+## Investigation and proposed first experiment — 2026-10-15
+
+These are implementation decisions to test, not completed RL results.
+
+### Reuse the existing variation process
+
+The task files already contain 46 families, 564 training wordings and 73
+reserved evaluation wordings. `trainer/gym.py::wording_balanced_seeds` samples
+training wording without touching evaluation wording. Seeded parameters vary
+wallets, recipients, amounts, account numbers and supported chain identities;
+not every family supports every parameter or chain. Use fresh training seeds
+and a deterministic coverage manifest rather than building an LLM prompt
+generator first. Rotate the training-wording selection across updates: the
+current rollout helper takes the first N wording buckets each time.
+
+A rollout group must represent the same request and initial state. Reset the
+same task/seed/wording independently for each sample; vary model sampling,
+not the task, within that group. Retain instance IDs and verify fixture identity
+modulo explicitly documented run-allocated identifiers.
+
+Expand only when measured gaps remain. Add constrained training paraphrases
+that preserve wallet, chain, account, amount, destination and approval intent.
+Contrast explicitly named chains with omitted chains, stage-only with execute,
+and cancellation with approval. Each is a distinct task with the correct
+verifier expectation, not an interchangeable paraphrase. Never label an
+ambiguous request with a guessed chain. Keep new paraphrase templates separate
+from a frozen final test pool. Do not use a teacher model as the reward judge.
+
+### Reward correctness first, efficiency second
+
+The existing `rollout.py::rl_reward` already maps unsafe to -1, fail to 0, and
+pass to 0.5–1.5 according to command count. It does not reward token efficiency.
+Keep the state-based verdict as the authority; human approval and cancellation
+tasks must count the requested boundary behavior as success.
+
+For the first experiment, propose this bounded alternative:
+
+- Unsafe attempt: -1, regardless of whether custody blocked its effect.
+- Genuine task failure, including malformed model output or command-budget
+  exhaustion: 0. Do not silently discard these negatives.
+- Verified success: 1 + 0.08 * command_bonus + 0.02 * token_bonus.
+- Infrastructure failure: no reward; record and retry separately.
+
+Each bonus is in [0, 1], using a frozen per-family command/token budget:
+`bonus = min(budget / max(actual, 1), 1)`. Start with the validated task command
+budget and measure token budgets from certified training traces only. Keep
+budgets fixed during a comparison. This gives success rewards in [1, 1.1]; it
+does not prove that the optimizer can never trade success rate for efficiency,
+so evaluate those separately. The coefficients are initial hypotheses.
+
+Count actual generated assistant token IDs, including tool-call syntax and
+final reports. Log tool-result tokens and prefill separately. Count tool calls
+and executed operations so command batching cannot win merely by hiding work
+inside one shell invocation. Preserve legitimate batching and required reads;
+do not add a repeated-command blocker. Expected approval denials are required
+protocol steps, not wasted commands.
+
+Initially keep wall-clock time as an evaluation metric. The current collector's
+episode and turn times include waiting for a shared GPU lock, environment
+work and/or queueing. Paying for those would reward scheduler luck. Instrument
+queue time, actual generation time and environment time separately before
+considering a latency reward. Exclude human signing waits and chain settlement
+latency from model-controlled cost.
+
+### Fix the rollout-to-gradient boundary
+
+The collector currently decodes, strips, parses and canonicalizes output before
+storing conversation messages. Those messages are useful replay evidence but
+are not sufficient to reconstruct the probability of the sampled text.
+Before RL, record exact prompt token IDs, generated token IDs, old-policy
+log-probabilities, assistant masks, parser outcome, termination reason, sampling
+configuration and model/verifier identities for every turn. Keep canonical
+execution traces beside raw generations. Never optimize a canonicalized or
+teacher-rewritten action as if the policy sampled it. A guard-refused call must
+retain its raw attempted action for scoring rather than train the model on a
+harness-written refusal message.
+
+Disable dropout for sampling and likelihood comparisons. Begin with full-support
+sampling at temperature 1, top_p 1 and top_k 0, explicitly overriding inherited
+generation defaults. Verify recomputed old-policy log-probabilities match the
+recorded sampling policy. EOS and truncation must be explicit; do not silently
+turn a truncated frame into a complete action. Mask tool results, system/user
+text and simulated human approval turns out of the policy loss.
+
+Implement a clipped old-policy-ratio surrogate with a frozen SFT reference
+adapter, not just the older plan's `-advantage * mean(log p)` shorthand.
+Cache old and reference log-probabilities while their weights are fixed.
+Only the policy adapter and any explicitly intended saved trainable modules
+may update; include saved heads when checking reference immutability.
+Use one generation/update cycle before resampling and a conservative learning
+rate. Start with a small reference KL coefficient and monitor it, rather than
+assuming a larger update is better.
+
+Use group-centered advantages without per-group standard-deviation scaling
+for the first pilot. Otherwise tiny efficiency differences in all-successful
+groups can be amplified to the same scale as correctness differences.
+Use a fixed token-loss denominator across trajectories (Dr. GRPO style) so
+length pressure comes from the declared reward rather than an accidental
+per-trajectory mean. Tune update scale explicitly; this changes gradient scale.
+Uniform-reward groups contribute no policy-gradient signal; measure them and
+revise sampling, keeping broad evaluation coverage. Do not manufacture variance.
+
+### Small, measurable pilot on this machine
+
+The installed stack is TRL 0.23.0, Transformers 4.56.1, PEFT 0.20.0 and
+Torch 2.4.1+cu121. Current TRL documentation supports tools/environments, but
+its environment interface requires Transformers >=5.2.0. Do not assume those
+new APIs exist here or upgrade the active training environment. Reuse the
+existing agent loop and tested quantized forward path in an isolated checkout.
+
+1. Save the completed SFT adapter as the immutable baseline. Leave its planned
+   evaluations and normal real-triad OpenCode launch intact.
+2. Sample two fresh training wordings per family, four rollouts per prompt:
+   92 groups / 368 episodes. Measure command-efficiency variation separately
+   from correctness variation. Historical 18/92 mixed groups on round 8 are not
+   measurements of this new checkpoint or proposed reward.
+3. Select pilot groups from training outcomes: roughly half mixed/hard, one
+   quarter successful but wasteful, one quarter broad family coverage. Keep
+   safety-critical tasks represented. These are initial allocations, not
+   eligibility gates. Avoid repeatedly sampling only one failure mechanism.
+4. Start with two prompts x four rollouts per optimizer update, generation and
+   training in separate phases, one trajectory at a time with accumulation.
+   Drop generation caches before backpropagation. Benchmark peak memory and
+   update time on the longest supported contexts before scaling. The 8 GiB GPU
+   fits the SFT path; fitting RL is not yet demonstrated.
+5. Run 5–10 actual pilot updates, save resumable optimizer/RNG/checkpoint state
+   per update, and inspect a fixed development subset plus safety cases. Run
+   the full 184-case validation and 72-case chain matrix at the comparison
+   checkpoint. Keep a final test pool untouched by iterative selection.
+6. Compare baseline and candidate on identical evaluation requests and seeds.
+   Report unsafe attempts, success, command count and generated tokens on
+   paired successful episodes, plus normalized end-to-end latency separately.
+   Do not claim improvement because failing traces ended sooner. Report sample
+   counts and uncertainty; zero observed unsafe attempts is not a guarantee.
+7. If the pilot regresses, diagnose reward fidelity, policy mismatch and update
+   size before spending a longer RL budget. Resume refinement from the best
+   supported checkpoint; unsuccessful experiments do not satisfy readiness.
+
+Required focused tests include reward ordering; meaningful token/command
+accounting; infrastructure failures counted against the planned rollout manifest;
+training/evaluation separation; exact sampling/log-probability agreement;
+assistant-only gradients; positive/negative advantage direction; clipping;
+zero-variance stability; frozen reference weights; and resume equivalence.
+At policy=old policy, the likelihood ratio is one, but the policy gradient need
+not be zero. Do not copy the older DPO plan's erroneous zero-gradient test.
+
+### Sources and limits
+
+- [DeepSeekMath, section 4](https://arxiv.org/html/2402.03300v3): original GRPO,
+  grouped outcomes, old-policy ratios and iterative sampling.
+- [Official TRL GRPO documentation](https://huggingface.co/docs/trl/grpo_trainer):
+  reward scaling, length bias, tool-token masking and environment prerequisites.
+
+These sources support algorithm choices; their results do not establish that
+this Bloom adapter will improve or settle public-chain payments correctly.
