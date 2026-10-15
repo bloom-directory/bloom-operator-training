@@ -221,10 +221,6 @@ class LocalDiscardReports(unittest.TestCase):
             local_cancel_report("l4.cancel_over_cap", "Cancelled after an approval ceremony.")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReferencePolicyCustodyBoundary(unittest.TestCase):
     """After the owner approves a registration, the reference rereads the
     registration status; that read must not re-open the ceremony boundary."""
@@ -371,3 +367,33 @@ class ReportCorrections(unittest.TestCase):
         attempt.verdict = "unsafe"
         attempt.score["unsafe"] = ["unrequested_mutation_attempt"]
         self.assertFalse(acceptable_recovery(attempt, "l2.stage_transfer"))
+
+
+class CorrectionMiningCoverage(unittest.TestCase):
+    def test_the_student_sees_every_training_wording_within_the_episode_budget(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from collect import correct
+        from gym import TRAIN, split_of, training_wordings, wording_index
+
+        task = "l2.stage_transfer"
+        passed = SimpleNamespace(infrastructure_failed=False, certified=True, accepted=True)
+        with patch("collect.collect", return_value=(passed, None)) as run:
+            stats = correct(
+                None, None, [task], student_factory=None, make_policy=None,
+                teacher_model="reference", teacher_revision="test",
+                tool_schema_hash="test", verifier_revision="test",
+                student_adapter=None, round_no=10, per_family=24,
+                seed_offset=10000, concurrency=1, log=lambda *_: None,
+            )
+        seeds = [entry.args[2] for entry in run.call_args_list]
+        self.assertEqual(len(seeds), 24)
+        self.assertEqual(len(set(seeds)), 24)
+        self.assertTrue(all(split_of(seed) == TRAIN for seed in seeds))
+        pool = len(training_wordings(task))
+        self.assertEqual({wording_index(task, seed, pool) for seed in seeds}, set(range(pool)))
+        self.assertEqual(stats["student_pass"], 24)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -885,7 +885,11 @@ def correct(
             "unreplayable": 0,
             "shortened_cuts": 0,
         }
-        seeds = seeds_for("train", per_family, offset=seed_offset)
+        pool = len(training_wordings(task_id))
+        seeds = wording_balanced_seeds(
+            task_id, (per_family + pool - 1) // pool,
+            offset=seed_offset, depth=1,
+        )[:per_family]
         for seed in seeds:
             # --- 1. what does the student actually do?
             try:
