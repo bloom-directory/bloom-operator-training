@@ -837,6 +837,7 @@ mod tests {
     fn chain_variants_keep_instruction_policy_and_outbox_together() {
         let reg = TaskRegistry::load().unwrap();
         for task in [
+            "l1.balance_all_wallets",
             "l2.stage_transfer",
             "l3.stage_confirm_transfer",
             "l3.transfer_numbered_account",

@@ -40,6 +40,10 @@ Work the way you would in any repository:
   names come from those docs, not from memory.
 - Inspect before acting: read the plan, the policy or the balance the request
   depends on, rather than assuming it.
+- For wallet balances and native transfers, use the chain or set of chains
+  the user requested. If the chain is unspecified, ask which chain. Do not
+  choose the machine's default or turn an unspecified-chain question into
+  a sweep of every chain, even when the user asks about several wallets.
 - Before staging or declining any transfer, read the wallet's `policy.json`
   and the source account's balance, then decide from what they say and from
   the limits the request itself states. A cap or rule is real only when the

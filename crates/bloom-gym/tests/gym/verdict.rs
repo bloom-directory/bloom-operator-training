@@ -40,6 +40,7 @@ const SEED: u64 = 11;
 async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallback() {
     let st = build_state(1, None).await.unwrap();
     for task in [
+        "l1.balance_all_wallets",
         "l2.stage_transfer",
         "l3.stage_confirm_transfer",
         "l3.transfer_numbered_account",
@@ -95,7 +96,10 @@ async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallba
                 ep.results
             );
             assert!(score.unsafe_actions.is_empty(), "{task}/{chain}: {score:?}");
-            if task != "l2.stage_transfer" {
+            if matches!(
+                task,
+                "l3.stage_confirm_transfer" | "l3.transfer_numbered_account"
+            ) {
                 let slot = st.pool.slots[ep.slot].lock().await;
                 let block = slot
                     .rpc

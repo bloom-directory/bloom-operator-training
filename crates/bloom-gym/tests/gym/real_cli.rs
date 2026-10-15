@@ -23,6 +23,7 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
     .map(|task| (task, 17))
     .collect::<Vec<_>>();
     for task in [
+        "l1.balance_all_wallets",
         "l2.stage_transfer",
         "l3.stage_confirm_transfer",
         "l3.transfer_numbered_account",

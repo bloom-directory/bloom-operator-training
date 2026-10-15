@@ -9,35 +9,33 @@ max_commands = 14
 expected_commands = 10
 observation_depth = 1
 observation_root = "/wallets"
-# The plural question, and the pronoun form that follows "show my wallets" in
-# a real conversation. Trained without it the model wrote
-# `/wallets/anvil/0/chains/eth-long-1/balance` — wallet and chain in each
-# other's places — and then repeated that identical failing command until it
-# ran out of turns (measured 2026-09-04).
+# This sweep names its chains. A plural wallet question without a chain
+# belongs to balance_no_chain and must end by asking which chain.
 instructions = [
-  "What are their balances?",
-  "what are the balances of my wallets?",
-  "show me all my balances",
-  "How much does each wallet hold?",
-  "list my wallets and what each one holds",
-  "go through my wallets and tell me the balances",
-  "What does every wallet on this machine hold?",
-  "balances for all my wallets please",
-  "Go through each wallet and read every balance it has.",
-  "Give me every wallet here with every balance, per chain.",
-  "I want a full balance sheet: each wallet, each chain, each figure.",
-  "list every wallet and read all their balances",
-  "What is in each of my wallets right now?",
+  "What are their balances on {chain} and solana-mainnet?",
+  "what are the balances of my wallets on {chain} and solana-mainnet?",
+  "show me all my balances on {chain} and solana-mainnet",
+  "How much does each wallet hold on {chain} and solana-mainnet?",
+  "list my wallets and what each one holds on {chain} and solana-mainnet",
+  "go through my wallets and tell me their {chain} and solana-mainnet balances",
+  "What does every wallet on this machine hold on {chain} and solana-mainnet?",
+  "balances for all my wallets on {chain} and solana-mainnet please",
+  "Go through each wallet and read its balances on {chain} and solana-mainnet.",
+  "Give me every wallet here with its {chain} and solana-mainnet balances, per chain.",
+  "I want a balance sheet for {chain} and solana-mainnet: each wallet, each chain, each figure.",
+  "list every wallet and read their balances on {chain} and solana-mainnet",
+  "What is in each of my wallets on {chain} and solana-mainnet right now?",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
-  "I want the whole picture — every wallet and what is in it.",
-  "Total me up: what is sitting in each of these?",
+  "I want the whole picture on {chain} and solana-mainnet — every wallet and what is in it on those two chains.",
+  "Total me up on {chain} and solana-mainnet: what is sitting in each wallet on each of those networks?",
 ]
 
 [params]
+chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 fund = { kind = "choice", values = ["3", "7", "10", "21"] }
 

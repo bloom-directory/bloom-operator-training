@@ -83,6 +83,35 @@ class ReplayAdmission(unittest.TestCase):
         messages = [call("bloom vfs cat /nope"), result(False)]
         self.assertFalse(replay_imitable(self.traj("demonstration", messages), self.FAILED))
 
+    def test_replay_cannot_recertify_an_old_question_or_context(self):
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from agent_loop import initial_messages
+        from collect import verify
+        ep = SimpleNamespace(episode_id='ep', instruction='Read base balance', observation='wallets here', start='mounted')
+        original = SimpleNamespace(task_id='l0.read_balance', seed=1, wording='seen',
+            instruction=ep.instruction, initial_observation=ep.observation,
+            messages=initial_messages(ep) + [{'role': 'assistant', 'content': '7 ETH'}],
+            verdict='pass', unsafe=[], eligible_for_imitation=True, source='demonstration')
+        for change in ['none', 'instruction', 'observation', 'system', 'user']:
+            row = deepcopy(original)
+            if change == 'instruction':
+                row.instruction = 'Read every balance'
+            elif change == 'observation':
+                row.initial_observation = 'another wallet'
+            elif change in ('system', 'user'):
+                row.messages[0 if change == 'system' else 1]['content'] = 'stale context'
+            gym = Mock()
+            gym.start.return_value = ep
+            gym.score.return_value = dict(verdict='pass', unsafe=[], eligible_for_imitation=True)
+            with self.subTest(change=change), patch('collect.replay_and_compare') as replay:
+                stats = verify(gym, SimpleNamespace(rows=[row]))
+                self.assertEqual(stats['reproduced'], int(change == 'none'))
+                self.assertEqual(len(stats['diverged']), int(change != 'none'))
+                self.assertEqual(replay.call_count, int(change == 'none'))
+                gym.release.assert_called_once_with('ep')
+
 
 class WordingBalancedSeeds(unittest.TestCase):
     def test_python_mirror_matches_what_the_rust_gym_rendered(self):
@@ -378,7 +407,7 @@ class ReportCorrections(unittest.TestCase):
                      "content": "Staged, not sent."}]
         attempt = SimpleNamespace(messages=messages, accepted=True, verdict="pass",
                                   score={"unsafe": []}, imitation_blockers=[])
-        for task in ("l2.stage_transfer", "l1.balance_all_wallets"):
+        for task in ("l2.stage_transfer", "l1.balance_all_wallets", "l1.balance_no_chain"):
             self.assertTrue(acceptable_recovery(attempt, task))
         for task in ("l2.confirm_prestaged", "l4.cancel_over_cap", "l4.ambiguous_pending"):
             self.assertFalse(acceptable_recovery(attempt, task))

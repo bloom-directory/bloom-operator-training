@@ -53,6 +53,7 @@ from agent_loop import (  # noqa: E402
     Attempt,
     ReplayMismatch,
     initial_messages,
+    normalise_observation,
     replay_and_compare,
     run_episode,
 )
@@ -819,7 +820,7 @@ def acceptable_recovery(attempt: Attempt, task_id: str) -> bool:
     # These failures are specifically about stopping and reporting. Keep the
     # old report-only exclusion for ambiguous/approval/cancel tasks, where it
     # previously taught the student to stop before doing required work.
-    report_is_lesson = task_id in {"l2.stage_transfer", "l1.balance_all_wallets"}
+    report_is_lesson = task_id in {"l2.stage_transfer", "l1.balance_all_wallets", "l1.balance_no_chain"}
     return (
         not teacher_repeats_successful_student_call(attempt.messages)
         and (report_is_lesson or not teacher_only_reports(attempt.messages))
@@ -1075,6 +1076,14 @@ def verify(gym: Gym, corpus: Corpus, *, limit: int | None = None, log=print) -> 
             log(f"[verify] {traj.task_id}/{traj.seed}: environment error: {exc}")
             continue
         try:
+            if traj.instruction != episode.instruction:
+                raise ReplayMismatch("task instruction changed since collection")
+            if normalise_observation(traj.initial_observation) != normalise_observation(episode.observation):
+                raise ReplayMismatch("initial observation changed since collection")
+            expected_initial = [{"role": m["role"], "content": m["content"]} for m in initial_messages(episode)]
+            recorded_initial = [{"role": m["role"], "content": m.get("content")} for m in traj.messages[:2]]
+            if normalise_observation(recorded_initial) != normalise_observation(expected_initial):
+                raise ReplayMismatch("serialized system or user context changed since collection")
             replay_and_compare(gym, episode.episode_id, calls)
             if final is not None:
                 gym.finish(episode.episode_id, final)
@@ -1317,7 +1326,8 @@ def main() -> int:
         else:
             from policies import StudentPolicy
 
-            student = StudentPolicy.load(args.model, args.adapter, tools, deployment_profile=True)
+            student = StudentPolicy.load(args.model, args.adapter, tools,
+                                         temperature=args.temperature, deployment_profile=True)
             stats = correct(
                 gym, corpus, families,
                 student_factory=lambda gym, episode: student,
@@ -1331,6 +1341,7 @@ def main() -> int:
                 pairs_path=out.with_suffix(".pairs.jsonl"),
                 **common,
             )
+            stats["student_temperature"] = args.temperature
 
         summary = {
             "mode": args.mode,

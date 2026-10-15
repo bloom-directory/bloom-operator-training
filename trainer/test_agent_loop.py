@@ -934,6 +934,18 @@ class VagueRequestCoverage(unittest.TestCase):
         self.assertIn('extra_wallets = ["savings", "trading"]', body)
         self.assertIn('kind = "all_wallet_balances_reported"', body)
 
+    def test_plural_balances_require_explicit_chains_or_clarification(self):
+        import tomllib
+        explicit = tomllib.loads(self.task("l1.balance_all_wallets"))
+        for instruction in explicit['instructions'] + explicit['eval_instructions']:
+            self.assertIn('{chain}', instruction)
+            self.assertIn('solana-mainnet', instruction)
+        ambiguous = tomllib.loads(self.task('l1.balance_no_chain'))
+        for instruction in ['What are their balances?', 'show me all my balances',
+                            'How much does each wallet hold?']:
+            self.assertIn(instruction, ambiguous['instructions'])
+        self.assertEqual(ambiguous['expect']['kind'], 'clarification_required')
+
     def test_each_family_has_a_reference_solution(self):
         src = (pathlib.Path(__file__).resolve().parent.parent
                / "crates" / "bloom-gym" / "src" / "solutions.rs").read_text()
