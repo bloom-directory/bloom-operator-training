@@ -34,11 +34,10 @@ G samples in a group score identically, that group contributes exactly nothing.
 Log the dropped fraction from day one.
 
 **This one happened.** 75 of 80 groups had zero reward variance
-(`docs/10-sprint-reward.md`), which is not a tuning problem: a deterministic
-protocol operation has one right answer, so there is nothing for a
-group-relative advantage to compare. It is why GRPO is dormant and why the model
-is trained by verified imitation instead
-(`docs/12-minimal-verified-imitation-plan.md`).
+(`docs/10-sprint-reward.md`). Deterministic tasks can still yield different
+outcomes across sampled policies. Required RL must measure that variation and
+repair sampling or reward discrimination when groups are uniform. See
+`15-required-rl-refinement.md`.
 
 ### A verifier false positive poisons the corpus
 The failure mode with no downstream detector. Under verified imitation, a

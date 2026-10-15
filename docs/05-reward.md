@@ -25,9 +25,9 @@ occurred.
 
 Everything below still holds and still runs. The graded rubric is what makes
 `bloom-gym calibrate` able to rank a partial attempt between a correct one and a
-hack, it is what `solved` measures in Gate A, and it is the thing that would be
-needed again if GRPO ever became justified. But nothing trains on it now, so a
-subtle mis-weighting is a reporting bug rather than a corpus-poisoning one.
+hack, and it is what `solved` measures in Gate A. Required RL must explicitly
+declare and verify the reward it optimizes. Reward bugs can corrupt policy
+updates; do not assume the current SFT-only behavior applies.
 `crates/bloom-gym/tests/verdict.rs` is what guards the boundary that *is*
 load bearing.
 

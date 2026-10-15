@@ -116,12 +116,11 @@ the accepted trajectories; `corpus.rejected.jsonl` holds summaries of what did
 not qualify, which is the only way to notice a family the teacher cannot solve
 rather than merely one it was unlucky on.
 
-## Day-to-day: GRPO (dormant)
+## Required RL and legacy single-turn commands
 
-GRPO is kept, not deleted. It made no measurable improvement
-(`docs/10-sprint-reward.md`) and `docs/12-minimal-verified-imitation-plan.md`
-lists the conditions under which it becomes justified again — none of which is
-deterministic tool use.
+On-policy RL must refine the SFT adapter. See `15-required-rl-refinement.md`.
+The commands below target the legacy single-turn trainer and do not complete
+multi-turn operator RL.
 
 One terminal, for a long run. The trainer starts its own env server and
 recycles it whenever RSS crosses the threshold, which is what keeps a 300-step

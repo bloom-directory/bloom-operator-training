@@ -149,8 +149,8 @@ answer.
 Spec: `docs/12-minimal-verified-imitation-plan.md`, which supersedes the
 training strategy in `docs/11-universal-vfs-agent-plan.md` and keeps every
 real-daemon, state-verification, safety and reproducibility requirement in this
-file. GRPO is dormant, not deleted; `docs/12` states the conditions under which
-it becomes justified again.
+file. On-policy RL refinement is required after SFT; see
+`docs/15-required-rl-refinement.md`. No SFT plateau or DPO gate is required.
 
 ### Phase 6 — The finish line
 `docs/09-definition-of-done.md` defines when the project is *done*: the four

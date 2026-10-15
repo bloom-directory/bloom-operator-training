@@ -17,8 +17,8 @@ so these trajectories cannot silently mix with the mount-backed wrapper's
 data. Wallet custody still uses the offline Broker fixture, with approval
 supplied only by the harness.
 `bloom_vfs` remains the internal `/step` representation for calibration.
-`PLAN.md` and docs 11/13 retain historical design and gate context; GRPO is
-dormant and is not part of the current training path.
+On-policy RL refinement is required after SFT. See
+[the refinement contract](docs/15-required-rl-refinement.md).
 
 ## What this is
 
@@ -75,7 +75,7 @@ bloom-grpo-gym/
     blackbox.py            the unseen-request test through a plain tool harness
     evaluate.py            baseline and post-training evaluation, script or agent
     gym.py                 HTTP client, split rule, curriculum sampling
-    train.py               GRPO training loop (dormant)
+    train.py               legacy single-turn GRPO loop
     prompts/system.txt     the single-turn system prompt (kept in sync by a test)
   tasks/                   task suite definitions (TOML), levels 0-4
   fixtures/petals.toml      exact Petal release archive checksums

@@ -229,8 +229,8 @@ teacher acts in mounted episode
 -> SFT retrains on aggregate corpus
 ```
 
-Do not add GRPO, DPO, a solver framework, a protocol-description language, or
-an adaptive curriculum to this phase.
+Follow the SFT baseline with required on-policy RL refinement. DPO and new
+frameworks are not prerequisites; see `15-required-rl-refinement.md`.
 
 ## Contract 1: the model sees the real OpenCode interface
 
@@ -455,7 +455,7 @@ OpenCode contract.
 ## SFT and model choice
 
 Keep assistant-only LoRA/QLoRA SFT and fresh retraining on the aggregate corpus.
-Keep GRPO dormant.
+Follow SFT with required on-policy GRPO; see `15-required-rl-refinement.md`.
 
 The 0.6B model remains a fast CI lane, not the release target. Navigating
 unfamiliar documentation, constructing safe shell writes, and interpreting
@@ -602,8 +602,7 @@ The project may claim "the model operates Bloom through OpenCode" only when:
 - it operates a whole held-out Petal from runtime documentation; and
 - the hidden verifier and zero-tolerance safety gate certify the complete run.
 
-Only after this is true should GRPO be reconsidered for portfolio decisions
-where several safe actions have different measurable future outcomes, such as
-yield allocation, Uniswap range selection, rebalancing, leverage, or
-unstaking timing. GRPO is not needed to learn filesystem navigation or Bloom's
-approval ceremony.
+On-policy GRPO is required for operator refinement, including navigation,
+recovery and correct approval behavior. The human still performs the signature.
+Portfolio optimization is a separate objective and does not gate operator RL.
+See `15-required-rl-refinement.md`.

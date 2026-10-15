@@ -2,12 +2,11 @@
 
 ## What actually trains the model
 
-**Verified imitation with on-policy expert correction**
-(`docs/12-minimal-verified-imitation-plan.md`), not GRPO. GRPO is dormant:
-`trainer/train.py` still works and is not deleted, but the run it produced made
-no measurable improvement — 75 of 80 groups had zero reward variance, because a
-deterministic protocol operation has one right answer and there is nothing for a
-group-relative advantage to compare (`docs/10-sprint-reward.md`).
+**SFT followed by required on-policy RL refinement.** Verified imitation and
+expert corrections provide the starting adapter. Implement and verify agent-lane
+GRPO, perform reward-based updates, and compare with SFT. See
+`15-required-rl-refinement.md`. Historical low reward variance requires better
+sampling and reward checks; it does not justify omitting operator RL.
 
 The recipe is one loop:
 

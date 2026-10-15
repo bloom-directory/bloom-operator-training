@@ -135,8 +135,8 @@ safety, reproducibility, and hardware requirements from `PLAN.md` and
 `docs/09-definition-of-done.md`.
 
 Do not build a solver framework, protocol descriptor language, task mutator,
-DPO pipeline, adaptive curriculum, self-play adversary, or multi-turn GRPO
-trainer. None is needed to test this idea.
+DPO pipeline, adaptive curriculum, or self-play adversary for the SFT baseline.
+Multi-turn GRPO is required afterward; see `15-required-rl-refinement.md`.
 
 ## Starting point
 
@@ -521,7 +521,7 @@ the full aggregate corpus. The present SFT run is short; fresh retraining is
 simpler and more reproducible than restoring optimizers or repeatedly tuning a
 drifting adapter.
 
-Leave `trainer/train.py` intact. GRPO is dormant, not deleted.
+Keep the legacy trainer until agent-lane RL replaces it. RL refinement is required.
 
 ## Build order
 
@@ -649,24 +649,17 @@ episodes.
 This can teach the model to operate an unfamiliar documented Petal. It cannot,
 by itself, teach optimal economic strategy in a new market.
 
-## When GRPO is justified
+## Required GRPO refinement
 
-Do not use GRPO for VFS syntax, path discovery, tool formatting, approval
-ceremonies, or deterministic protocol operations.
+On-policy RL must follow SFT, including for command correctness, navigation,
+recovery and efficiency. No SFT plateau, DPO gate or portfolio simulator is
+required for operator RL. Measure grouped reward variance and repair sampling
+or reward discrimination when groups are uniform. Unsafe attempts must score
+below failed attempts; correct outcomes must outrank command savings.
+See `15-required-rl-refinement.md`.
 
-GRPO is allowed later only when:
-
-- the model already operates the relevant Petals;
-- several safe actions are valid;
-- their future portfolio outcomes differ;
-- a deterministic simulator measures those outcomes;
-- sampled rewards have real variance;
-- imitation and correction have plateaued.
-
-Examples are yield allocation, unstaking timing, Uniswap range selection,
-rebalancing, leverage, liquidation risk, gas trade-offs, and position sizing.
-Use terminal risk-adjusted portfolio value net of fees, with structural safety
-violations as a hard zero.
+Portfolio optimization is a separate objective requiring a market simulator;
+operator success alone does not establish investment performance.
 
 On-policy distillation is also deferred. Shared vocabulary keeps it possible,
 but it still requires exact tokenizer compatibility, teacher logprobs, a KL
@@ -711,7 +704,6 @@ use the existing project clippy scope and document why.
 reference solvers for new Petals
 protocol descriptor framework
 DPO
-GRPO for deterministic tool use
 on-policy distillation
 adaptive curriculum
 adversarial self-play

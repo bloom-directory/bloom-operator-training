@@ -337,12 +337,10 @@ loudly if it does.
    ~4,900 warnings during one calibration sweep, and a noticeable slowdown.
    Upstream exposes no disabled-chain setting, so this is the least invasive
    option available; if v0.3.x ever adds one, take it.
-6. **GRPO is still dormant and should stay so.** `trainer/train.py` is a
-   working TRL `GRPOTrainer` written for the retired 0.6B single-turn path.
-   The recorded reason it was parked: 75 of 80 groups had zero reward variance.
-   The student has never emitted a pipeline, so RL cannot reinforce one — put
-   fan-out in the demonstrations first, then RL has something to sharpen.
-   `docs/12` sets the bar for resuming it.
+6. **On-policy RL refinement is required after SFT.** Implement and verify
+   agent-lane GRPO. The legacy single-turn trainer does not fulfill this.
+   No SFT plateau or DPO gate is a prerequisite. Low reward variance requires
+   better sampling/reward checks. See `docs/15-required-rl-refinement.md`.
 
 ## Things that cost a debugging cycle — don't repeat them
 

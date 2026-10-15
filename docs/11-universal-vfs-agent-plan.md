@@ -7,7 +7,7 @@ Primary outcome: one small coder-oriented model that can discover and operate Bl
 
 Authority: `PLAN.md` remains the record and gate contract for the completed one-shot baseline. This document is the implementation plan for the next architecture. Where it changes the Phase 5+ direction in `PLAN.md`, this document is authoritative only after the current baseline artifacts are frozen and the change is accepted as a new implementation slice.
 
-> **Superseded in one respect.** `docs/12-minimal-verified-imitation-plan.md` replaces this document's *training strategy* — multi-turn GRPO, the solver framework, the protocol descriptor language, the task mutator and the adaptive curriculum are all explicitly not built, and the model is trained by verified imitation with on-policy expert correction instead. The ambition in this document (one model that discovers and operates Bloom surfaces from VFS-visible documentation, with no protocol-specific code in the model) is unchanged and is what doc 12 is a minimal first step toward. Read 12 for what exists; read this for where it is going.
+> **Superseded in one respect.** `docs/12-minimal-verified-imitation-plan.md` replaces this document's *training strategy* — the solver framework, the protocol descriptor language, the task mutator and the adaptive curriculum are all explicitly not built, and the model is trained by verified imitation with on-policy expert correction instead. The ambition in this document (one model that discovers and operates Bloom surfaces from VFS-visible documentation, with no protocol-specific code in the model) is unchanged and is what doc 12 is a minimal first step toward. Read 12 for the SFT baseline and `15-required-rl-refinement.md` for required RL; read this for where it is going.
 
 ## 1. Executive decision
 
@@ -668,7 +668,7 @@ Evaluate each untrained and SFT-warm model on the identical corpus and held-out 
 1. **Tokenizer/action check:** prove all structural tokens, paths, hexadecimal identifiers, and JSON escapes are represented acceptably.
 2. **Behavior cloning:** SFT on multiple verified trajectories per scenario, including alternative valid paths and concise refusals.
 3. **Error-recovery SFT:** include trajectories with real tool errors and corrected next actions.
-4. **SFT gate:** measure held-out template/surface generalization and identify unsolved strata. Do not send SFT-perfect deterministic tasks to GRPO.
+4. **SFT baseline:** measure held-out template/surface generalization and identify unsolved strata. Sample fresh grouped rollouts for required GRPO; use measured reward variance to allocate updates rather than assuming deterministic tasks cannot benefit.
 5. **Optional preference stage:** sample several trajectories from the current model, score them with the independent verifier, construct same-prompt length-controlled chosen/rejected pairs, and compare DPO against equal-compute additional SFT. Promote DPO only on measured gain.
 6. **GRPO eligibility:** admit only formal tasks with nonzero safe reward variance, meaningful alternative decisions, and a verifier that ranks them correctly.
 7. **Multi-turn GRPO:** train complete live-feedback trajectories on eligible strata with adaptive curriculum and replay.

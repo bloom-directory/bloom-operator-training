@@ -8,7 +8,7 @@
   │   collect.py  teacher + student drive agent_loop.py │
   │   sft.py      prompt-masked SFT on teacher turns    │
   │   Qwen3-0.6B + LoRA                                 │
-  │   (trainer/train.py, GRPO, is dormant)              │
+  │   (agent-lane RL required after SFT)              │
   └───────────────┬─────────────────────────────────────┘
                   │ HTTP, JSON, localhost
   ┌───────────────▼─────────────────────────────────────┐
