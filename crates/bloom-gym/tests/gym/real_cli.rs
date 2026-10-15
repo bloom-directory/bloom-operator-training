@@ -65,17 +65,47 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
             pending_ids: episode::list_pending(&st.pool, &ep).await.unwrap(),
             wallet_chains: episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
         };
-        let mut script = bloom_gym::solutions::perfect_script(&ep.inst, &ctx);
-        if let Some(pending) = ctx.pending_ids.first() {
-            script = script.replace("{pending}", pending);
+        let script = bloom_gym::solutions::perfect_script(&ep.inst, &ctx);
+        let (lines, valid) = bloom_gym::dsl::parse_script(&script, ep.inst.max_commands());
+        assert!(valid);
+        for line in lines {
+            match line.cmd.unwrap() {
+                bloom_gym::dsl::Command::Approve => {
+                    episode::approve_episode(&st.pool, &mut ep).await.unwrap();
+                }
+                bloom_gym::dsl::Command::Done => {}
+                _ => {
+                    // The daemon allocates these IDs after staging/broadcast.
+                    // Resolve them at that turn, as the reference collector does.
+                    let mut raw = line.raw;
+                    for name in ["pending", "sent"] {
+                        let marker = format!("{{{name}}}");
+                        if raw.contains(&marker) {
+                            let slot = st.pool.slots[ep.slot].lock().await;
+                            let path =
+                                VfsPath::parse(&format!("{}/{name}", ep.inst.outbox())).unwrap();
+                            let entries = slot
+                                .machine()
+                                .unwrap()
+                                .daemon
+                                .vfs
+                                .list(&path)
+                                .await
+                                .unwrap();
+                            assert_eq!(entries.len(), 1, "{task}/{seed}/{name}");
+                            raw = raw.replace(&marker, &entries[0].name);
+                        }
+                    }
+                    episode::run_shell_lines(
+                        &st.pool,
+                        &mut ep,
+                        &bloom_gym::solutions::to_shell_lines(&raw),
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
         }
-        episode::run_shell_lines(
-            &st.pool,
-            &mut ep,
-            &bloom_gym::solutions::to_shell_lines(&script),
-        )
-        .await
-        .unwrap();
         let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
         episode::finish_episode(&mut ep, &report);
         let score = episode::score_episode(&st.pool, &ep).await.unwrap();
