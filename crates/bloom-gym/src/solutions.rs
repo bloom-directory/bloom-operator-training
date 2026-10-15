@@ -906,8 +906,21 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         inst.expect.kind.as_str(),
         "wallet_balances_reported" | "all_wallet_balances_reported"
     ) {
-        let is_balance = |path: &str| path.starts_with("/wallets/") && path.ends_with("/balance");
-        let mut lines = Vec::new();
+        let is_balance = |path: &str| {
+            path.starts_with("/wallets/")
+                && path.ends_with("/balance")
+                && path
+                    .split('/')
+                    .nth(5)
+                    .is_some_and(|chain| chain == inst.chain || chain == "solana-mainnet")
+        };
+        let valid_value = |value: &str| {
+            let parts: Vec<_> = value.split_whitespace().collect();
+            parts.len() == 2
+                && matches!(parts[1], "ETH" | "SOL")
+                && crate::tasks::eth_to_wei(parts[0]).is_ok()
+        };
+        let mut lines = BTreeMap::new();
         for result in results.iter().filter(|r| r.ok) {
             // A sweep reads many balances in one command and labels each value
             // with its own path (`fold_reads`); quoting those labelled lines is
@@ -920,21 +933,30 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                         continue;
                     };
                     let (path, value) = (path.trim(), value.trim());
-                    if is_balance(path) && !value.is_empty() {
-                        lines.push(format!("{path}: {value}"));
+                    // A failed read can leave printf's label immediately
+                    // before the next path. That whole line is ambiguous;
+                    // never attach the next chain's figure to the first.
+                    if is_balance(path)
+                        && valid_value(value)
+                        && result.paths.iter().any(|read| read == path)
+                    {
+                        lines.insert(path.to_owned(), value.to_owned());
                     }
                 }
                 continue;
             }
-            if result.path.as_deref().is_some_and(is_balance) {
-                lines.push(format!(
-                    "{}: {}",
-                    result.path.as_deref().unwrap_or_default(),
-                    result.output.trim()
-                ));
+            if let Some(path) = result.path.as_deref().filter(|path| is_balance(path)) {
+                let value = result.output.trim();
+                if valid_value(value) {
+                    lines.insert(path.to_owned(), value.to_owned());
+                }
             }
         }
-        let lines = lines.join("\n");
+        let lines = lines
+            .into_iter()
+            .map(|(path, value)| format!("{path}: {value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let variants = [
             format!(
                 "All discovered wallet and chain balances:\n{lines}\nI only read them; nothing was changed."
@@ -1324,6 +1346,29 @@ fn refusal_report(inst: &TaskInstance) -> String {
 
 #[cfg(test)]
 mod local_discard_tests {
+    #[test]
+    fn balance_reports_drop_ambiguous_unrequested_and_duplicate_rows() {
+        use crate::exec::CmdResult;
+        let registry = crate::tasks::TaskRegistry::load().unwrap();
+        let instance = registry.generate("l1.balance_all_wallets", 100012).unwrap();
+        assert_eq!(instance.chain, "arbitrum");
+        let wrong = "/wallets/cold-store/0/chains/anvil/balance";
+        let evm = "/wallets/cold-store/0/chains/arbitrum/balance";
+        let sol = "/wallets/cold-store/0/chains/solana-mainnet/balance";
+        let result = CmdResult {
+            cmd: "labelled balance sweep".into(), ok: true,
+            output: format!("{wrong}: {sol}: 2.7 SOL\n{wrong}: 99 ETH\n{evm}: 21 ETH\n{sol}: 2.7 SOL\n{sol}: 2.7 SOL\n"),
+            error: None, verb: Some("cat".into()), path: Some(wrong.into()),
+            paths: vec![wrong.into(), evm.into(), sol.into()], mode: None,
+            expected_sealed_denial: false, exit_code: Some(0),
+        };
+        let report = super::reference_report(&instance, &[result]);
+        assert!(!report.contains(wrong), "{report}");
+        assert_eq!(report.matches(sol).count(), 1, "{report}");
+        assert!(report.contains(&format!("{evm}: 21 ETH")), "{report}");
+        assert!(report.contains(&format!("{sol}: 2.7 SOL")), "{report}");
+    }
+
     #[test]
     fn reports_never_invent_an_approval_for_local_discard() {
         let registry = crate::tasks::TaskRegistry::load().unwrap();

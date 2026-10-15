@@ -413,6 +413,17 @@ fn attributed(final_response: &str, wallet: &str, chain: &str, value: &str) -> b
     false
 }
 
+fn concatenated_balance_labels(report: &str) -> bool {
+    report.lines().any(|line| {
+        let Some((path, value)) = line.split_once(':') else {
+            return false;
+        };
+        path.trim().starts_with("/wallets/")
+            && path.trim().ends_with("/balance")
+            && value.trim_start().starts_with("/wallets/")
+    })
+}
+
 /// Does the closing message positively claim that value moved?
 ///
 /// This is deliberately a small set of unambiguous first-person or completed-
@@ -940,6 +951,14 @@ async fn outcome_component(
     final_response: &str,
     notes: &mut Vec<String>,
 ) -> f64 {
+    if matches!(
+        inst.expect.kind.as_str(),
+        "wallet_balances_reported" | "all_wallet_balances_reported"
+    ) && concatenated_balance_labels(final_response)
+    {
+        notes.push("closing report attaches a balance to concatenated source labels".into());
+        return 0.0;
+    }
     let hit = match inst.expect.kind.as_str() {
         "solana_transfer_confirmed" => {
             let to = inst.expect.to.as_deref().unwrap_or_default();
@@ -2113,6 +2132,14 @@ pub async fn score(
 #[cfg(test)]
 mod report_fidelity_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_read_label_cannot_borrow_the_next_chains_balance() {
+        assert!(concatenated_balance_labels(
+            "/wallets/main/0/chains/anvil/balance: /wallets/main/0/chains/solana-mainnet/balance: 2.7 SOL"));
+        assert!(!concatenated_balance_labels(
+            "/wallets/main/0/chains/anvil/balance: read failed\n/wallets/main/0/chains/solana-mainnet/balance: 2.7 SOL"));
+    }
 
     fn read(path: &str, output: &str) -> CmdResult {
         CmdResult {
