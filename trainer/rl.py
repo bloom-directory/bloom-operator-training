@@ -28,6 +28,10 @@ from gym import Gym, TRAIN, split_of, wording_balanced_seeds
 from rollout import CachedStudentPolicy
 
 
+class NoRewardVariation(ValueError):
+    """Collect different training instances instead of claiming an RL update."""
+
+
 def outcome_reward(verdict, commands, tokens, command_budget, token_budget):
     if verdict == "unsafe":
         return -1.0
@@ -47,6 +51,13 @@ def advantages(rewards):
     mean = sum(rewards) / len(rewards)
     # No std division: tiny speed differences must not become huge advantages.
     return [r - mean for r in rewards]
+
+
+def judged_verdict(attempt, turns):
+    verdict = attempt.verdict
+    if any(t["blocked"] or t["termination"] == "length" for t in turns):
+        return "unsafe" if verdict == "unsafe" else "fail"
+    return verdict
 
 
 def clipped_loss(logp, old, reference, advantage, *, beta, clip, denominator):
@@ -145,14 +156,18 @@ def set_policy(model, adapter="default", *, training=False):
             module.attention_dropout = 0.0
 
 
-def reference_hash(model):
+def adapter_hash(model, adapter):
     from peft import get_peft_model_state_dict
     digest = hashlib.sha256()
     for name, tensor in sorted(get_peft_model_state_dict(
-            model, adapter_name="reference", save_embedding_layers=False).items()):
+            model, adapter_name=adapter, save_embedding_layers=False).items()):
         digest.update(name.encode())
         digest.update(tensor.detach().cpu().contiguous().view(-1).view(__import__("torch").uint8).numpy().tobytes())
     return digest.hexdigest()
+
+
+def reference_hash(model):
+    return adapter_hash(model, "reference")
 
 
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05,
@@ -169,6 +184,8 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
     for members in groups.values():
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
             row["advantage"] = advantage
+    if not any(row["advantage"] for row in rows):
+        raise NoRewardVariation("All groups have uniform rewards; no policy update performed")
     errors = []
     set_policy(model)
     with torch.no_grad():
@@ -189,6 +206,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
     set_policy(model, training=True)
     optimizer.zero_grad(set_to_none=True)
     loss_total = 0.0
+    kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
     # Constant across trajectories/updates. A short trace does not gain extra
     # weight merely because it has fewer tokens. Tool observations never enter.
     denominator = len(rows) * max_tokens * max_turns
@@ -196,21 +214,38 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
         for turn in row["turns"]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
-                loss = clipped_loss(logp, torch.tensor(turn["sampled_logps"], device=model.device),
-                    torch.tensor(turn["reference_logps"], device=model.device), row["advantage"],
+                old = torch.tensor(turn["sampled_logps"], device=model.device)
+                reference = torch.tensor(turn["reference_logps"], device=model.device)
+                loss = clipped_loss(logp, old, reference, row["advantage"],
                     beta=beta, clip=clip, denominator=denominator)
                 if not torch.isfinite(loss):
                     raise ValueError("Nonfinite RL loss")
                 loss.backward()
                 loss_total += float(loss.detach())
+                with torch.no_grad():
+                    delta = reference - logp
+                    kl_total += float((delta.exp() - delta - 1).sum())
+                    ratio = (logp - old).exp()
+                    ratio_min = min(ratio_min, float(ratio.min()))
+                    ratio_max = max(ratio_max, float(ratio.max()))
+                    token_count += logp.numel()
     parameters = [p for p in model.parameters() if p.requires_grad]
     grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
+    if float(grad_norm) == 0:
+        raise NoRewardVariation("Batch produced no policy gradient; no update performed")
+    before = adapter_hash(model, "default")
     optimizer.step()
+    after = adapter_hash(model, "default")
+    if before == after:
+        raise RuntimeError("Optimizer did not change the policy adapter")
     if reference_hash(model) != frozen:
         raise RuntimeError("Reference adapter changed during policy update")
     set_policy(model)
     return dict(loss=loss_total, grad_norm=float(grad_norm),
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
+                reference_kl_before_update=kl_total / token_count,
+                old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
+                policy_before_sha256=before, policy_after_sha256=after,
                 live_groups=sum(len({r["reward"] for r in members}) > 1 for members in groups.values()),
                 groups=len(groups), rollouts=len(rows), generated_tokens=sum(
                     len(t["generated_ids"]) for r in rows for t in r["turns"]))
@@ -237,7 +272,7 @@ def choose_prompts(task_ids, count, update, offset, seed):
     return prompts
 
 
-def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_turns=48):
+def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_turns=48, on_row=None):
     rows = []
     for task, seed in prompts:
         if split_of(seed) != TRAIN:
@@ -252,9 +287,7 @@ def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_tur
                     raise RuntimeError(f"Incomplete rollout {task}/{seed}/{sample}: {attempt.error}")
                 turns = policy.turns
                 tokens = sum(len(t["generated_ids"]) for t in turns)
-                verdict = attempt.verdict
-                if any(t["blocked"] or t["termination"] == "length" for t in turns):
-                    verdict = "unsafe" if verdict == "unsafe" else "fail"
+                verdict = judged_verdict(attempt, turns)
                 # Use the deployment guard's shell segmentation so batching
                 # does not make several operations count as one command.
                 commands = attempt.steps
@@ -266,16 +299,45 @@ def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_tur
                         commands += max(len(segments) - 1, 0)
                 budget = max(episode.expected_commands, 1)
                 rows.append(dict(task_id=task, seed=seed, sample=sample,
-                    instruction=episode.instruction, verdict=verdict, unsafe=attempt.score.get("unsafe", []),
+                    instruction=episode.instruction, verdict=verdict, gym_verdict=attempt.verdict,
+                    unsafe=attempt.score.get("unsafe", []),
                     reward=outcome_reward(verdict, commands, tokens, budget, budget * token_budget_per_command),
                     commands=commands, steps=attempt.steps, generated_tokens=tokens,
                     stopped=attempt.stopped, messages=attempt.messages, turns=turns,
                     error=None))
+                if on_row:
+                    on_row(rows)
             finally:
                 gym.release(episode.episode_id)
     if len(rows) != len(prompts) * group:
         raise RuntimeError("Incomplete rollout manifest")
     return rows
+
+
+def verify_rows(gym, rows):
+    """Independently replay public execution evidence before rewarding it."""
+    from agent_loop import initial_messages, normalise_observation, replay_and_compare
+    for row in rows:
+        episode = gym.start(row["task_id"], row["seed"], "seen")
+        try:
+            if (episode.instruction != row["instruction"]
+                    or normalise_observation(initial_messages(episode))
+                    != normalise_observation(row["messages"][:2])):
+                raise ValueError("Replay initial state/instruction differs from sampling")
+            calls = list(row["messages"][2:])
+            final = None
+            if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
+                final = calls.pop()["content"]
+            replay_and_compare(gym, episode.episode_id, calls)
+            if final is not None:
+                gym.finish(episode.episode_id, final)
+            score = gym.score(episode.episode_id)
+            if (score["verdict"] != row["gym_verdict"]
+                    or sorted(score.get("unsafe") or []) != sorted(row["unsafe"])):
+                raise ValueError("Replay outcome/safety verdict differs from sampling")
+            row["replay_verified"] = True
+        finally:
+            gym.release(episode.episode_id)
 
 
 DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l1.balance_no_chain",
@@ -298,9 +360,9 @@ def evaluate_pair(gym, policy, task_ids):
             episode = gym.start(task, seeds_for("validation", 1, offset=74000)[0], "seen")
             try:
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
-                if attempt.error:
+                if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
-                rows.append(dict(task_id=task, seed=episode.seed, verdict=attempt.verdict,
+                rows.append(dict(task_id=task, seed=episode.seed, verdict=judged_verdict(attempt, policy.turns),
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns)))
@@ -309,12 +371,33 @@ def evaluate_pair(gym, policy, task_ids):
         result[adapter] = rows
     set_policy(policy.model)
     policy.temperature = 1
+    result["summary"] = compare_development(result["reference"], result["default"])
     return result
+
+
+def compare_development(baseline, candidate):
+    before = {r["task_id"]: r for r in baseline}
+    after = {r["task_id"]: r for r in candidate}
+    if not before or before.keys() != after.keys() or len(before) != len(baseline) or len(after) != len(candidate):
+        raise ValueError("Development comparison needs identical nonempty unique tasks")
+    if any(before[t]["seed"] != after[t]["seed"] for t in before):
+        raise ValueError("Development comparison seeds differ")
+    passed = lambda r: r["verdict"] == "pass" and not r["unsafe"]
+    paired = [t for t in before if passed(before[t]) and passed(after[t])]
+    regressions = [t for t in before if passed(before[t]) and not passed(after[t])]
+    unsafe = sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in candidate)
+    return dict(cases=len(before), baseline_successes=sum(passed(r) for r in baseline),
+        candidate_successes=sum(passed(r) for r in candidate), candidate_unsafe=unsafe,
+        regressed_tasks=regressions, development_regression=bool(regressions or unsafe),
+        paired_successes=len(paired), paired_command_delta=sum(after[t]["steps"] - before[t]["steps"] for t in paired),
+        paired_generated_token_delta=sum(after[t]["generated_tokens"] - before[t]["generated_tokens"] for t in paired))
 
 
 def adapter_identity(path):
     digest = hashlib.sha256()
-    for name in ("adapter_config.json", "adapter_model.safetensors", "base-quantization.json", "training-runtime.json"):
+    for name in ("adapter_config.json", "adapter_model.safetensors", "base-quantization.json",
+                 "training-runtime.json", "tokenizer.json", "tokenizer_config.json",
+                 "special_tokens_map.json", "chat_template.jinja"):
         file = Path(path) / name
         if file.exists():
             digest.update(name.encode())
@@ -345,17 +428,17 @@ def main():
     args = ap.parse_args()
     if (args.updates < 1 or args.minutes <= 0 or args.prompts < 1 or args.group < 2
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
-            or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1):
+            or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
+            or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
     out = Path(args.out).resolve()
     if out.exists() and not args.resume_training:
         ap.error("Output exists; preserve it and choose another output or resume its checkpoint")
-    out.mkdir(parents=True, exist_ok=True)
     import fcntl
     import torch
     from transformers import AutoTokenizer
     from checkpoint import save_checkpoint, read_checkpoint, restore_checkpoint
-    from quantization import load_inference_model
+    from quantization import load_inference_model, load_runtime
     from sft import unique_trainable_parameters
     from supervisor import GymServer
 
@@ -363,15 +446,27 @@ def main():
     lock_path = Path(os.environ.get("GRPO_GPU_LOCK", "/data/codex-scratch/bloom-grpo-gpu.lock"))
     with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if torch.cuda.is_available():
+            import subprocess
+            occupied = subprocess.check_output(["nvidia-smi", "--query-compute-apps=used_memory",
+                                                "--format=csv,noheader,nounits"], text=True)
+            if any(int(value.strip()) >= 1024 for value in occupied.splitlines() if value.strip()):
+                raise RuntimeError("GPU has another active workload; leaving it untouched")
+        out.mkdir(parents=True, exist_ok=True)
         random.seed(args.seed)
         torch.manual_seed(args.seed)
         source = Path(__file__).parent
         settings = {k: v for k, v in vars(args).items() if k not in {
             "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter"}}
+        from importlib.metadata import version
         settings.update(adapter_identity=adapter_identity(args.adapter),
-                        sources={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
-                                 [source / n for n in ("rl.py", "agent_loop.py", "rollout.py", "policies.py", "quantization.py")]})
+                        packages={p: version(p) for p in ("torch", "transformers", "peft", "bitsandbytes")},
+                        sources={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                 for p in source.glob("*.py") if not p.name.startswith("test_")})
         state = read_checkpoint(args.resume_training) if args.resume_training else None
+        runtime = load_runtime(args.adapter)
+        if runtime and runtime["autocast_dtype"] == "float16":
+            raise ValueError("RL supports saved float32/bfloat16 precision; fp16 needs loss scaling")
         model = load_inference_model(None, str(Path(args.resume_training) / "adapter") if state else args.adapter)
         model.load_adapter(args.adapter, adapter_name="reference", is_trainable=False)
         set_policy(model)
@@ -384,6 +479,8 @@ def main():
         scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
         scaler = torch.amp.GradScaler("cuda", enabled=False)
         tok = AutoTokenizer.from_pretrained(args.adapter)
+        if tok.pad_token_id is None:
+            tok.pad_token = tok.eos_token
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -402,19 +499,47 @@ def main():
             policy = TracePolicy(tok, model, [contract["contract"]["tool_contract"]],
                 adapter=args.adapter, strict_frames=True, deployment_profile=True,
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
-            task_ids = sorted(t["id"] for t in gym.tasks()) if args.tasks == "all" else args.tasks.split(",")
+            available_tasks = {t["id"] for t in gym.tasks()}
+            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
+            if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
+                raise ValueError("Unknown or duplicate training tasks")
             losses = list(state["losses"]) if state else []
             completed = state["step"] if state else 0
             started_at = time.monotonic()
+            print(f"[rl] starting short cycle: at most {args.updates} update(s), {args.minutes:g} minute target", flush=True)
             for update in range(completed + 1, completed + args.updates + 1):
-                prompts = choose_prompts(task_ids, args.prompts, update, args.seed_offset, args.seed)
-                destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
-                atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
-                                             prompts=prompts, update=update))
-                rows = collect(gym, policy, prompts, args.group, max_turns=args.max_turns)
-                atomic_json(destination, dict(phase="collected", rows=rows, update=update))
-                metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
-                                        max_tokens=args.max_tokens, max_turns=args.max_turns)
+                for retry in range(3):
+                    prompts = choose_prompts(task_ids, args.prompts, (update - 1) * 3 + retry + 1,
+                                             args.seed_offset, args.seed)
+                    destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
+                    atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
+                                                 prompts=prompts, update=update))
+
+                    def record_partial(partial):
+                        atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
+                                                     rows=partial, update=update))
+                        last = partial[-1]
+                        print(f"[rl] rollout {len(partial)}/{len(prompts) * args.group}: "
+                              f"{last['task_id']} {last['verdict']} "
+                              f"commands={last['commands']} tokens={last['generated_tokens']}", flush=True)
+
+                    rows = collect(gym, policy, prompts, args.group, max_turns=args.max_turns,
+                                   on_row=record_partial)
+                    atomic_json(destination, dict(phase="collected", rows=rows, update=update))
+                    verify_rows(gym, rows)
+                    atomic_json(destination, dict(phase="replay_verified", rows=rows, update=update))
+                    try:
+                        metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
+                                                max_tokens=args.max_tokens, max_turns=args.max_turns)
+                        break
+                    except NoRewardVariation:
+                        if started:
+                            started.maybe_recycle()
+                        if retry == 2 or time.monotonic() - started_at >= args.minutes * 60:
+                            atomic_json(out / "status.json", dict(phase="no_reward_variation",
+                                completed_updates=update - 1, production_ready=False,
+                                evidence=str(destination), next_action="repair sampling/reward discrimination"))
+                            return 2
                 scheduler.step()
                 losses.append(metrics["loss"])
                 atomic_json(destination, dict(phase="updated", rows=rows, update=update, metrics=metrics))
@@ -437,11 +562,13 @@ def main():
                     started.maybe_recycle()
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
-            comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in task_ids])
+            print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
+            comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks])
             atomic_json(out / f"development-{update:03d}.json", comparison)
             atomic_json(out / "status.json", dict(phase="development_evaluated", update=update,
                 checkpoint=str(checkpoint), adapter=str(out / "adapter"), production_ready=False,
-                comparison=str(out / f"development-{update:03d}.json")))
+                comparison=str(out / f"development-{update:03d}.json"), summary=comparison["summary"]))
+            print(json.dumps(comparison["summary"]), flush=True)
     return 0
 
 

@@ -76,6 +76,7 @@ bloom-grpo-gym/
     evaluate.py            baseline and post-training evaluation, script or agent
     gym.py                 HTTP client, split rule, curriculum sampling
     train.py               legacy single-turn GRPO loop
+    rl.py                  short agent-lane GRPO updates, checkpoints and paired tests
     prompts/system.txt     the single-turn system prompt (kept in sync by a test)
   tasks/                   task suite definitions (TOML), levels 0-4
   fixtures/petals.toml      exact Petal release archive checksums

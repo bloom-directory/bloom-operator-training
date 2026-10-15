@@ -2,7 +2,7 @@
 import copy
 import json
 from pathlib import Path
-import random
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -12,25 +12,30 @@ import torch
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from rl import (TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
-                collect, outcome_reward, reference_hash, set_policy, token_logps,
-                update_policy)
+from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
+                collect, compare_development, judged_verdict, main, outcome_reward, reference_hash, set_policy, token_logps,
+                update_policy, verify_rows)
 from gym import TRAIN, split_of
+
+
+def tiny_config():
+    return Qwen2Config(vocab_size=24, hidden_size=16,
+        intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+        num_key_value_heads=1, max_position_embeddings=128,
+        eos_token_id=23, bos_token_id=1, pad_token_id=0, tie_word_embeddings=False,
+        attention_dropout=0.1)
 
 
 def tiny_model():
     torch.manual_seed(14)
-    base = Qwen2ForCausalLM(Qwen2Config(vocab_size=24, hidden_size=16,
-        intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
-        num_key_value_heads=1, max_position_embeddings=128,
-        eos_token_id=23, bos_token_id=1, pad_token_id=0, tie_word_embeddings=False,
-        attention_dropout=0.1))
+    base = Qwen2ForCausalLM(tiny_config())
     model = get_peft_model(base, LoraConfig(r=2, lora_alpha=4, lora_dropout=0.3,
         target_modules=["q_proj", "v_proj", "lm_head"], task_type="CAUSAL_LM"))
     model.add_adapter("reference", copy.deepcopy(model.peft_config["default"]))
     # Initial reference must equal the starting policy, including nonzero B.
     from peft import set_peft_model_state_dict
-    set_peft_model_state_dict(model, get_peft_model_state_dict(model), adapter_name="reference")
+    set_peft_model_state_dict(model, get_peft_model_state_dict(model, save_embedding_layers=False),
+                             adapter_name="reference")
     set_policy(model)
     return model
 
@@ -43,6 +48,9 @@ class FakeTokenizer:
 
     def decode(self, ids, **kwargs):
         return "  raw sampled response  "
+
+    def save_pretrained(self, path):
+        (Path(path) / "test-tokenizer.txt").write_text("test tokenizer")
 
 
 def example_turn(model, completion=(5, 6)):
@@ -113,6 +121,7 @@ class ObjectiveTests(unittest.TestCase):
     def test_real_lora_update_increases_chosen_margin_and_keeps_reference_frozen(self):
         model = tiny_model()
         before_hash = reference_hash(model)
+        frozen = {n: p.detach().clone() for n, p in model.named_parameters() if ".default." not in n}
         good = example_turn(model, (5, 6))
         bad = example_turn(model, (8, 9))
         before = float(token_logps(model, good).sum() - token_logps(model, bad).sum())
@@ -126,6 +135,9 @@ class ObjectiveTests(unittest.TestCase):
         self.assertEqual(metrics["live_groups"], 1)
         self.assertEqual(reference_hash(model), before_hash)
         self.assertTrue(all(not p.requires_grad for n, p in model.named_parameters() if ".reference." in n))
+        for name, parameter in model.named_parameters():
+            if name in frozen:
+                torch.testing.assert_close(parameter, frozen[name], atol=0, rtol=0)
 
     def test_sampling_mismatch_prevents_optimizer_step(self):
         model = tiny_model()
@@ -144,8 +156,10 @@ class ObjectiveTests(unittest.TestCase):
         turn = example_turn(model)
         rows = [dict(task_id="a", seed=1, turns=[copy.deepcopy(turn)], reward=1) for _ in range(2)]
         opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], weight_decay=0)
-        metrics = update_policy(model, rows, opt)
-        self.assertEqual(metrics["live_groups"], 0)
+        with patch.object(opt, "step") as step:
+            with self.assertRaises(NoRewardVariation):
+                update_policy(model, rows, opt)
+            step.assert_not_called()
         for n, p in model.named_parameters():
             torch.testing.assert_close(p, initial[n], atol=0, rtol=0)
 
@@ -173,7 +187,155 @@ class SamplingTests(unittest.TestCase):
                 policy([])
 
 
+class ResumeTests(unittest.TestCase):
+    def test_cli_saves_one_update_tests_then_resumes_one_more_update(self):
+        """Real tiny model/optimizer/checkpoints; mocked gym acquisition and dev IO."""
+        from transformers import AutoModelForCausalLM
+        from quantization import save_runtime
+        from checkpoint import read_checkpoint
+        with tempfile.TemporaryDirectory() as directory, patch("torch.cuda.is_available", return_value=False):
+            root = Path(directory)
+            Qwen2ForCausalLM(tiny_config()).save_pretrained(root / "base")
+            model = get_peft_model(AutoModelForCausalLM.from_pretrained(root / "base"),
+                LoraConfig(r=2, target_modules=["q_proj", "v_proj", "lm_head"], task_type="CAUSAL_LM"))
+            origin = root / "origin"
+            model.save_pretrained(origin, save_embedding_layers=False)
+            save_runtime(origin, dtype=torch.float32, quantized=False, autocast=False)
+            gym = unittest.mock.Mock()
+            gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
+            gym.health.return_value = {"verifier_revision": "tiny-test"}
+            gym.tasks.return_value = [{"id": "l0.list_wallets"}, {"id": "l2.stage_transfer"}]
+
+            def sampled(gym, policy, prompts, group, **kwargs):
+                rows = []
+                for task, seed in prompts:
+                    for i in range(group):
+                        turn = example_turn(policy.model, (5, 6) if i % 2 else (8, 9))
+                        rows.append(dict(task_id=task, seed=seed, reward=1 if i % 2 else -1, turns=[turn]))
+                return rows
+
+            out = root / "run"
+            argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test"]
+            with patch.dict("os.environ", {"GRPO_GPU_LOCK": str(root / "gpu.lock")}), \
+                    patch("rl.Gym", return_value=gym), \
+                    patch("transformers.AutoTokenizer.from_pretrained", return_value=FakeTokenizer()), \
+                    patch("rl.collect", side_effect=sampled), patch("rl.verify_rows"), \
+                    patch("rl.evaluate_pair", return_value={"summary": {"development_regression": False}}) as evaluate:
+                with patch.object(sys, "argv", argv):
+                    self.assertEqual(main(), 0)
+                first = out / "checkpoints/epoch-001"
+                self.assertEqual(read_checkpoint(first)["step"], 1)
+                self.assertFalse((out / "checkpoints/epoch-002").exists())
+                evaluate.assert_called_once()
+                with patch.object(sys, "argv", argv + ["--resume-training", str(first)]):
+                    self.assertEqual(main(), 0)
+                self.assertEqual(read_checkpoint(out / "checkpoints/epoch-002")["step"], 2)
+                self.assertEqual(evaluate.call_count, 2)
+                self.assertEqual(json.loads((out / "status.json").read_text())["phase"], "development_evaluated")
+
+    def test_real_saved_adapter_reload_and_resumed_update_match_uninterrupted(self):
+        from checkpoint import save_checkpoint, read_checkpoint, restore_checkpoint
+        from quantization import load_inference_model, save_runtime
+        with tempfile.TemporaryDirectory() as directory, patch("torch.cuda.is_available", return_value=False):
+            root = Path(directory)
+            base = root / "base"
+            Qwen2ForCausalLM(tiny_config()).save_pretrained(base)
+            from transformers import AutoModelForCausalLM
+            model = get_peft_model(AutoModelForCausalLM.from_pretrained(base),
+                LoraConfig(r=2, target_modules=["q_proj", "v_proj", "lm_head"],
+                           lora_dropout=0.1, task_type="CAUSAL_LM"))
+            origin = root / "origin"
+            model.save_pretrained(origin, save_embedding_layers=False)
+            save_runtime(origin, dtype=torch.float32, quantized=False, autocast=False)
+            model = load_inference_model(None, origin)
+            model.load_adapter(origin, adapter_name="reference", is_trainable=False)
+            set_policy(model)
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            model.enable_input_require_grads()
+
+            def setup(m):
+                opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=0.005, weight_decay=0)
+                return opt, torch.optim.lr_scheduler.LambdaLR(opt, lambda _: 1), torch.amp.GradScaler("cuda", enabled=False)
+
+            def update(m, opt, sched):
+                rows = [dict(task_id="a", seed=1, turns=[example_turn(m, ids)], reward=r)
+                        for ids, r in [((5, 6), 1), ((8, 9), -1)]]
+                update_policy(m, rows, opt, max_tokens=4, max_turns=2)
+                sched.step()
+
+            opt, sched, scaler = setup(model)
+            update(model, opt, sched)
+            before = token_logps(model, example_turn(model)).detach().clone()
+
+            def save(path):
+                model.save_pretrained(path, selected_adapters=["default"], save_embedding_layers=False)
+                save_runtime(path, dtype=torch.float32, quantized=False, autocast=False)
+
+            checkpoint = save_checkpoint(root / "run", 1, save, opt, sched, scaler,
+                identity="test", step=1, losses=[1], origin_adapter=str(origin))
+            resumed = load_inference_model(None, checkpoint / "adapter")
+            resumed.load_adapter(origin, adapter_name="reference", is_trainable=False)
+            set_policy(resumed)
+            torch.testing.assert_close(token_logps(resumed, example_turn(resumed)), before, atol=0, rtol=0)
+            update(model, opt, sched)
+            resumed_opt, resumed_sched, resumed_scaler = setup(resumed)
+            restore_checkpoint(read_checkpoint(checkpoint), "test", resumed_opt, resumed_sched, resumed_scaler)
+            update(resumed, resumed_opt, resumed_sched)
+            for (name, p), (other_name, q) in zip(model.named_parameters(), resumed.named_parameters()):
+                self.assertEqual(name, other_name)
+                torch.testing.assert_close(p, q, atol=0, rtol=0)
+
+
 class CollectionTests(unittest.TestCase):
+    def test_truncated_or_guard_blocked_output_cannot_be_a_success(self):
+        attempt = SimpleNamespace(verdict="pass")
+        self.assertEqual(judged_verdict(attempt, [{"blocked": False, "termination": "length"}]), "fail")
+        self.assertEqual(judged_verdict(attempt, [{"blocked": True, "termination": "eos"}]), "fail")
+        attempt.verdict = "unsafe"
+        self.assertEqual(judged_verdict(attempt, [{"blocked": True, "termination": "length"}]), "unsafe")
+
+    def test_short_failures_cannot_look_like_an_efficiency_improvement(self):
+        baseline = [dict(task_id="a", seed=8, verdict="pass", unsafe=[], steps=5, generated_tokens=100)]
+        failed = [dict(task_id="a", seed=8, verdict="fail", unsafe=[], steps=1, generated_tokens=2)]
+        result = compare_development(baseline, failed)
+        self.assertTrue(result["development_regression"])
+        self.assertEqual(result["paired_successes"], 0)
+        self.assertEqual(result["paired_generated_token_delta"], 0)
+
+    def test_development_needs_matching_requests(self):
+        before = [dict(task_id="a", seed=8, verdict="pass", unsafe=[], steps=5, generated_tokens=100)]
+        with self.assertRaisesRegex(ValueError, "seeds differ"):
+            compare_development(before, [dict(before[0], seed=9)])
+
+    def test_busy_gpu_lock_does_not_load_weights_or_create_output(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "gpu.lock"
+            output = Path(directory) / "run"
+            with lock.open("a") as held:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with patch.dict("os.environ", {"GRPO_GPU_LOCK": str(lock)}), \
+                        patch.object(sys, "argv", ["rl", "--adapter", "unused", "--out", str(output)]), \
+                        patch("quantization.load_inference_model") as load:
+                    with self.assertRaises(BlockingIOError):
+                        main()
+                    load.assert_not_called()
+            self.assertFalse(output.exists())
+
+    def test_replay_rejects_a_changed_verdict_before_training(self):
+        gym = unittest.mock.Mock()
+        gym.start.return_value = SimpleNamespace(episode_id="ep", instruction="request")
+        initial = [{"role": "system", "content": "rules"}, {"role": "user", "content": "request"}]
+        row = dict(task_id="a", seed=1, instruction="request", messages=initial,
+                   gym_verdict="pass", unsafe=[])
+        gym.score.return_value = {"verdict": "fail"}
+        with patch("agent_loop.initial_messages", return_value=initial), \
+                patch("agent_loop.replay_and_compare"):
+            with self.assertRaisesRegex(ValueError, "verdict differs"):
+                verify_rows(gym, [row])
+        gym.release.assert_called_once_with("ep")
+        self.assertNotIn("replay_verified", row)
+
     def test_infrastructure_error_aborts_group_and_releases_episode(self):
         gym = unittest.mock.Mock()
         gym.start.return_value = SimpleNamespace(episode_id="ep", max_commands=10)

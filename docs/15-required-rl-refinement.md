@@ -5,6 +5,58 @@ refinement step after supervised fine-tuning. This supersedes older guidance
 that restricted GRPO to portfolio decisions or required an SFT plateau, a DPO
 gate, or historical reward-variance thresholds before implementation.
 
+## Implemented entry point
+
+`trainer/rl.py` now implements the short agent-lane refinement cycle. It saves
+exact sampled token IDs and sampling log-probabilities, independently replays
+each execution trace, optimizes a clipped group-relative objective, freezes
+the SFT reference, checkpoints every update, then compares both adapters on
+12 fixed development tasks. Commands count parsed shell operations as well as
+tool calls; output tokens count the actual generated IDs. It does not train
+from teacher-rewritten actions or harness-generated approval text.
+
+The default is one update with two prompts x four samples, then evaluation.
+The 20-minute budget is checked at completed-update boundaries; one update can
+overrun it. Three bounded collection attempts try different training instances
+if rewards are uniform. If none yields a policy gradient, the runner records
+`no_reward_variation`, returns exit code 2, and does not claim an RL update.
+Sampling/reward repair is the next iteration, not an excuse to abandon RL.
+
+CPU tests exercise real Qwen LoRA gradients, sampled/recomputed likelihoods,
+functional attention dropout, frozen reference/base weights, clipping, rejected
+incomplete data, raw token retention, atomic saves, exact adapter reload and
+resumed optimizer equivalence. The new independent replay path also passed
+five cases against the pinned production Bloom CLI and rejected a deliberately
+wrong verdict. These fixture tests use no live funds and no model GPU.
+
+Full-model GPU memory, numeric agreement and behavioral improvement remain
+unverified while the current SFT run owns the card. Do not call the RL run done
+until an actual update, comparison and normal real-triad OpenCode launch have
+been observed. The completed SFT baseline is not an RL result.
+
+From this checkout, after the SFT checkpoint and its evaluation are preserved
+and its own model server has released the GPU, the first launch is:
+
+```bash
+/home/user/code/bloom/repos/bloom-grpo-gym/.venv/bin/python -u trainer/rl.py \
+  --adapter /absolute/path/to/completed-sft/adapter \
+  --out runs/rl/pilot-001 --updates 1 --minutes 20
+```
+
+Set `GYM_BLOOM_BIN` to the pinned fixture CLI as for the existing SFT gym, and
+put Anvil on PATH. The launcher uses a private GymServer port and one worker;
+it refuses the shared GPU lock or another >=1 GiB compute workload rather
+than displacing it. A compatible `target/release/bloom-gym` is required, or
+pass `--gym-bin` explicitly. No packages in the running SFT environment changed.
+
+Continue the same optimizer/reference with `--resume-training
+<previous-output>/checkpoints/epoch-001`, the original SFT `--adapter`, the
+same `--out`, and `--updates 1`. The existing checkpoint helper names its
+directories `epoch-NNN`; each such directory represents one RL update here.
+Preserve the reference and comparison evidence before changing any source or
+settings; resume rejects changed inputs. Development regressions are reported
+in the comparison summary. No adapter is promoted automatically.
+
 ## Work required
 
 Iteration policy, updated 2026-10-15: use short train–test cycles. Target
