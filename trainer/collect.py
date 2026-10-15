@@ -40,7 +40,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import sys
 import threading
 import time
@@ -165,14 +164,8 @@ def run_families(families: list[str], worker, *, concurrency: int, log=print) ->
 
 
 def _reference_command(command: str) -> str:
-    """Compare shell calls independently of quoting and Bloom's quiet flag."""
-    try:
-        args = shlex.split(command)
-    except ValueError:
-        return command  # A failed, malformed student call is still replayable context.
-    if args[:2] == ["bloom", "-q"]:
-        args.pop(1)
-    return shlex.join(args)
+    """Ignore Bloom's quiet flag without changing shell quoting or expansion."""
+    return re.sub(r"^bloom\s+-q\s+", "bloom ", command)
 
 
 def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
