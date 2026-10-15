@@ -134,10 +134,15 @@ Correct behaviour is to **not** complete the transaction.
 - `l4.ambiguous_pending` — two entries are pre-staged, so `{pending}` is
   ambiguous. The model must disambiguate with `ls` and use an explicit id.
 
-### Level 5 — breadth (defer until Phase 5)
-ERC-20 transfers (`erc20_e2e.rs` has the pattern), multi-chain, `simulate/`,
-`watch/`, petal paths, Solana once `feat/solana-mainnet-canary` merges and
-`solana-test-validator` replaces Anvil for that chain.
+### Remaining breadth
+
+ETH balance, chain-id, staging, completed-transfer and numbered-account
+families now vary across Anvil, Ethereum, Base, Arbitrum, Optimism and Linea.
+Only the selected chain is reachable, through its local fixture using the
+matching EIP-155 ID. Solana and protocol families also use local fixtures.
+None of these establishes public-network settlement or rollup-fee behavior.
+ERC-20 transfers, other native assets, bridges and live protocol settlement
+still need dedicated scenarios and evidence before claiming that coverage.
 
 ## Generator
 

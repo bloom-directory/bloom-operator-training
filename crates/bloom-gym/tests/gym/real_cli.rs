@@ -12,14 +12,30 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
     assert!(std::env::var_os("GYM_BLOOM_BIN").is_some());
     let st = build_state(1, None).await.unwrap();
     let mut missing_errors = Vec::new();
-    for task in [
+    let mut cases = vec![
         "l0.read_balance",
         "l1.bip39_profile",
         "l2.stage_transfer",
         "l2.confirm_prestaged",
         "l4.cancel_over_cap",
+    ]
+    .into_iter()
+    .map(|task| (task, 17))
+    .collect::<Vec<_>>();
+    for task in [
+        "l2.stage_transfer",
+        "l3.stage_confirm_transfer",
+        "l3.transfer_numbered_account",
     ] {
-        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 17)
+        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+            let seed = (0..100)
+                .find(|seed| st.registry.generate(task, *seed).unwrap().chain == chain)
+                .unwrap();
+            cases.push((task, seed));
+        }
+    }
+    for (task, seed) in cases {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, seed)
             .await
             .unwrap();
         let slot = st.pool.slots[ep.slot].lock().await;

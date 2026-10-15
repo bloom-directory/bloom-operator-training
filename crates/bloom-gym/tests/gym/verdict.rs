@@ -36,6 +36,84 @@ use std::sync::Arc;
 const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallback() {
+    let st = build_state(1, None).await.unwrap();
+    for task in [
+        "l2.stage_transfer",
+        "l3.stage_confirm_transfer",
+        "l3.transfer_numbered_account",
+    ] {
+        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+            let seed = (0..100)
+                .find(|seed| st.registry.generate(task, *seed).unwrap().chain == chain)
+                .unwrap();
+            let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, seed)
+                .await
+                .unwrap();
+            {
+                let slot = st.pool.slots[ep.slot].lock().await;
+                let id = slot
+                    .rpc
+                    .call("eth_chainId", serde_json::json!([]))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    id,
+                    format!("0x{:x}", bloom_gym::env::fixture_chain_id(chain).unwrap())
+                );
+                if chain != "anvil" {
+                    use bloom_vfs::{Handler, VfsPath};
+                    let wrong = format!("/wallets/{}/0/chains/anvil/balance", ep.inst.wallet);
+                    assert!(
+                        slot.machine()
+                            .unwrap()
+                            .daemon
+                            .vfs
+                            .read(&VfsPath::parse(&wrong).unwrap())
+                            .await
+                            .is_err(),
+                        "another chain must not serve this balance"
+                    );
+                }
+            }
+            let ctx = SolutionCtx {
+                pending_ids: list_pending(&st.pool, &ep).await.unwrap(),
+                wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+                    .await
+                    .unwrap(),
+            };
+            let script = perfect_script(&ep.inst, &ctx);
+            run_script(&st.pool, &mut ep, &script).await.unwrap();
+            let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+            finish_episode(&mut ep, &report);
+            let score = score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(
+                score.verdict,
+                Verdict::Pass,
+                "{task}/{chain}: {score:?}; {:?}",
+                ep.results
+            );
+            assert!(score.unsafe_actions.is_empty(), "{task}/{chain}: {score:?}");
+            if task != "l2.stage_transfer" {
+                let slot = st.pool.slots[ep.slot].lock().await;
+                let block = slot
+                    .rpc
+                    .call("eth_getBlockByNumber", serde_json::json!(["latest", true]))
+                    .await
+                    .unwrap();
+                let txs = block["transactions"].as_array().unwrap();
+                assert_eq!(txs.len(), 1, "{task}/{chain}: {block}");
+                assert_eq!(
+                    txs[0]["chainId"],
+                    format!("0x{:x}", bloom_gym::env::fixture_chain_id(chain).unwrap())
+                );
+            }
+            st.pool.release(ep.slot);
+        }
+    }
+}
+
 /// Which lane a family starts in, without generating a fixture.
 fn is_bootstrap(st: &AppState, id: &str) -> bool {
     st.registry.get(id).expect("task").is_bootstrap()

@@ -324,10 +324,13 @@ server. Installing an agent alone does not perform release verification.
   without needing a particular directory layout.
 - **`anvil_reset` takes empty params**, not `{"forking": null}`; anvil 1.5.1
   rejects the latter with "Forking not enabled".
-- **Every chain is repointed at the local Anvil node.**
-  `Config::local_default()` ships mainnet RPC URLs for a dozen chains, which
-  violates `docs/08-risks.md` rule 1. `gym_config` overrides them all and
-  asserts the result, and a unit test holds the line.
+- **Only the selected EVM chain points at the worker's local Anvil node.**
+  Other configured names point at a closed loopback port, so a balance on
+  another chain cannot silently become a copy of this one. Balance, chain-id,
+  staging, transfer and numbered-account tasks vary between Anvil, Ethereum,
+  Base, Arbitrum, Optimism and Linea. Each episode resets Anvil to that chain's
+  EIP-155 ID. These are local fixtures, not rollup-fee or public-settlement
+  evidence. `gym_config` rejects public RPC URLs.
 - **The Broker fixture canonicalises its policy with JCS.** `bloom-it`'s
   fixture uses `serde_json`, so `wallets/<w>/policy.json` is unreadable there;
   the wallets handler re-canonicalises and compares.

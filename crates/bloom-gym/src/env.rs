@@ -247,7 +247,22 @@ fn unreachable_known_chain(name: &str, chain_id: u64, op_stack: bool) -> ChainSp
     spec
 }
 
+/// ETH-denominated fixtures. These exercise chain selection and EIP-155
+/// signing locally; they do not reproduce rollup fees or public settlement.
+pub fn fixture_chain_id(chain: &str) -> Result<u64> {
+    match chain {
+        "anvil" => Ok(31337),
+        "ethereum" => Ok(1),
+        "base" => Ok(8453),
+        "arbitrum" => Ok(42161),
+        "optimism" => Ok(10),
+        "linea" => Ok(59144),
+        _ => Err(anyhow!("unsupported active fixture chain: {chain}")),
+    }
+}
+
 pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
+    let chain_id = fixture_chain_id(chain)?;
     let mut cfg = Config::local_default();
     cfg.petals.preinstalled.clear();
     cfg.petals.runtime.clear();
@@ -271,6 +286,7 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     // network. A future release that adds a chain belongs in this list; the
     // config test fails until it is there.
     for (name, chain_id, op_stack) in [
+        ("anvil", 31337_u64, false),
         ("ethereum", 1_u64, false),
         ("base", 8453, true),
         ("tempo", 4217, false),
@@ -296,6 +312,8 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
 
     let mut spec = ChainSpec::anvil_default();
     spec.name = chain.to_string();
+    spec.chain_id = chain_id;
+    spec.infer_op_stack();
     spec.rpc_urls = vec![rpc_url.to_string()];
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
@@ -530,6 +548,12 @@ impl EnvSlot {
         std::fs::create_dir_all(&self.scratch_dir).map_err(|e| anyhow!("recreate scratch: {e}"))?;
 
         self.rpc.reset().await?;
+        self.rpc
+            .call(
+                "anvil_setChainId",
+                serde_json::json!([fixture_chain_id(chain)?]),
+            )
+            .await?;
         self.rpc.set_time(block_time).await?;
 
         let home_path = self.home_root.path().join("home");
@@ -648,6 +672,29 @@ mod tests {
     /// docs/08-risks.md rule 1, as a test rather than a hope: nothing the gym
     /// writes may name a non-local endpoint, before or after a round trip
     /// through the config file.
+    #[test]
+    fn active_chain_ids_are_distinct_and_other_rpcs_stay_unreachable() {
+        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+            let cfg = super::gym_config("http://127.0.0.1:9999", chain).unwrap();
+            assert_eq!(cfg.chains.len(), 14);
+            assert_eq!(
+                cfg.chains[chain].chain_id,
+                super::fixture_chain_id(chain).unwrap()
+            );
+            for (name, spec) in &cfg.chains {
+                assert_eq!(
+                    spec.rpc_urls,
+                    vec![if name == chain {
+                        "http://127.0.0.1:9999"
+                    } else {
+                        super::UNREACHABLE_LOOPBACK
+                    }]
+                );
+            }
+        }
+        assert!(super::gym_config("http://127.0.0.1:9999", "unknown").is_err());
+    }
+
     #[test]
     fn the_generated_config_names_no_remote_endpoint() {
         let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");

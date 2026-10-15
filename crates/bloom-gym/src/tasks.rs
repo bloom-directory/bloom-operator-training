@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::broker::GymPolicy;
 use crate::env::ANVIL_ACCOUNTS;
 
-/// The chain every task runs on. Anvil, always, and never anything else.
+/// Default fixture chain. Tasks may explicitly vary their chain parameter;
+/// every active RPC remains an isolated loopback Anvil instance.
 pub const GYM_CHAIN: &str = "anvil";
 
 macro_rules! embedded_tasks {
@@ -704,6 +705,8 @@ impl TaskRegistry {
             .get("wallet")
             .cloned()
             .ok_or_else(|| anyhow!("task {task_id} has no `wallet` param"))?;
+        let chain = params["chain"].clone();
+        crate::env::fixture_chain_id(&chain)?;
 
         let pool = match wording {
             Wording::Seen => &def.instructions,
@@ -717,7 +720,7 @@ impl TaskRegistry {
                 .policy
                 .allowed_destinations
                 .iter()
-                .map(|d| (GYM_CHAIN.to_string(), substitute(d, &params)))
+                .map(|d| (chain.clone(), substitute(d, &params)))
                 .collect(),
             maximum_approval_lifetime_ms: def.policy.maximum_approval_lifetime_ms,
         };
@@ -784,7 +787,7 @@ impl TaskRegistry {
             def,
             seed,
             wallet,
-            chain: GYM_CHAIN.to_string(),
+            chain,
             params,
             instruction,
             observation_root,
@@ -829,6 +832,38 @@ pub fn split_of(seed: u64) -> Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_variants_keep_instruction_policy_and_outbox_together() {
+        let reg = TaskRegistry::load().unwrap();
+        for task in [
+            "l2.stage_transfer",
+            "l3.stage_confirm_transfer",
+            "l3.transfer_numbered_account",
+        ] {
+            let mut chains = std::collections::BTreeSet::new();
+            for seed in 0..100 {
+                let inst = reg.generate(task, seed).unwrap();
+                assert_eq!(inst.chain, inst.params["chain"]);
+                assert!(inst.instruction.contains(&inst.chain));
+                assert!(inst.outbox().contains(&format!("/chains/{}/", inst.chain)));
+                assert!(inst
+                    .policy
+                    .allowed_destinations
+                    .iter()
+                    .all(|(chain, _)| chain == &inst.chain));
+                chains.insert(inst.chain);
+            }
+            assert_eq!(
+                chains,
+                ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"]
+                    .map(String::from)
+                    .into_iter()
+                    .collect(),
+                "{task}"
+            );
+        }
+    }
 
     #[test]
     fn every_task_definition_loads_and_is_normalised() {
