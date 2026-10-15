@@ -170,6 +170,19 @@ def reference_hash(model):
     return adapter_hash(model, "reference")
 
 
+def group_signal(members):
+    """Spend update time on outcome/command differences or material token savings."""
+    rewards = [r["reward"] for r in members]
+    if max(rewards) - min(rewards) >= 0.5:
+        return "outcome"
+    if len({r.get("commands") for r in members}) > 1:
+        return "commands"
+    tokens = [sum(len(t["generated_ids"]) for t in r["turns"]) for r in members]
+    if max(tokens) - min(tokens) >= max(16, math.ceil(0.1 * sum(tokens) / len(tokens))):
+        return "tokens"
+    return None
+
+
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05,
                   max_tokens=192, max_turns=48):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
@@ -181,15 +194,21 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
         groups.setdefault((row["task_id"], row["seed"]), []).append(row)
     if not groups:
         raise ValueError("No rollout groups")
-    for members in groups.values():
+    learning_rows = []
+    signals = {}
+    for key, members in groups.items():
+        signal = group_signal(members)
+        signals[f"{key[0]}/{key[1]}"] = signal
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
-            row["advantage"] = advantage
-    if not any(row["advantage"] for row in rows):
-        raise NoRewardVariation("All groups have uniform rewards; no policy update performed")
+            row["advantage"] = advantage if signal else 0.0
+        if signal and any(r["advantage"] for r in members):
+            learning_rows.extend(members)
+    if not learning_rows:
+        raise NoRewardVariation("No meaningful group contrast; collect different training instances")
     errors = []
     set_policy(model)
     with torch.no_grad():
-        for row in rows:
+        for row in learning_rows:
             for turn in row["turns"]:
                 actual = token_logps(model, turn).cpu()
                 sampled = torch.tensor(turn["sampled_logps"])
@@ -199,7 +218,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
                 errors.append(difference)
     set_policy(model, "reference")
     with torch.no_grad():
-        for row in rows:
+        for row in learning_rows:
             for turn in row["turns"]:
                 turn["reference_logps"] = token_logps(model, turn).cpu().tolist()
     frozen = reference_hash(model)
@@ -209,8 +228,8 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
     kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
     # Constant across trajectories/updates. A short trace does not gain extra
     # weight merely because it has fewer tokens. Tool observations never enter.
-    denominator = len(rows) * max_tokens * max_turns
-    for row in rows:
+    denominator = len(learning_rows) * max_tokens * max_turns
+    for row in learning_rows:
         for turn in row["turns"]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
@@ -246,6 +265,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=0.05
                 reference_kl_before_update=kl_total / token_count,
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,
+                optimized_rollouts=len(learning_rows), group_signals=signals,
                 live_groups=sum(len({r["reward"] for r in members}) > 1 for members in groups.values()),
                 groups=len(groups), rollouts=len(rows), generated_tokens=sum(
                     len(t["generated_ids"]) for r in rows for t in r["turns"]))
@@ -269,6 +289,22 @@ def choose_prompts(task_ids, count, update, offset, seed):
                for task in selected]
     if any(split_of(seed) != TRAIN for _, seed in prompts):
         raise ValueError("Training attempted to select an evaluation seed")
+    return prompts
+
+
+def load_prompt_plan(path, available_tasks):
+    rows = json.loads(Path(path).read_text())
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Prompt plan must be a nonempty list")
+    prompts = []
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"task_id", "seed", "wording"}
+                or row["task_id"] not in available_tasks or row["wording"] != "seen"
+                or type(row["seed"]) is not int or row["seed"] < 0 or split_of(row["seed"]) != TRAIN):
+            raise ValueError("Prompt plan must contain known tasks, TRAIN seeds and seen wording only")
+        prompts.append((row["task_id"], row["seed"]))
+    if len(set(prompts)) != len(prompts):
+        raise ValueError("Duplicate task/seed in prompt plan")
     return prompts
 
 
@@ -415,6 +451,7 @@ def main():
     ap.add_argument("--prompts", type=int, default=2)
     ap.add_argument("--group", type=int, default=4)
     ap.add_argument("--tasks", default="all")
+    ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
@@ -490,6 +527,14 @@ def main():
             gym = Gym(args.gym_url or started.url)
             contract = gym.opencode_contract()
             health = gym.health()
+            available_tasks = {t["id"] for t in gym.tasks()}
+            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
+            if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
+                raise ValueError("Unknown or duplicate training tasks")
+            prompt_pool = load_prompt_plan(args.prompt_plan, set(task_ids)) if args.prompt_plan else None
+            if prompt_pool and args.prompts > len(prompt_pool):
+                raise ValueError("Prompt count exceeds the measured training pool")
+            settings["prompt_pool"] = prompt_pool
             settings.update(verifier_revision=health["verifier_revision"], contract=contract)
             identity = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
             if state:
@@ -499,18 +544,16 @@ def main():
             policy = TracePolicy(tok, model, [contract["contract"]["tool_contract"]],
                 adapter=args.adapter, strict_frames=True, deployment_profile=True,
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
-            available_tasks = {t["id"] for t in gym.tasks()}
-            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
-            if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
-                raise ValueError("Unknown or duplicate training tasks")
             losses = list(state["losses"]) if state else []
             completed = state["step"] if state else 0
             started_at = time.monotonic()
             print(f"[rl] starting short cycle: at most {args.updates} update(s), {args.minutes:g} minute target", flush=True)
             for update in range(completed + 1, completed + args.updates + 1):
                 for retry in range(3):
-                    prompts = choose_prompts(task_ids, args.prompts, (update - 1) * 3 + retry + 1,
-                                             args.seed_offset, args.seed)
+                    selection = (update - 1) * 3 + retry
+                    prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
+                                for i in range(args.prompts)] if prompt_pool else
+                               choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
                     atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
                                                  prompts=prompts, update=update))

@@ -13,7 +13,7 @@ from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
-                collect, compare_development, judged_verdict, main, outcome_reward, reference_hash, set_policy, token_logps,
+                collect, compare_development, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
                 update_policy, verify_rows)
 from gym import TRAIN, split_of
 
@@ -61,6 +61,25 @@ def example_turn(model, completion=(5, 6)):
 
 
 class RewardTests(unittest.TestCase):
+    def test_measured_prompt_pool_rejects_evaluation_and_duplicate_cases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "prompts.json"
+            row = dict(task_id="l1.balance_no_chain", seed=260026, wording="seen")
+            path.write_text(json.dumps([row]))
+            self.assertEqual(load_prompt_plan(path, {row['task_id']}), [(row['task_id'], 260026)])
+            for bad in [[dict(row, seed=260028)], [dict(row, wording="held_out")], [row, row]]:
+                path.write_text(json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    load_prompt_plan(path, {row['task_id']})
+
+    def test_one_token_noise_is_ignored_but_outcome_and_command_differences_count(self):
+        def row(reward, tokens, commands=5):
+            return dict(reward=reward, commands=commands, turns=[{"generated_ids": [1] * tokens}])
+        self.assertIsNone(group_signal([row(1.09215, 395), row(1.09212, 396)]))
+        self.assertEqual(group_signal([row(0, 395), row(1.09, 396)]), "outcome")
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 396, 6)]), "commands")
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 460)]), "tokens")
+
     def test_correctness_dominates_efficiency_and_unsafe_attempts(self):
         self.assertEqual(outcome_reward("unsafe", 1, 1, 3, 100), -1)
         self.assertEqual(outcome_reward("fail", 1, 1, 3, 100), 0)

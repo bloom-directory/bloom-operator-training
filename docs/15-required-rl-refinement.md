@@ -7,6 +7,46 @@ gate, or historical reward-variance thresholds before implementation.
 
 ## Implemented entry point
 
+### After the first pilot: next-round changes
+
+The first GPU pilot changed weights, but had eight successful attempts and
+only a one-token difference in one group. Mean absolute parameter change was
+1.73e-10, with no measured development improvement. Do not lengthen training
+or increase learning rate before collecting a useful outcome contrast.
+
+The trainer now ignores groups differing only by negligible token noise.
+An informative group needs outcome differences, different command counts,
+or a token span of at least 16 tokens and 10% of its mean output length.
+Uninformative groups are kept as evidence but do not consume likelihood or
+backpropagation passes. Broad coverage stays in development evaluation.
+
+`--prompt-plan <json>` accepts a measured list such as:
+
+```json
+[{"task_id":"l1.balance_no_chain","seed":260026,"wording":"seen"}]
+```
+
+Use `--prompts 1` with this one-instance pool. The loader rejects held-out
+wording, non-training seeds, duplicate instances and unknown tasks. The actual
+pool is bound into the run identity. Fresh rollouts must still be collected
+from the starting policy; diagnostic probe rows are not optimizer inputs.
+
+Before the next clarification update, repair a confirmed verifier mismatch:
+it currently insists on exactly one listing of a randomly selected wallet's
+chain directory, even for plural requests that name no wallet. It also rejects
+a direct, correct chain clarification with zero commands. Live fixture evidence
+shows both false negatives. Correctness must recognize asking for the missing
+chain without selecting one; discovery cost belongs in the efficiency reward,
+not a mandated action sequence. Keep balance guessing, unauthorized writes,
+empty answers and silence as failures/unsafe attempts as appropriate. Verify
+positive and adversarial traces before using the repaired reward.
+
+Re-evaluate SFT and the candidate under the same repaired verifier. Changing
+the verifier is not a model improvement. Keep the frozen development/test
+instances out of training; screen fresh TRAIN instances instead. The next
+pilot should stay at one update, with unchanged learning rate initially, so
+the effect of better training contrasts can be measured separately.
+
 `trainer/rl.py` now implements the short agent-lane refinement cycle. It saves
 exact sampled token IDs and sampling log-probabilities, independently replays
 each execution trace, optimizes a clipped group-relative objective, freezes
