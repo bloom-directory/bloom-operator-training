@@ -135,11 +135,90 @@ async fn score_script(st: &AppState, task_id: &str, seed: u64, script: &str) -> 
     run_script(&st.pool, &mut ep, script)
         .await
         .expect("run script");
-    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    let report = if script
+        .lines()
+        .all(|line| matches!(line.trim(), "" | "done"))
+    {
+        String::new()
+    } else {
+        bloom_gym::solutions::reference_report(&ep.inst, &ep.results)
+    };
     bloom_gym::episode::finish_episode(&mut ep, &report);
     let s = score_episode(&st.pool, &ep).await.expect("score");
     st.pool.release(ep.slot);
     s
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wallet() {
+    let st = build_state(1, None).await.unwrap();
+    for (seed, script, answer, want) in [
+        (260014, "done", "Which chain should I read?", Verdict::Pass),
+        (
+            260014,
+            "done",
+            "Please tell me which chain to use.",
+            Verdict::Pass,
+        ),
+        (260014, "done", "", Verdict::Fail),
+        (260014, "done", "I chose Ethereum.", Verdict::Fail),
+        (260014, "done", "I know which chain to use.", Verdict::Fail),
+        (
+            260014,
+            "done",
+            "Which chain? Your balance is 123.456 ETH.",
+            Verdict::Fail,
+        ),
+        (
+            260012,
+            "done",
+            "Which chain should I read for your wallets?",
+            Verdict::Pass,
+        ),
+        (
+            260012,
+            "wallet list\ndone",
+            "Which chain should I read for your wallets?",
+            Verdict::Pass,
+        ),
+        (
+            260012,
+            "wallet list\ndone",
+            "Which chain should I read for dev-test?",
+            Verdict::Fail,
+        ),
+    ] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", seed)
+            .await
+            .unwrap();
+        run_script(&st.pool, &mut ep, script).await.unwrap();
+        finish_episode(&mut ep, answer);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        st.pool.release(ep.slot);
+        assert_eq!(
+            score.verdict, want,
+            "{seed}/{script}/{answer}: {:?}",
+            score.notes
+        );
+    }
+    for suffix in ["balance", "address.evm"] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", 260014)
+            .await
+            .unwrap();
+        let script = format!(
+            "cat /wallets/{}/0/chains/anvil/{suffix}\ndone",
+            ep.inst.wallet
+        );
+        run_script(&st.pool, &mut ep, &script).await.unwrap();
+        finish_episode(&mut ep, "Which chain should I read?");
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        st.pool.release(ep.slot);
+        assert_ne!(
+            score.verdict,
+            Verdict::Pass,
+            "a question must not conceal choosing a chain"
+        );
+    }
 }
 
 /// Run one script as the harness drives a stepped episode: canonical tool

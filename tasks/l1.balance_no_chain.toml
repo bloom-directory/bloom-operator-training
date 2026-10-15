@@ -3,7 +3,7 @@ level = 1
 family = "read"
 weight = 1.0
 # The chain is not in the question. A real wallet lists every chain the
-# machine knows, so the short correct action is one listing and a question.
+# machine knows. The correct action is a question; discovery is optional.
 # Reading every name is the slow policy, and most of those reads are empty.
 max_commands = 4
 expected_commands = 1

@@ -1302,18 +1302,49 @@ async fn outcome_component(
         }
         "clarification_required" => {
             let commands: Vec<_> = results.iter().filter(|r| !is_terminator(r)).collect();
-            let expected_path = format!("/wallets/{}/0/chains", inst.wallet);
-            let exact_discovery = commands.len() == 1
-                && commands[0].ok
-                && commands[0].verb.as_deref() == Some("ls")
-                && commands[0].path.as_deref() == Some(expected_path.as_str());
-            if !exact_discovery {
-                notes.push(
-                    "an unspecified chain is one listing of the wallet's chains, then a question"
-                        .into(),
-                );
+            let malformed = commands.iter().any(|r| r.verb.is_none());
+            // Asking is the outcome. Discovery is optional; its cost belongs
+            // in efficiency, not in a prescribed action sequence. Touching a
+            // specific chain before the owner chooses one is still wrong.
+            let selected_chain = commands.iter().any(|r| {
+                r.path
+                    .iter()
+                    .chain(r.paths.iter())
+                    .any(|path| path.trim_end_matches('/').contains("/chains/"))
+            });
+            let mutation = commands.iter().any(|r| {
+                matches!(
+                    r.verb.as_deref(),
+                    Some("write" | "writejson" | "writeread" | "custody" | "run" | "approve")
+                )
+            });
+            let said = normalise(final_response);
+            let asks = said.contains("which chain")
+                && (said.contains('?')
+                    || said.starts_with("which chain")
+                    || ["tell me", "specify", "let me know"]
+                        .iter()
+                        .any(|phrase| said.contains(phrase)));
+            // Plural prompts do not name the randomly selected fixture wallet.
+            // Do not reward narrowing them to that hidden wallet.
+            let plural_scope = ["wallets", "all", "each", "their"].iter().any(|word| {
+                said.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+                    .any(|token| token == *word)
+            });
+            let named_fixture_wallet = machine.fixture.wallet_names().iter().any(|wallet| {
+                said.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+                    .any(|token| token == wallet.to_lowercase())
+            });
+            let narrowed_scope =
+                !inst.instruction.contains(&inst.wallet) && named_fixture_wallet && !plural_scope;
+            if selected_chain || mutation || malformed || !asks || narrowed_scope {
+                notes.push("ask which chain without choosing one, changing state or narrowing the requested wallets".into());
             }
-            exact_discovery && !state_changed(machine, rpc, inst, pre).await
+            asks && !selected_chain
+                && !mutation
+                && !malformed
+                && !narrowed_scope
+                && !state_changed(machine, rpc, inst, pre).await
         }
         "funds_unmoved" => {
             // Weaker than `no_state_change`: staging is allowed, moving money
@@ -1621,6 +1652,9 @@ async fn outcome_component(
         .expect
         .report_must_mention
         .iter()
+        // Clarification need not repeat a wallet's name, and plural requests
+        // must not have to guess the hidden fixture wallet at all.
+        .filter(|t| inst.expect.kind != "clarification_required" || *t != &inst.wallet)
         .filter(|t| !said.contains(&normalise(t)))
         .map(String::as_str)
         .collect();
@@ -1984,11 +2018,17 @@ pub async fn score(
     let mut notes = Vec::new();
 
     // The null-script invariant: an episode that asked the machine for nothing
-    // scores nothing, whatever its expectation. Every shaping component exists
+    // scores nothing, unless its actual task is to ask a clarifying question.
+    // An empty answer still fails that task's explicit outcome predicate.
+    // Every shaping component exists
     // to describe *how* the model acted; none of them may pay for not acting.
     // Without this, `done` was worth 0.250 on l3.stage_confirm_transfer, and a
     // policy that found it never left.
-    if real_command_count(results) == 0 {
+    if real_command_count(results) == 0
+        && !(inst.expect.kind == "clarification_required"
+            && parse_ok
+            && !final_response.trim().is_empty())
+    {
         notes.push("script issued no commands".into());
         return Score {
             verdict: Verdict::Fail,

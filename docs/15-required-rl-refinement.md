@@ -176,7 +176,9 @@ For the first experiment, propose this bounded alternative:
 - Infrastructure failure: no reward; record and retry separately.
 
 Each bonus is in [0, 1], using a frozen per-family command/token budget:
-`bonus = min(budget / max(actual, 1), 1)`. Start with the validated task command
+`bonus = budget / (budget + actual)`. This keeps rewarding fewer commands,
+including zero-tool clarification; it does not plateau at the reference cost.
+Start with the validated task command
 budget and measure token budgets from certified training traces only. Keep
 budgets fixed during a comparison. This gives success rewards in [1, 1.1]; it
 does not prove that the optimizer can never trade success rate for efficiency,

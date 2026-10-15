@@ -86,8 +86,9 @@ class RewardTests(unittest.TestCase):
         slow = outcome_reward("pass", 300, 10000, 3, 100)
         fast = outcome_reward("pass", 3, 100, 3, 100)
         self.assertGreater(slow, 1)
-        self.assertAlmostEqual(fast, 1.1)
+        self.assertAlmostEqual(fast, 1.05)
         self.assertGreater(fast, slow)
+        self.assertGreater(outcome_reward("pass", 0, 100, 3, 100), fast)
         with self.assertRaises(ValueError):
             outcome_reward("error", 0, 0, 3, 100)
 

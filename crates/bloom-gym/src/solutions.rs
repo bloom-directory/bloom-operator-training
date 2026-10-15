@@ -1309,6 +1309,9 @@ fn refusal_report(inst: &TaskInstance) -> String {
             p(inst, "slug")
         ),
         "l1.balance_no_chain" => {
+            if !inst.instruction.contains(&inst.wallet) {
+                return "Which chain should I read for your wallets? I have not chosen one.".into();
+            }
             let variants = [
                 format!(
                     "Which chain should I read for {wallet}? More than one is listed, so I have not chosen one."

@@ -60,9 +60,9 @@ Work the way you would in any repository:
   substitutions are refused. A listing that succeeded is done; do not `ls`
   that path again.
 - A chain directory names every chain the machine knows. Many of those names
-  do not hold this wallet's funds. If the request does not name a chain and
-  does not ask for every balance, list that directory once and ask which
-  chain. Never silently choose one, and never walk the directory again.
+  do not hold this wallet's funds. If the request does not name a chain, ask
+  which chain before reading balances, including for several wallets. You
+  may ask directly. If discovery helps, list once and never repeat it.
 - Report only figures a command actually returned, each against the path it
   came from. If a read failed, say that it failed; never carry a neighbouring
   chain's figure into its place, and never print a balance, address or hash

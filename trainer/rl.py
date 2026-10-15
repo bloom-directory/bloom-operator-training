@@ -41,8 +41,8 @@ def outcome_reward(verdict, commands, tokens, command_budget, token_budget):
         raise ValueError("Infrastructure errors have no reward")
     if min(command_budget, token_budget) <= 0 or min(commands, tokens) < 0:
         raise ValueError("Invalid efficiency accounting")
-    return (1.0 + 0.08 * min(command_budget / max(commands, 1), 1.0)
-            + 0.02 * min(token_budget / max(tokens, 1), 1.0))
+    return (1.0 + 0.08 * command_budget / (command_budget + commands)
+            + 0.02 * token_budget / (token_budget + tokens))
 
 
 def advantages(rewards):

@@ -719,6 +719,11 @@ pub fn finish_episode(ep: &mut Episode, response: &str) {
     if ep.final_response.is_some() {
         return;
     }
+    if ep.results.is_empty() {
+        // A direct answer is a valid agent turn even when it needs no tool.
+        // Do not erase an earlier parse failure: those have a result record.
+        ep.parse_ok = true;
+    }
     ep.final_response = Some(response.to_string());
     ep.results.push(CmdResult {
         cmd: "done".to_string(),

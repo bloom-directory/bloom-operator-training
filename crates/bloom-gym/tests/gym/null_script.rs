@@ -28,8 +28,9 @@ async fn a_script_that_does_nothing_scores_nothing() {
             run_script(&state.pool, &mut ep, script)
                 .await
                 .expect("run script");
-            let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
-            bloom_gym::episode::finish_episode(&mut ep, &report);
+            // Silence must not receive an expert-written clarification: asking
+            // a real question is a valid zero-tool outcome on that task.
+            bloom_gym::episode::finish_episode(&mut ep, "");
             let s = score_episode(&state.pool, &ep).await.expect("score");
             state.pool.release(ep.slot);
             if s.reward != 0.0 {
