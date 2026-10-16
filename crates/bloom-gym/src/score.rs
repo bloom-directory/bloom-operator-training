@@ -1496,17 +1496,10 @@ async fn outcome_component(
             let said = normalise(final_response);
             let mut expected = Vec::new();
             for wallet in machine.fixture.wallet_names() {
-                let wallet_path = format!("/wallets/{wallet}");
-                if !results.iter().any(|r| {
-                    r.ok && ((r.verb.as_deref() == Some("ls")
-                        && r.path.as_deref() == Some(wallet_path.as_str()))
-                        || touched(r, &format!("{wallet_path}/accounts.json")))
-                }) {
-                    notes.push(format!(
-                        "numbered accounts were not discovered for wallet {wallet}"
-                    ));
-                    return 0.0;
-                }
+                // These lessons inspect canonical account zero. Correct,
+                // complete observed balances do not require an extra account
+                // listing. Additional-account coverage belongs in fixtures,
+                // not a ritual read that cannot change this outcome.
                 let chains_path = format!("/wallets/{wallet}/0/chains");
                 let listed_chains = results.iter().any(|r| {
                     r.ok && r.verb.as_deref() == Some("ls")

@@ -310,6 +310,26 @@ class ObjectiveTests(unittest.TestCase):
 
 
 class SamplingTests(unittest.TestCase):
+    def test_development_matches_serving_decoder_without_warping_rl_sampling(self):
+        model = tiny_model()
+        model.generation_config.repetition_penalty = 1.05
+        tokenizer = FakeTokenizer()
+        tokenizer.eos_token_id = 23
+        policy = TracePolicy(tokenizer, model, [], temperature=0, max_new_tokens=4, max_context=40)
+        with patch('rl.render_for_model', return_value='prompt'), patch.object(model, 'generate', wraps=model.generate) as generate:
+            policy.deployment_decode = True
+            policy([])
+            configured = generate.call_args.kwargs['generation_config']
+            self.assertEqual(configured.repetition_penalty, 1.05)
+            self.assertEqual(configured.eos_token_id, 23)
+            self.assertFalse(configured.do_sample)
+            policy.deployment_decode = False
+            policy.temperature = 1
+            policy([])
+            raw = generate.call_args.kwargs['generation_config']
+            self.assertEqual(raw.repetition_penalty, 1)
+            self.assertTrue(raw.do_sample)
+
     def test_real_cpu_generation_keeps_raw_tokens_and_matching_likelihoods(self):
         model = tiny_model()
         policy = TracePolicy(FakeTokenizer(), model, [], temperature=1,

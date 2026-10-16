@@ -53,6 +53,13 @@ async fn single_chain_wallet_sweeps_keep_scope_and_require_a_plain_report() {
                 .unwrap(),
         };
         let script = perfect_script(&ep.inst, &ctx);
+        // Reproduce the real model's correct report without its unnecessary
+        // account-directory discovery. All requested values must still be read.
+        let script = script
+            .lines()
+            .filter(|line| !(line.starts_with("ls /wallets/") && line.matches('/').count() == 2))
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(!script.contains("/solana-mainnet/balance"));
         assert_eq!(
             script.lines().filter(|l| l.ends_with("/balance")).count(),

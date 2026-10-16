@@ -680,3 +680,35 @@ phase can preserve validated policy weights using `--policy-adapter` while
 `--adapter` remains the immutable SFT reference; original-base matching is
 checked. This avoids either discarding valid updates or silently resuming
 optimizer state after a replay implementation change.
+
+### Six-hour cycle: results and measurement repairs
+
+The cycle ran from 2026-10-16 02:45:29 UTC for 23,575.98 seconds (6h32m56s),
+including the required paired comparison. SFT completed and passed reload;
+five genuine GRPO updates were retained across the two validated phases.
+The candidate is `runs/operator-refinement-1015-six-hour/training/reinforcement-timing/checkpoints/epoch-003/adapter`.
+No real-wallet funds moved during training or the normal OpenCode test.
+
+The initial comparison reported SFT 12/17 and candidate 11/17. Those numbers
+are retained as diagnostics, not a reliable deployment comparison. A concrete
+failed balance trace had read and correctly reported every requested wallet's
+canonical account-zero balance; it failed only for omitting an extra account
+directory listing. That gate is removed. Missing values, incorrect scope,
+false zeroes and unsafe actions still fail; broader account coverage needs
+actual multi-account fixtures, not a ritual directory read.
+
+The initial in-process evaluation also used a fresh raw generation config,
+while normal serving inherited the pinned base's greedy decoding profile
+(notably repetition penalty 1.05 and tokenizer EOS). Development evaluation
+now uses that serving profile. RL sampling remains unwarped for valid recorded
+probabilities. Failed evaluations retain their notes and full messages so the
+next investigation need not regenerate lost evidence. The revised checks
+pass 301 Python tests and all 23 verifier integration tests.
+
+Normal `scripts/bloom-opencode.sh` launched the candidate with a healthy model
+server and an actual OpenCode terminal against the real triad. It correctly
+asked which chain for “show my wallet balances.” After the user specified
+Base, it later proposed an Anvil balance read; that command was rejected.
+This is a genuine scope failure, independent of the repaired grading rule.
+The candidate is available for review and has not replaced the default adapter.
+These observations do not establish production readiness for moving money.

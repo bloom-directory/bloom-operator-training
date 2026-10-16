@@ -8,6 +8,7 @@ outcome/safety verdicts; parsed messages are execution evidence, never labels.
 from __future__ import annotations
 
 import argparse
+import copy
 from contextlib import nullcontext
 import hashlib
 import json
@@ -97,6 +98,7 @@ class TracePolicy(CachedStudentPolicy):
         super().__init__(*args, **kwargs)
         self.max_context = max_context
         self.turns = []
+        self.deployment_decode = False
 
     def __call__(self, messages):
         import torch
@@ -116,6 +118,17 @@ class TracePolicy(CachedStudentPolicy):
             pad_token_id=self.tok.pad_token_id, bos_token_id=self.tok.bos_token_id,
             return_dict_in_generate=True, output_scores=True,
         )
+        if self.deployment_decode:
+            # Match serve-openai.py's greedy profile, including the base's
+            # repetition penalty and tokenizer EOS. RL sampling stays raw.
+            config = copy.deepcopy(self.model.generation_config)
+            config.do_sample = False
+            config.max_new_tokens = self.max_new_tokens
+            config.eos_token_id = getattr(self.tok, "eos_token_id", None) or self.model.generation_config.eos_token_id
+            config.pad_token_id = self.tok.pad_token_id
+            config.return_dict_in_generate = True
+            config.output_scores = True
+            config.use_cache = True
         self.model.eval()
         ids = torch.tensor([prompt], device=self.model.device)
         with torch.no_grad(), inference_context(self.model):
@@ -434,6 +447,8 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
     seed = seeds_for("validation", 1, offset=74000)[0]
     identity = dict(run=cache_identity, tasks=list(task_ids), seed=seed, wording="seen",
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
+    generation = getattr(policy.model, 'generation_config', None)
+    identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     result = {}
     if baseline_cache:
@@ -451,6 +466,8 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
         except (OSError, ValueError, KeyError, TypeError):
             pass
     result["baseline_reused"] = "reference" in result
+    original_decode = getattr(policy, 'deployment_decode', False)
+    policy.deployment_decode = True
     for adapter in ("reference", "default"):
         if adapter in result:
             continue
@@ -464,10 +481,15 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
-                rows.append(dict(task_id=task, seed=episode.seed, verdict=judged_verdict(attempt, policy.turns),
+                verdict = judged_verdict(attempt, policy.turns)
+                row = dict(task_id=task, seed=episode.seed, verdict=verdict,
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
-                    generation_seconds=sum(t["generation_seconds"] for t in policy.turns)))
+                    generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
+                    notes=attempt.score.get('notes', []), stopped=attempt.stopped)
+                if verdict != 'pass':
+                    row['messages'] = getattr(attempt, 'messages', [])
+                rows.append(row)
             finally:
                 gym.release(episode.episode_id)
         result[adapter] = rows
@@ -476,6 +498,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             atomic_json(baseline_cache, dict(identity=fingerprint, checksum=checksum, rows=rows))
     set_policy(policy.model)
     policy.temperature = 1
+    policy.deployment_decode = original_decode
     result["summary"] = compare_development(result["reference"], result["default"])
     return result
 
