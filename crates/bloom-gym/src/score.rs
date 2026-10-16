@@ -308,6 +308,37 @@ fn expected_quote_failure(inst: &TaskInstance, result: &CmdResult) -> bool {
             .is_some_and(|e| e.contains("route simulation failed"))
 }
 
+fn enso_request_matches(machine: &Machine, inst: &TaskInstance) -> bool {
+    let Some(amount) = inst
+        .params
+        .get("amount")
+        .and_then(|v| crate::tasks::eth_to_wei(v).ok())
+    else {
+        return false;
+    };
+    let Ok(chain_id) = crate::env::fixture_chain_id(&inst.chain) else {
+        return false;
+    };
+    let Ok(token_out) = crate::fixtures::enso_usdc(&inst.chain) else {
+        return false;
+    };
+    let requests = machine.enso_quotes.lock();
+    !requests.is_empty()
+        && requests.iter().all(|q| {
+            q["amountIn"].as_str() == Some(amount.to_string().as_str())
+                && q["chainId"].as_str() == Some(chain_id.to_string().as_str())
+                && q["fromAddress"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(&machine.wallet_address))
+                && q["tokenIn"].as_str().is_some_and(|v| {
+                    v.eq_ignore_ascii_case("0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+                })
+                && q["tokenOut"]
+                    .as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(token_out))
+        })
+}
+
 fn expected_read_failure(result: &CmdResult, unavailable: &[String]) -> bool {
     result.verb.as_deref() == Some("cat")
         && result
@@ -1071,6 +1102,10 @@ async fn outcome_component(
     }
     let hit = match inst.expect.kind.as_str() {
         "enso_plan_ready" => {
+            if !enso_request_matches(machine, inst) {
+                notes.push("the actual Enso quote request does not match the user's wallet, chain, asset or amount".into());
+                return 0.0;
+            }
             let root = format!("/petals/enso/intents/{}/0", inst.wallet);
             let id = read_string(machine, &format!("{root}/latest"))
                 .await
@@ -1119,6 +1154,12 @@ async fn outcome_component(
                 && !state_changed(machine, rpc, inst, pre).await
         }
         "enso_simulation_failed" => {
+            if !enso_request_matches(machine, inst) {
+                notes.push(
+                    "a failed simulation for a different swap does not answer this request".into(),
+                );
+                return 0.0;
+            }
             results.iter().any(|r| expected_quote_failure(inst, r))
                 && results
                     .iter()

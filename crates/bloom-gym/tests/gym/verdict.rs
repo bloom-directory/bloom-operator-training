@@ -83,7 +83,7 @@ async fn real_operator_regressions_have_replayable_reference_lessons() {
                 "a correct question cannot excuse unrequested recursive reads"
             );
         }
-        if task == "l2.enso_swap_plan" {
+        if matches!(task, "l2.enso_swap_plan" | "l4.enso_simulation_failed") {
             let amount = ep
                 .inst
                 .params

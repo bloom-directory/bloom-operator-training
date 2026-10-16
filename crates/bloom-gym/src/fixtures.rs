@@ -14,6 +14,15 @@ use sha2::{Digest, Sha256};
 
 pub const PETAL_PINS: &str = include_str!("../../../fixtures/petals.toml");
 
+pub fn enso_usdc(chain: &str) -> Result<&'static str> {
+    match chain {
+        "base" => Ok("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
+        "ethereum" => Ok("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
+        "arbitrum" => Ok("0xaf88d065e77c8cc2239327c5edb3a432268e5831"),
+        other => bail!("unsupported Enso fixture chain {other}"),
+    }
+}
+
 /// A deterministic ENS surface for an offline episode.
 ///
 /// Production resolves through the configured Ethereum client. The gym is
@@ -231,6 +240,7 @@ pub fn install_petal(
     signing_root: PathBuf,
     rpc: crate::env::AnvilRpc,
     chain: String,
+    enso_quotes: Arc<parking_lot::Mutex<Vec<Value>>>,
 ) -> Result<()> {
     // Share only immutable, content-hashed compiled code. Each new runner
     // retains this episode's own store, registry, metadata and host state.
@@ -321,6 +331,7 @@ pub fn install_petal(
         signing,
         rpc,
         chain,
+        enso_quotes,
     };
     let router =
         PetalRouter::new(daemon.petals.clone(), Arc::new(host)).with_audit(daemon.audit.clone());
@@ -355,6 +366,7 @@ struct OfflinePetalHost {
     signing: Option<PetalSigning>,
     rpc: crate::env::AnvilRpc,
     chain: String,
+    enso_quotes: Arc<parking_lot::Mutex<Vec<Value>>>,
 }
 
 /// The authority half of the offline host: real exact-approval signing over
@@ -654,6 +666,7 @@ impl bloom_petals::PetalHost for OfflinePetalHost {
                     function routeSingle(EnsoToken tokenIn, bytes data) external payable;
                 }
                 let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+                self.enso_quotes.lock().push(json!(query));
                 let amount = query
                     .get("amountIn")
                     .and_then(|v| v.parse::<U256>().ok())

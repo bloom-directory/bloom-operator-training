@@ -145,6 +145,7 @@ impl AnvilRpc {
 
 /// Everything an episode needs from its slot, rebuilt on every reset.
 pub struct Machine {
+    pub(crate) enso_quotes: Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
     pub(crate) solana_state: Arc<parking_lot::Mutex<crate::fixtures::SolanaLedger>>,
     pub wallet_cli: crate::wallet_cli::WalletCli,
     pub daemon: Daemon,
@@ -601,6 +602,7 @@ impl EnvSlot {
 
         let wallet_address = fixture.address();
         self.machine = Some(Machine {
+            enso_quotes: Default::default(),
             solana_state: self.solana.state.clone(),
             wallet_cli: crate::wallet_cli::WalletCli::spawn(crate::wallet_cli::WalletCommands {
                 fixture: fixture.clone(),
@@ -650,6 +652,7 @@ impl EnvSlot {
             signing_root,
             self.rpc.clone(),
             machine.chain.clone(),
+            machine.enso_quotes.clone(),
         )?;
         // The mount must serve the router with the fixture host too.
         if let Err(error) = self.remount().await {
