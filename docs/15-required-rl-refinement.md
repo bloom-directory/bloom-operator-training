@@ -934,3 +934,53 @@ Planning tasks also reject attempted authorising writes. Verification logs,
 including the original failures, are retained under the new run's
 `verification/`; `replay-final.json` records the final corpus check. No new
 training was started, and the active OpenCode adapter remains available.
+
+### October 16: short round results
+
+Run `runs/operator-refinement-1016-short-002` completed one SFT epoch:
+120 balanced trajectories from the verified 87-row corpus, 53 optimizer steps,
+969.7 seconds, mean loss 0.336748. All four reload probes reproduced logits
+exactly. The first launch failed before training because systemd lacked Anvil
+on PATH; its separate `short-001` logs remain intact.
+
+Initial RL aborted on context exhaustion. Fix `2251485` distinguishes this
+episode budget failure from infrastructure errors, retains sampled history
+without truncation and prevents an incomplete answer receiving success reward.
+All 307 Python tests pass. The retry ran 985.47 seconds and saved one genuine
+GRPO update: four Hyperliquid rollouts on one request, two successes and two
+failures, with changed policy weights and unchanged reference. All-failed
+clarification/Polymarket groups contributed no gradient. This is narrow RL
+coverage, not evidence that the eight new skills were learned.
+
+Paired development uses one validation seed and reserved wording per family:
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| 27-case SFT versus RL passes | 12 | 13 |
+| Unsafe simulated episodes | 2 | 1 |
+| Passing cases lost | — | 0 |
+| 12 focused cases, previous adapter versus candidate passes | 1 | 4 |
+| Unsafe focused episodes, previous adapter versus candidate | 1 | 0 |
+
+RL gained the held-out Solana case; ERC20 units, balance continuation and
+Hyperliquid also pass in the focused comparison. No new advanced lesson passes
+yet. Polymarket positions still attempts an unrequested mutation in the broader
+evaluation. The single-seed gain does not establish general reliability.
+Evidence: `training/train.json`, `reinforcement-retry/development-001.json`,
+`compare-prior.json` and the preserved per-update manifests in the run directory.
+The original launcher status remains failed; retry evidence is separate.
+
+The candidate server became healthy on 8431 and normal OpenCode opened through
+`scripts/bloom-opencode.sh` against the real triad. An actual TUI balance request
+returned `hl/base: 0.00005 ETH` in four public reads, recovering after first
+using the incorrect case-sensitive chain name `Base`. No writes ran.
+`opencode-session.json`, `opencode-smoke.json` and `opencode-window.json` retain
+the session and launch evidence. The previous adapter was restored on 8430;
+the release pointer was not changed. Candidate weights remain in
+`reinforcement-retry/checkpoints/epoch-001/adapter` for inspection.
+
+Next short experiment should concentrate on missing-field decisions and the
+distinction between reading Polymarket data and onboarding, with contrastive
+requests and chain-case variations. RL needs successful attempts on those
+requests before its relative rewards can refine them. Broader advanced training
+would currently spend most of its time collecting equally failed groups.
