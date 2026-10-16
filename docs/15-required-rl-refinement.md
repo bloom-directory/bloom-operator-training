@@ -1247,3 +1247,57 @@ wording coverage. The sampler behavior was unchanged. Evidence is linked by
 `runs/operator-improvements-1016/intent-refinement-summary.json`. Implementation
 and data provenance are `62ca4e5`; the test-only fixture repair is `7980fc7`.
 No new adapter has been trained or substituted for the current server.
+
+### October 16: two RL-only iterations, fixed SFT
+
+The user requested RL first, so no SFT was run. Both trials started from the
+same `operator-intent-short-1016/training/adapter` weights, using source
+`e168619`, seed42, learning rate1e-6, group4 and one prompt per update. Each
+made two updates. Training-only selection prioritized previously mixed ENS
+820005 and Polymarket positions820014 cases; a fourteen-case bank also contains
+fresh TRAIN instances of the other problem families. No held-out input was
+used to choose training requests. Only the first two requests were optimized.
+
+Trial A (`runs/operator-rl-only-1016-a`) retained the48-command collection cap.
+Trial B (`runs/operator-rl-only-1016-b`) used6 for these short tasks. The saved
+settings differ only in `max_turns`; their first raw sample group and immutable
+SFT reference hash match exactly. This setting also changes the constant loss
+denominator from1024*48 to1024*6, so it is not a pure latency ablation. Subsequent
+sampled trajectories differ. Evaluation retained normal task command limits.
+
+Both optimized8/8 sampled rollouts across two mixed groups, versus8/24 in the
+previous broader pilot. This is focused sampling utilization, not evidence of
+broader task coverage. Measured collection+replay+update stages took659.74s for
+A and564.95s for B (14.4% less); startup, evaluation and OpenCode are excluded.
+Both scored8/12 against the same8/12 SFT reference, with zero unsafe outcomes,
+no new regressions and no paired command/token changes. B reused the exact
+matching SFT baseline cache. One seed and two trained requests do not establish
+a general speedup or quality improvement. Keep6 as a short-curriculum option;
+the general default and budgets for longer tasks are unchanged.
+
+A separate frozen-weight diagnostic scored the complete raw training
+conversations, including the user chain follow-up and second assistant turn
+in successful clarification attempts. After A's first/final updates, mean
+correct-sequence log-probability changed+0.05105/+0.07483 from SFT; failed
+sequences changed-0.83122/-1.29022. B's corresponding changes were
++0.05304/+0.07646 and-0.86126/-1.31290. Reward-weighted gains were positive at
+both checkpoints. The SFT reference hash remained unchanged, and this probe
+made no optimizer updates. This verifies the actual3B model learns in the
+rewarded direction on sampled conversations; it does not establish held-out
+improvement. Evidence: `runs/operator-rl-only-1016-probability-probe.json`.
+
+Both immutable epoch002 adapters became healthy on8431 and opened normal
+OpenCode through `scripts/bloom-opencode.sh` against the real Bloom triad.
+Each answered hl's native base balance correctly as0.00005ETH with one public
+read. Sessions: A `ses_eb9c7c220ffeLf1omi3BlzEsAO`, B
+`ses_eb9b85b57ffeQ1zFjPqchF58jD`. No writes occurred. Their test windows and
+servers were stopped, and the previous epoch003 server was restored on8430.
+Neither candidate replaced the default adapter pointer.
+
+Next RL iteration should increase request coverage, rather than repeating only
+these two learnable prompts or changing SFT. Use fresh training wording/slots,
+larger groups for cheap all-failed clarification questions to search for a
+correct attempt, and small groups for expensive tool workflows. The existing
+trainer can run these as scoped experiments; a new sampler framework is not
+required. Preserve failure/safety rewards and test whether gains transfer to
+reserved wording. Saved comparison: `runs/operator-rl-only-1016-comparison.json`.
