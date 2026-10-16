@@ -667,3 +667,16 @@ unchanged. A real 9,216-token backward probe has finite loss/gradients at
 5,993 MiB peak. Checkpoint/resume tests verify the runtime survives reload.
 RL restarts from SFT with a fresh output and optimizer; the rejected batch is
 preserved, never relabeled as an update. No production readiness is claimed.
+
+The higher-precision phase saved two real updates with an unchanged SFT
+reference. A later Solana receipt was already available after slow model
+generation, but not yet after fast independent replay. Replay now allows
+the daemon's real 15-second reconciliation interval to pass before an
+originally successful receipt read following that entry's successful confirm.
+It adds no model action and still compares the real receipt; failed reads
+remain failures. The exact eight-attempt batch now reproduces, including
+its failed and unsafe outcomes. All 300 Python tests pass. A fresh optimization
+phase can preserve validated policy weights using `--policy-adapter` while
+`--adapter` remains the immutable SFT reference; original-base matching is
+checked. This avoids either discarding valid updates or silently resuming
+optimizer state after a replay implementation change.

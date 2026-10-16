@@ -513,6 +513,7 @@ def adapter_identity(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--adapter", required=True, help="Completed SFT adapter; immutable RL reference")
+    ap.add_argument("--policy-adapter", help="Start a fresh phase from these policy weights, keeping --adapter as the SFT reference; retain when resuming")
     ap.add_argument("--resume-training", help="RL checkpoint to resume, preserving the original --adapter")
     ap.add_argument("--out", required=True)
     ap.add_argument("--updates", type=int, default=1, help="Maximum additional updates this invocation")
@@ -567,6 +568,7 @@ def main():
             "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
         from importlib.metadata import version
         settings.update(adapter_identity=adapter_identity(args.adapter),
+                        policy_identity=adapter_identity(args.policy_adapter or args.adapter),
                         packages={p: version(p) for p in ("torch", "transformers", "peft", "bitsandbytes")},
                         sources={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in source.glob("*.py") if not p.name.startswith("test_")})
@@ -580,7 +582,13 @@ def main():
         # Both policy and frozen reference use this runtime, saved for serving.
         refined_runtime = dict(runtime, autocast_dtype=None) if runtime else None
         settings["scoring_autocast_dtype"] = None
-        model = load_inference_model(None, str(Path(args.resume_training) / "adapter") if state else args.adapter)
+        if args.policy_adapter:
+            from quantization import inference_base
+            policy_runtime = load_runtime(args.policy_adapter)
+            if (inference_base(None, args.policy_adapter) != inference_base(None, args.adapter)
+                    or (policy_runtime or {}).get("base_revision") != (runtime or {}).get("base_revision")):
+                raise ValueError("Initial policy and SFT reference must share the same frozen base")
+        model = load_inference_model(None, str(Path(args.resume_training) / "adapter") if state else args.policy_adapter or args.adapter)
         model.load_adapter(args.adapter, adapter_name="reference", is_trainable=False)
         model._training_autocast_dtype = None
         set_policy(model)

@@ -23,6 +23,7 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -399,6 +400,47 @@ class ApprovalBoundary(unittest.TestCase):
 
 
 class Replay(unittest.TestCase):
+    def test_successful_solana_receipt_waits_for_real_reconciliation_and_still_compares(self):
+        root = '/wallets/alice/0/chains/solana-mainnet/outbox'
+        confirm = root + '/pending/sol-entry/confirm'
+        receipt = root + '/sent/sol-entry/receipt.json'
+        prefix = []
+        for path, verb, output in [(confirm, 'write', ''), (receipt, 'cat', 'confirmed receipt')]:
+            command = f'bloom vfs {verb} {path}' + (' --data y' if verb == 'write' else '')
+            prefix.extend([tool_call_message({'name':'bash','arguments':{'command':command}}, author='student', trainable=False),
+                           {'role':'tool','name':'bash','content':public(output=output, resolved_path=path)}])
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt):
+                clock = [0.]
+                class ReceiptGym(FakeGym):
+                    def shell(self, episode, command):
+                        if 'receipt.json' in command and clock[0] < 20:
+                            return step(ok=False, error='receipt not reconciled yet', resolved_path=receipt)
+                        return super().shell(episode, command)
+                gym = ReceiptGym([step(resolved_path=confirm),
+                    step(output='different receipt' if corrupt else 'confirmed receipt', resolved_path=receipt)])
+                with patch('agent_loop.time.monotonic', side_effect=lambda:clock[0]), \
+                     patch('agent_loop.time.sleep', side_effect=lambda seconds:clock.__setitem__(0, clock[0]+seconds)):
+                    if corrupt:
+                        with self.assertRaises(ReplayMismatch): replay_and_compare(gym, 'ep', prefix)
+                    else:
+                        self.assertEqual(len(replay_and_compare(gym, 'ep', prefix)), 4)
+                self.assertEqual(clock[0], 20)
+                self.assertEqual(len(gym.commands), 2)
+
+    def test_failed_solana_receipt_is_not_reinterpreted_as_eventual_success(self):
+        root = '/wallets/alice/0/chains/solana-mainnet/outbox'
+        paths = [root+'/pending/id/confirm', root+'/sent/id/receipt.json']
+        results = [public(resolved_path=paths[0]), public(ok=False, error='not found', resolved_path=paths[1])]
+        prefix = []
+        for path, result in zip(paths, results):
+            prefix.extend([tool_call_message({'name':'bash','arguments':{'command':f'bloom vfs cat {path}'}}, author='student', trainable=False),
+                           {'role':'tool','name':'bash','content':result}])
+        gym = FakeGym([{'public':r, 'harness':{}} for r in results])
+        with patch('agent_loop.time.sleep') as sleep:
+            replay_and_compare(gym, 'ep', prefix)
+            sleep.assert_not_called()
+
     def test_only_synthetic_stat_timestamps_are_ignored(self):
         a = "mode: 0644\nmodified_ms: 1791383438655\nmodified: 2026-10-07T14:30:38Z\nmodified_source: synthetic_now\n"
         b = a.replace("1791383438655", "1791384801640").replace("14:30:38", "14:53:21")

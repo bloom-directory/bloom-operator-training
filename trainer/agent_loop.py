@@ -46,6 +46,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -574,6 +575,7 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
     rebuilt: list[dict] = []
     pending_call: dict | None = None
     expected_followup: str | None = None
+    solana_submitted: dict[tuple[str, str], float] = {}
 
     for index, message in enumerate(prefix):
         if message["role"] == "assistant" and "tool_call" in message:
@@ -634,8 +636,20 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
             raise ReplayMismatch("a tool result appeared before any tool call")
 
         call = rebind(pending_call["tool_call"], id_map)
+        recorded = message["content"]
+        path = recorded.get("resolved_path") or ""
+        receipt = re.fullmatch(r"(.*/chains/solana-mainnet/outbox)/sent/([^/]+)/receipt\.json", path)
+        if recorded.get("ok") and receipt and receipt.groups() in solana_submitted:
+            # Model generation can outlast the daemon's 15-second receipt
+            # reconciler; a fast replay must give that same real reconciliation
+            # a chance before comparing an originally successful receipt read.
+            # No extra action or synthetic result enters the trace. Failed
+            # reads are not delayed, and the actual receipt must still match.
+            remaining = 20 - (time.monotonic() - solana_submitted[receipt.groups()])
+            if remaining > 0:
+                time.sleep(remaining)
         step = gym.shell(episode_id, call["arguments"]["command"])
-        recorded, fresh = message["content"], step["public"]
+        fresh = step["public"]
         if normalise_observation(recorded) != normalise_observation(fresh):
             raise ReplayMismatch(
                 "replay diverged from the recorded trajectory:\n"
@@ -644,6 +658,9 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
                 f"  replayed {json.dumps(normalise_observation(fresh), sort_keys=True)}"
             )
         learn_ids(recorded, fresh, id_map)
+        confirm = re.fullmatch(r"(.*/chains/solana-mainnet/outbox)/pending/([^/]+)/confirm", path)
+        if recorded.get("ok") and confirm:
+            solana_submitted[confirm.groups()] = time.monotonic()
 
         rebuilt.append(
             tool_call_message(

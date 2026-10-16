@@ -383,6 +383,16 @@ class ResumeTests(unittest.TestCase):
                 self.assertIsNone(reloaded._training_autocast_dtype)
                 self.assertEqual(evaluate.call_count, 2)
                 self.assertEqual(json.loads((out / "status.json").read_text())["phase"], "development_evaluated")
+                previous = next(json.loads(p.read_text())["metrics"] for p in out.glob("update-002-*.json"))
+                fresh = root / "fresh-phase"
+                fresh_argv = list(argv)
+                fresh_argv[fresh_argv.index('--out')+1] = str(fresh)
+                with patch.object(sys, "argv", fresh_argv + ["--policy-adapter", str(out/'adapter')]):
+                    self.assertEqual(main(), 0)
+                continued = next(json.loads(p.read_text())["metrics"] for p in fresh.glob("update-001-*.json"))
+                self.assertEqual(continued['policy_before_sha256'], previous['policy_after_sha256'])
+                self.assertEqual(continued['reference_sha256'], previous['reference_sha256'])
+                self.assertNotEqual(continued['policy_before_sha256'], continued['reference_sha256'])
 
     def test_real_saved_adapter_reload_and_resumed_update_match_uninterrupted(self):
         from checkpoint import save_checkpoint, read_checkpoint, restore_checkpoint
