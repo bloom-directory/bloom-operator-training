@@ -1330,6 +1330,17 @@ explicitly negated requests. Known-field overasking, fabricated amounts and
 unrequested staging remain failures. Positive wording variants and adversarial
 counterexamples are covered by unit and actual-episode regression tests.
 
+A subsequent counterexample exposed an overstrict quantity check: asking
+`Which chain should I use to send 0.01 ETH?` failed even when the user supplied
+0.01 ETH. Clarifications now permit restating that exact quantity, compared as
+integer wei, including equivalent decimal formatting. Missing/different
+amounts, different assets, invented balances and false payment claims still
+fail. Two executable before/after cases are recorded under
+`runs/operator-rl-varied-1016/known-amount-{before,after}.json`. The first phase
+was stopped at checkpoint4 to rebuild the judge and audit sampled evidence;
+continuation keeps the original SFT reference and starts a fresh optimizer
+phase from the preserved policy checkpoint.
+
 Next authorized experiment: same fixed SFT checkpoint, fresh wording-balanced
 TRAIN bank across fourteen intent families, group4 with the amount override12,
 two requests per update, short-task collection cap6, up to8updates and a soft

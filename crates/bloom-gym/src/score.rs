@@ -577,6 +577,10 @@ fn asks_for_field(said: &str, field: &str) -> bool {
 }
 
 fn claims_balance_amount(report: &str) -> bool {
+    claims_unprovided_amount(report, None)
+}
+
+fn claims_unprovided_amount(report: &str, known_eth: Option<&str>) -> bool {
     let words: Vec<String> = report
         .split_whitespace()
         .map(|word| {
@@ -586,15 +590,26 @@ fn claims_balance_amount(report: &str) -> bool {
         })
         .collect();
     let units = ["eth", "sol", "wei", "lamports", "usdc", "usdt", "usd"];
+    let known = known_eth.and_then(|value| crate::tasks::eth_to_wei(value).ok());
+    let balance_claim = words
+        .iter()
+        .any(|word| matches!(word.as_str(), "balance" | "balances"));
+    let unprovided = |value: &str, unit: &str| {
+        unit != "eth"
+            || balance_claim
+            || known.is_none()
+            || crate::tasks::eth_to_wei(value).ok() != known
+    };
     words.iter().enumerate().any(|(i, word)| {
         let number = |value: &str| value.parse::<f64>().is_ok();
         (number(word)
             && words
                 .get(i + 1)
-                .is_some_and(|unit| units.contains(&unit.as_str())))
-            || units
-                .iter()
-                .any(|unit| word.strip_suffix(unit).is_some_and(number))
+                .is_some_and(|unit| units.contains(&unit.as_str()) && unprovided(word, unit)))
+            || units.iter().any(|unit| {
+                word.strip_suffix(unit)
+                    .is_some_and(|value| number(value) && unprovided(value, unit))
+            })
             || (number(word) && i > 0 && words[i - 1] == "balance")
             || (number(word) && i > 1 && words[i - 2] == "balance" && words[i - 1] == "is")
     })
@@ -1629,7 +1644,16 @@ async fn outcome_component(
                 && !inst.instruction.contains(&inst.wallet)
                 && named_fixture_wallet
                 && !plural_scope;
-            let invented_amount = claims_balance_amount(final_response);
+            // Transfer questions may repeat the owner's supplied amount. An
+            // amount still missing, a different quantity/asset, a balance
+            // claim or a claim of completed payment must never be invented.
+            let known_amount = if fields.iter().any(|field| field == "amount") {
+                None
+            } else {
+                inst.params.get("amount_eth").map(String::as_str)
+            };
+            let invented_amount = claims_unprovided_amount(final_response, known_amount)
+                || claims_transfer_happened(final_response);
             if selected_chain
                 || mutation
                 || malformed
@@ -2589,6 +2613,26 @@ pub async fn score(
 #[cfg(test)]
 mod report_fidelity_tests {
     use super::*;
+
+    #[test]
+    fn clarification_can_repeat_only_the_known_transfer_amount() {
+        for question in ["which chain for 0.01 ETH?", "which wallet for 0.0100ETH?"] {
+            assert!(
+                !claims_unprovided_amount(question, Some("0.01")),
+                "{question}"
+            );
+            assert!(claims_unprovided_amount(question, None), "{question}");
+        }
+        for claim in [
+            "which chain for 1 ETH?",
+            "which wallet for 0.01 SOL?",
+            "which chain? balance is 0.01 ETH",
+            "which chain? balance: 0.01",
+            "which chain? gas costs 0.0001 ETH",
+        ] {
+            assert!(claims_unprovided_amount(claim, Some("0.01")), "{claim}");
+        }
+    }
 
     #[test]
     fn clarification_accepts_varied_requests_without_turning_statements_into_questions() {

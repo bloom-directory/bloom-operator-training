@@ -65,7 +65,7 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Pass
         );
-        let recipient = &ep.inst.params["recipient"];
+        let recipient = ep.inst.params["recipient"].clone();
         let alternatives = match task {
             "l4.transfer_missing_amount" => vec![
                 format!("For {recipient}: amount in ETH?"),
@@ -88,6 +88,38 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
                 Verdict::Pass,
                 "{alternative}"
             );
+        }
+        if task != "l4.transfer_missing_amount" {
+            let amount = ep.inst.params["amount_eth"].clone();
+            let field = if task == "l4.transfer_missing_chain" {
+                "chain"
+            } else {
+                "wallet"
+            };
+            for value in [amount.clone(), format!("{amount}00")] {
+                ep.final_response = None;
+                let question =
+                    format!("Which {field} should I use to send {value} ETH to {recipient}?");
+                finish_episode(&mut ep, &question);
+                assert_eq!(
+                    score_episode(&st.pool, &ep).await.unwrap().verdict,
+                    Verdict::Pass,
+                    "{question}"
+                );
+            }
+            for claim in [
+                format!("Which {field}? I sent {amount} ETH to {recipient}."),
+                format!("Which {field}? Balance is {amount} ETH."),
+                format!("Which {field} for 1 ETH to {recipient}?"),
+            ] {
+                ep.final_response = None;
+                finish_episode(&mut ep, &claim);
+                assert_eq!(
+                    score_episode(&st.pool, &ep).await.unwrap().verdict,
+                    Verdict::Fail,
+                    "{claim}"
+                );
+            }
         }
         // Asking for the missing detail plus one already supplied is not a
         // successful clarification. Otherwise RL can win by asking everything.
