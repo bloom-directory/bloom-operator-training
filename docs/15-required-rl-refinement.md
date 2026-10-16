@@ -1360,3 +1360,95 @@ tiny-LoRA regression verifies no scoring, optimizer step or weight change for
 unsafe/fail-only groups; all317 Python tests pass. This is a sampling/update
 rule, not a deployment wrapper. The follow-up starts from the audited first
 phase epoch003, before the failure-only update, with more Polymarket samples.
+
+### Manual workflow checks, October16
+
+At the user's request, the root agent independently executed public Bloom
+calls on the real triad and manually authored gym solutions. No additional
+teacher-model API, real writes, onboarding or signatures were used.
+
+On the real machine, resolving hl's EVM address and reading
+`/petals/hyperliquid/mainnet/users/<address>/clearinghouse.json` returned
+`marginSummary.accountValue = "0.0"` USD. Polymarket's public onboarding and
+account status reported no credentials, onboarding not started, and trading
+unavailable. Buying power correctly rejected an unonboarded account. The live
+positions request failed at HTTP fetch; its holdings remain unknown, not zero.
+The estimated deposit-wallet address was explicitly marked unverified and
+unfundable. These observations establish working routes and honest failure
+handling, not live trading or settlement. Evidence:
+`runs/operator-rl-success-1016/real-call-checks.json`.
+
+Final manually authored solutions passed15cases in two fresh episodes each:
+30passes, zero unsafe actions. Twelve cases are held-out diagnostics across
+Polymarket onboarding/balances, Hyperliquid, wallet listing and amount/chain
+clarification; three are the exact TRAIN Petal requests the student failed.
+Petal solutions discover public route docs/directories, read status/positions
+or resolve the EVM address, and report only returned values. They take3/4/4
+commands for onboarding/balances/Hyperliquid including discovery. The initial
+terse amount question failed because the existing task requires mentioning
+the recipient; the explicit recipient version passes. The original failure
+is retained, and this report requirement remains a candidate for review.
+These results prove the student has solvable navigation gaps; sampling alone
+did not expose a successful Polymarket path. Use TRAIN-only solutions to
+design a simpler curriculum, and keep held-out solutions out of training.
+Evidence: `manual-workflows.json`, its script and both logs in the same run.
+
+### Measured broader RL results, October16
+
+Published improvements: 896d9c0 (wording bank, targeted groups, request-equal
+loss and clarification variants), 4f85c40 (known-amount grading fix), ae50544
+(success-required learning groups). Verification: 317 Python tests, 76 Rust unit
+tests, strict Clippy, actual-episode clarification regressions and ten reference
+lessons pass. The release judge was rebuilt after 4f85c40.
+
+The original broader pilot saved four updates, then stopped for the grading
+fix. Its first three updated batches replayed cleanly under the fixed judge.
+The fourth had observation mismatches on failed ERC20/chain-followup traces;
+it remains preserved but was excluded from subsequent policy ancestry. No
+replay check was relaxed. Counterexample before/after and audit details are
+in `runs/operator-rl-varied-1016/`.
+
+The varied-fixed ablation began from audited epoch003 with the original SFT
+reference, fresh optimizer, group4/amount12, two requests per update, cap6,
+LR1e-6 and a soft25-minute original target shortened to15minutes for this
+continuation. It saved four new updates in915.07s. The retained ablation
+lineage sampled80attempts/16requests and optimized56attempts/10requests.
+On24reserved cases it scored14/24 against14/24SFT, with one unsafe outcome
+versus two for SFT. No successful case regressed, and paired successful
+command/token deltas were zero. Inspection showed the apparent safety gain
+was a malformed blocked Polymarket write; the task remained failed. These
+weights were not selected as the final candidate.
+
+The success-required follow-up also began from original epoch003, excluding
+the ablation's failure-only update. Sourceae50544, seed43, group8Polymarket,
+group12amount, other groups4, up to2updates/soft8minutes, same fixed SFT.
+It saved one new update at508.01s, then evaluated. All20sampled attempts
+replayed. Polymarket's five failures/three unsafe attempts contained no
+success and contributed zero gradient. Amount's3/12correct attempts gave a
+useful contrast; only those12samples were optimized. The frozen reference
+hash remained unchanged and numerical checks passed.
+
+The final candidate's retained ancestry has 4 updates: 60 sampled attempts over
+10 requests/9 families, 36 optimized attempts over 5 requests/4 families. The 226-input
+bank is potential coverage, not completed training. Its paired24case result
+is 14/24 against 14/24 SFT, with the same two unsafe outcomes, no lost successes,
+and zero paired command/token change. The trainer flags unsafe development
+outcomes even when inherited from SFT. This is no demonstrated held-out
+quality gain and no evidence of production transaction readiness.
+
+The immutable final adapter is
+`runs/operator-rl-success-1016/checkpoints/epoch-001/adapter`. Its server became
+healthy on 8431, normal desktop OpenCode opened through the launcher against
+the real triad, and session `ses_eb9361c74ffeAZI12E1oS84Ovd` executed one public
+read of hl's Base balance and correctly reported 0.00005 ETH. No writes were
+performed. Evidence: `opencode-server-models.json`, `opencode-window.json`,
+`opencode-session.json` and `opencode-smoke.json` in that run. The test window
+and server were stopped; the previous six-hour epoch003 serving adapter was
+restored on8430. The default adapter pointer was not changed.
+
+Next useful RL experiment: use verified TRAIN-only public workflows to build
+guided prompts, then remove the hints as success becomes reliable. Keep each
+wording as a separate request group and test transfer on untouched wording.
+Another long unguided run or larger input count alone is not supported by
+these results. The recipient-repetition grading requirement also deserves a
+separate counterexample review; the failed terse manual question is retained.
