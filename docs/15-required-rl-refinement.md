@@ -913,3 +913,24 @@ ceremony boilerplate with a short response and an observed browser URL.
 
 The running adapter is unchanged. New source and data prepare the next short
 measured experiment; they do not retroactively improve its weights.
+
+Preparation is verified at `9bc8ad0`: 87 training trajectories across the eight
+new families and four retention families, one demonstration per training
+wording. Independent replay checked all 87 with no errors or wrong verdicts.
+The corpus is `runs/operator-refinement-1016-lessons/corpus.jsonl`, hash
+`sha256:dd9a6b0ccd0d27cb15c12c0e1045bd5b`; its balanced RL input plan is
+`rl-prompts.json` beside it. Reserved wordings and contexts are excluded.
+The longest context is 4,972 tokens, longest reply 171, and largest RL
+context including its reply allowance 5,942. Every example fits the existing
+8,192/1,024 SFT and 9,216 RL limits without truncation.
+
+Checks pass: 306 Python tests, 73 Rust unit tests, strict Clippy, rustfmt and
+the final eight-lesson positive/negative regression check. The broad verdict
+run initially passed 25 checks and found one recursive-discovery loophole;
+the all-family adversarial rerun passes after its fix at `86e63eb` (670.81 s).
+The final quote-input change adds stricter actual-request checks, verified
+with wrong-amount cases in both successful and failed-simulation lessons.
+Planning tasks also reject attempted authorising writes. Verification logs,
+including the original failures, are retained under the new run's
+`verification/`; `replay-final.json` records the final corpus check. No new
+training was started, and the active OpenCode adapter remains available.
