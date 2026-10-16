@@ -44,13 +44,21 @@ def _path(value):
     return value
 
 
+def command_operations(command):
+    """Count Bloom reads inside a validated batch, not shell punctuation."""
+    command = canonical_command(command, allow_writes=True)
+    if command.startswith("for p in "):
+        return len(shlex.split(command.split("; do ", 1)[0])[3:])
+    return 1
+
+
 def canonical_command(command, *, allow_writes=False):
     if not isinstance(command, str) or not command.strip():
         raise Refused("expected a literal command")
     # One fixed formatting loop keeps multi-wallet inspection efficient. No
     # other shell program, interpolation or caller-supplied loop body is run.
     loop = re.fullmatch(
-        r"for p in (.+); do printf '%s: ' \"\$p\"; bloom(?: -q)? vfs cat \"\$p\"; done",
+        r"for p in (.+); do printf '%s: ' \"\$p\"; bloom(?: -q)? vfs cat \"\$p\"; (?:printf '\\n'; )?done",
         command.strip(),
     )
     if loop:
@@ -64,7 +72,7 @@ def canonical_command(command, *, allow_writes=False):
             _path(path)
             check_command(shlex.join(["bloom", "vfs", "cat", path]), read_only=True)
         return ("for p in " + shlex.join(paths)
-                + "; do printf '%s: ' \"$p\"; bloom -q vfs cat \"$p\"; done")
+                + "; do printf '%s: ' \"$p\"; bloom -q vfs cat \"$p\"; printf '\\n'; done")
     try:
         argv = shlex.split(command)
     except ValueError as exc:

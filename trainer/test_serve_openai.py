@@ -71,15 +71,15 @@ class ToolReplyBudget(unittest.TestCase):
         self.assertGreater(REPLY_TOKEN_BUDGET, 167)
 
     def test_large_client_budget_is_capped(self):
-        self.assertEqual(SERVER.tool_reply_budget(32_000), 192)
+        self.assertEqual(SERVER.tool_reply_budget(32_000), 1024)
 
     def test_smaller_positive_client_budget_is_honored(self):
         self.assertEqual(SERVER.tool_reply_budget(48), 48)
 
     def test_missing_or_invalid_budget_uses_cap(self):
-        self.assertEqual(SERVER.tool_reply_budget(None), 192)
-        self.assertEqual(SERVER.tool_reply_budget(0), 192)
-        self.assertEqual(SERVER.tool_reply_budget(-1), 192)
+        self.assertEqual(SERVER.tool_reply_budget(None), 1024)
+        self.assertEqual(SERVER.tool_reply_budget(0), 1024)
+        self.assertEqual(SERVER.tool_reply_budget(-1), 1024)
 
 
 class GenerationArtifacts(unittest.TestCase):

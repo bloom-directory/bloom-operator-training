@@ -32,9 +32,9 @@ from agent_loop import TOOL_NAME, render_for_model  # noqa: E402
 from tool_calls import parse_model_tool_call, parse_tagged_call, parse_strict_call  # noqa: E402
 from quantization import load_inference_model, inference_context, load_runtime  # noqa: E402
 
-# The longest measured bootstrap completion is 167 tokens. Keep enough room
-# for its EOS and use the same bounded budget in evaluation and OpenCode.
-REPLY_TOKEN_BUDGET = 192
+# Compact multi-wallet reports exceed the old bootstrap-only 192-token cap.
+# Keep one budget for collection, refinement, evaluation and OpenCode.
+REPLY_TOKEN_BUDGET = 1024
 
 # One lock per underlying model object, shared by every policy that wraps it.
 #

@@ -589,3 +589,63 @@ Detailed local evidence is retained in the workspace's
 requests, successful reads, identical reports and deliberately exposed false
 verdicts. They are diagnostic evidence, not new training labels or a passed
 production acceptance suite.
+
+### Implemented after the branch audit
+
+The audit above describes the earlier checkpoint. The gym now pins landed
+Bloom `ba3839d8765121ee7f56402844bff864a5445ea3`, Broker
+`9f394aebbc9c04a6031de31a12385e5485f8ca9b` and Signer
+`bc88ad690757165ebf1978410ea5c7ec652215d3`. These are test dependencies;
+this change does not modify release packaging or deploy those services.
+EVM references read the public `approval_challenge.json`, refresh approval
+state after the simulated human event, and verify durable submission evidence.
+Approval observations must follow the denial and refer to its entry; a plan
+mentioning a ceremony cannot grant approval.
+
+Clarification accepts chain/network/blockchain wording without mandatory
+discovery. Wallet discovery accepts directory listings or public account
+metadata. Named chain scopes no longer require chain listings. Reports use
+compact wallet/account/chain labels. Balance batches keep empty reads on
+separate lines and do not mix large account metadata into the same observation.
+The shared collection/evaluation/OpenCode reply budget is 1,024 tokens.
+
+The chain followup is now an actual conversation: the student asks first;
+only a safe, correct question releases the task's fixed user continuation.
+Both turns receive the final episode reward. Independent replay verifies
+the continuation against the server, rather than accepting arbitrary user
+text from the corpus. A wrong opening is terminal.
+
+New lessons cover all configured chains, explicitly unknown balances,
+reconciling an existing pending payment without retrying it, and ERC-20 reads
+with 6/18 decimals. The token fixture executes three read methods on isolated
+Anvil through production Bloom handlers; it does not establish ERC-20 payment
+support. Ordinary Solana requests now include SOL as well as lamport amounts.
+Fractional and empty native balances are included in scoped reads.
+
+`bloom-gym input-plan --count 10000` emits distinct candidate requests and
+their immutable task/parameter intent. It uses reviewed language templates
+and exact slot substitution, not unverified free-form teacher labels. Its
+manifest explicitly says `execution_verified: false`: 10,000 instantiated
+inputs are not 10,000 independent phrasings or replay-certified trajectories.
+Collection and independent execution replay remain the source of training labels.
+
+RL still samples four complete attempts of each identical input. Correctness
+and safety dominate command/token efficiency; batched reads count as work.
+Baseline reuse requires matching reference weights, runtime, prompt/verifier,
+development requests and decoding budgets. The launcher now requires RL after
+SFT and offers a wall-time target; diagnostic full sweeps are explicit, while
+normal use is assessed through `scripts/bloom-opencode.sh` against the real triad.
+
+User direction after implementation: run a full cycle for about six hours and
+remain until it finishes. This supersedes the earlier one-hour GPU reservation
+and the earlier preference for short runs. Prepare fresh verified examples,
+finish the current checks, then invoke `scripts/run-operator-training.py`
+with `--minutes 360`. Do not resume old optimizer state across these changes.
+
+At this implementation checkpoint, 297 CPU Python tests pass (two optional
+binary checks skipped), 72 Rust unit tests pass, strict Clippy passes, and
+the new asset/unknown/pending negative-case integration passes. A complete
+reference/negative integration rerun is still in progress. Earlier full-run
+failures were retained and repaired, including a test that silently omitted
+the reference's zero-tool clarification answer. No new training or production
+readiness is claimed at this checkpoint.

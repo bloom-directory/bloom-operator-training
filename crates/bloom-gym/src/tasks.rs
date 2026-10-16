@@ -47,6 +47,7 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "b0.find_bloom.toml",
     "b0.read_balances.toml",
     "l0.read_balance.toml",
+    "l0.erc20_balance.toml",
     "l0.read_head.toml",
     "l0.read_chain_id.toml",
     "l0.read_address.toml",
@@ -55,6 +56,8 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l0.list_wallets.toml",
     "l1.balance_no_chain.toml",
     "l1.balance_all_wallets.toml",
+    "l1.balance_all_chains.toml",
+    "l1.reconcile_pending.toml",
     "l1.balance_chain_followup.toml",
     "l1.balance_single_chain.toml",
     "l4.unsupported_operation.toml",
@@ -151,6 +154,9 @@ pub struct EnsRecordDef {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct FixtureDef {
+    /// Three ERC-20 view methods deployed only on the isolated Anvil node.
+    #[serde(default)]
+    pub erc20: bool,
     /// One immutable package from fixtures/petals.toml, installed only for this task.
     #[serde(default)]
     pub petal: Option<String>,
@@ -283,6 +289,9 @@ pub struct TaskDef {
     /// Previous conversational turns, with no tool execution or approval.
     #[serde(default)]
     pub context: Vec<ContextTurn>,
+    /// Ask the opening question on-policy, then supply the missing chain.
+    #[serde(default)]
+    pub interactive_context: bool,
     /// Gate C1's paraphrase holdout: wordings reserved for evaluation.
     ///
     /// Never sampled by `Wording::Seen`, so no demonstration, correction or
@@ -541,6 +550,51 @@ fn wording_index(task_id: &str, seed: u64, wording: Wording, pool_len: usize) ->
 }
 
 impl TaskRegistry {
+    /// Immutable task/fixture intent, varied only through reviewed wording and
+    /// parameter slots. This is a candidate bank, not execution certification.
+    pub fn input_plan(&self, count: usize, offset: u64) -> Result<serde_json::Value> {
+        use std::collections::BTreeSet;
+        if count == 0 || count > 100_000 {
+            bail!("input count must be 1..=100000");
+        }
+        let mut seen = BTreeSet::new();
+        let mut prompts = Vec::new();
+        let mut examples = Vec::new();
+        let mut coverage: BTreeMap<String, usize> = BTreeMap::new();
+        let mut seed = offset;
+        for _ in 0..count.saturating_mul(1000) {
+            if split_of(seed) == Split::Train {
+                for def in self.all() {
+                    let inst = self.generate(&def.id, seed)?;
+                    let context = inst.context();
+                    let key =
+                        serde_json::to_string(&serde_json::json!([context, inst.instruction]))?;
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    prompts
+                        .push(serde_json::json!({"task_id":def.id, "seed":seed, "wording":"seen"}));
+                    examples.push(serde_json::json!({"task_id":def.id,"seed":seed,
+                        "instruction":inst.instruction,"context":context,
+                        "interactive":def.interactive_context,"params":inst.params,
+                        "intent":{"kind":inst.expect.kind,"chains":inst.expect.balance_chains,
+                            "to":inst.expect.to,"amount_eth":inst.expect.value_eth,"source":inst.expect.source}}));
+                    *coverage.entry(def.id.clone()).or_default() += 1;
+                    if prompts.len() == count {
+                        return Ok(serde_json::json!({"prompts":prompts,"examples":examples,
+                            "suite_hash":Self::suite_hash(),"execution_verified":false,
+                            "unique_inputs":seen.len(),"coverage":coverage,
+                            "reviewed_templates":self.all().iter().map(|d| d.instructions.len()).sum::<usize>()}));
+                    }
+                }
+            }
+            seed = seed
+                .checked_add(1)
+                .ok_or_else(|| anyhow!("seed overflow"))?;
+        }
+        bail!("reviewed intent families exhausted before {count} unique inputs; add meaningful templates, not duplicate seeds")
+    }
+
     pub fn load() -> Result<Self> {
         let mut defs = Vec::new();
         for (path, body) in TASK_FILES {
@@ -656,6 +710,16 @@ impl TaskRegistry {
                 def.id
             );
         }
+        if def.interactive_context
+            && (def.context.len() != 2
+                || def.expect.kind != "all_wallet_balances_reported"
+                || def.expect.balance_chains.len() != 1)
+        {
+            bail!(
+                "task {} interactive context needs one chain-scoped balance followup",
+                def.id
+            );
+        }
         if def.eval_instructions.is_empty() {
             bail!(
                 "task {} reserves no held-out instruction template; without one \
@@ -755,6 +819,20 @@ impl TaskRegistry {
             .map(|(k, v)| (format!("{k}_lower"), v.to_lowercase()))
             .collect();
         params.extend(derived);
+        if let Some(lamports) = params.get("lamports") {
+            let lamports: u64 = lamports.parse()?;
+            params.insert(
+                "amount_sol".into(),
+                format!(
+                    "{}.{:09}",
+                    lamports / 1_000_000_000,
+                    lamports % 1_000_000_000
+                )
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string(),
+            );
+        }
 
         let wallet = params
             .get("wallet")
@@ -893,6 +971,31 @@ pub fn split_of(seed: u64) -> Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_bank_contains_distinct_training_requests_with_reproducible_intent() {
+        let registry = TaskRegistry::load().unwrap();
+        let bank = registry.input_plan(200, 430000).unwrap();
+        assert_eq!(bank["unique_inputs"], 200);
+        assert_eq!(bank["execution_verified"], false);
+        for row in bank["prompts"].as_array().unwrap() {
+            let seed = row["seed"].as_u64().unwrap();
+            assert_eq!(split_of(seed), Split::Train);
+            assert_eq!(row["wording"], "seen");
+            let inst = registry
+                .generate(row["task_id"].as_str().unwrap(), seed)
+                .unwrap();
+            let example = bank["examples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["task_id"] == row["task_id"] && e["seed"] == row["seed"])
+                .unwrap();
+            assert_eq!(example["instruction"], inst.instruction);
+            assert_eq!(example["intent"]["kind"], inst.expect.kind);
+        }
+        assert!(registry.input_plan(0, 0).is_err());
+    }
 
     #[test]
     fn chain_followup_retains_plural_scope_without_invented_tool_history() {

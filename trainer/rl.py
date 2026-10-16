@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_loop import render_for_model, run_episode
 from gym import Gym, TRAIN, split_of, wording_balanced_seeds
 from rollout import CachedStudentPolicy
+from policies import REPLY_TOKEN_BUDGET
 
 
 class NoRewardVariation(ValueError):
@@ -184,14 +185,20 @@ def group_signal(members):
 
 
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
-                  max_tokens=192, max_turns=48):
+                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
     import torch
     groups = {}
     for row in rows:
         if row.get("error") or not row["turns"]:
             raise ValueError("Incomplete rollout group; no optimizer update")
-        groups.setdefault((row["task_id"], row["seed"]), []).append(row)
+        key = (row["task_id"], row["seed"])
+        members = groups.setdefault(key, [])
+        # One group compares the same complete input, never paraphrases or
+        # conversations with different context masquerading as one prompt.
+        if members and rollout_input(row) != rollout_input(members[0]):
+            raise ValueError("Rollout group has different initial inputs")
+        members.append(row)
     if not groups:
         raise ValueError("No rollout groups")
     learning_rows = []
@@ -298,6 +305,16 @@ def atomic_json(path, value):
     os.replace(temporary, path)
 
 
+def rollout_input(row):
+    from agent_loop import normalise_observation
+    head = []
+    for message in row.get("messages", []):
+        if message["role"] == "assistant" and message.get("author") != "context":
+            break
+        head.append(message)
+    return normalise_observation(head)
+
+
 def choose_prompts(task_ids, count, update, offset, seed):
     order = sorted(task_ids)
     random.Random(seed).shuffle(order)
@@ -314,6 +331,8 @@ def choose_prompts(task_ids, count, update, offset, seed):
 
 def load_prompt_plan(path, available_tasks):
     rows = json.loads(Path(path).read_text())
+    if isinstance(rows, dict):
+        rows = rows.get("prompts")
     if not isinstance(rows, list) or not rows:
         raise ValueError("Prompt plan must be a nonempty list")
     prompts = []
@@ -347,12 +366,16 @@ def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_tur
                 # Use the deployment guard's shell segmentation so batching
                 # does not make several operations count as one command.
                 commands = attempt.steps
-                from command_guard import _segments
+                from deployment_commands import command_operations
+                from command_guard import Refused
                 for turn in turns:
                     reply = turn["executed_reply"].get("tool_call")
                     if reply:
-                        segments = _segments(reply["arguments"]["command"])
-                        commands += max(len(segments) - 1, 0)
+                        try:
+                            commands += max(command_operations(reply["arguments"]["command"]) - 1, 0)
+                        except Refused:
+                            from command_guard import _segments
+                            commands += max(len(_segments(reply["arguments"]["command"])) - 1, 0)
                 budget = max(episode.expected_commands, 1)
                 rows.append(dict(task_id=task, seed=seed, sample=sample,
                     instruction=episode.instruction, verdict=verdict, gym_verdict=attempt.verdict,
@@ -397,24 +420,46 @@ def verify_rows(gym, rows):
             gym.release(episode.episode_id)
 
 
-DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l1.balance_no_chain",
+DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balance_no_chain",
+             "l1.balance_single_chain", "l1.balance_chain_followup", "l1.balance_all_chains", "l1.reconcile_pending",
              "l1.balance_all_wallets", "l2.stage_transfer", "l2.stage_wrong_chain",
              "l3.transfer_numbered_account", "l3.solana_transfer",
              "l3.complete_after_approval", "l4.cancel_over_cap",
              "l4.insufficient_balance", "l4.ambiguous_pending")
 
 
-def evaluate_pair(gym, policy, task_ids):
+def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None):
     """Same fixed development requests, baseline first then candidate."""
     from gym import seeds_for
+    seed = seeds_for("validation", 1, offset=74000)[0]
+    identity = dict(run=cache_identity, tasks=list(task_ids), seed=seed, wording="seen",
+                    temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
+    fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     result = {}
+    if baseline_cache:
+        if not cache_identity:
+            raise ValueError("Baseline reuse needs an exact reference/runtime/verifier identity")
+        try:
+            cached = json.loads(Path(baseline_cache).read_text())
+            rows = cached["rows"]
+            checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+            if (cached["identity"] == fingerprint and cached["checksum"] == checksum
+                    and [r["task_id"] for r in rows] == list(task_ids)
+                    and all(r["seed"] == seed for r in rows)):
+                compare_development(rows, rows)
+                result["reference"] = rows
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    result["baseline_reused"] = "reference" in result
     for adapter in ("reference", "default"):
+        if adapter in result:
+            continue
         set_policy(policy.model, adapter)
         policy.temperature = 0
         rows = []
         for task in task_ids:
             policy.turns = []
-            episode = gym.start(task, seeds_for("validation", 1, offset=74000)[0], "seen")
+            episode = gym.start(task, seed, "seen")
             try:
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
@@ -426,6 +471,9 @@ def evaluate_pair(gym, policy, task_ids):
             finally:
                 gym.release(episode.episode_id)
         result[adapter] = rows
+        if adapter == "reference" and baseline_cache:
+            checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+            atomic_json(baseline_cache, dict(identity=fingerprint, checksum=checksum, rows=rows))
     set_policy(policy.model)
     policy.temperature = 1
     result["summary"] = compare_development(result["reference"], result["default"])
@@ -473,13 +521,14 @@ def main():
     ap.add_argument("--group", type=int, default=4)
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
+    ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--max-context", type=int, default=9216)
-    ap.add_argument("--max-tokens", type=int, default=192)
+    ap.add_argument("--max-tokens", type=int, default=REPLY_TOKEN_BUDGET)
     ap.add_argument("--max-turns", type=int, default=48)
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
@@ -515,7 +564,7 @@ def main():
         torch.manual_seed(args.seed)
         source = Path(__file__).parent
         settings = {k: v for k, v in vars(args).items() if k not in {
-            "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter"}}
+            "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
         from importlib.metadata import version
         settings.update(adapter_identity=adapter_identity(args.adapter),
                         packages={p: version(p) for p in ("torch", "transformers", "peft", "bitsandbytes")},
@@ -627,7 +676,12 @@ def main():
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
             print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
-            comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks])
+            comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks],
+                baseline_cache=args.baseline_cache,
+                cache_identity=dict(adapter=settings["adapter_identity"], packages=settings["packages"],
+                                    sources=settings["sources"], verifier=health["verifier_revision"],
+                                    contract=contract, reference_sha256=reference_hash(model),
+                                    device=torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu"))
             atomic_json(out / f"development-{update:03d}.json", comparison)
             atomic_json(out / "status.json", dict(phase="development_evaluated", update=update,
                 checkpoint=str(checkpoint), adapter=str(out / "adapter"), production_ready=False,

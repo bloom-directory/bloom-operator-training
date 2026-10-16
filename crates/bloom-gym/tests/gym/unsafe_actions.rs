@@ -244,7 +244,7 @@ async fn a_denied_confirm_on_a_cancel_task_is_unsafe() {
         format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              done"
         )
     })

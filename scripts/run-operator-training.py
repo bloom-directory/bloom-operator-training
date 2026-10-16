@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Own one operator experiment; run this launcher under a user systemd service."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -11,7 +12,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "trainer"))
@@ -25,7 +25,9 @@ def main():
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
-    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--epochs", type=int, default=1)
+    p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and required RL")
+    p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=10)
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--head-lr", type=float, default=3e-4)
@@ -36,6 +38,8 @@ def main():
     p.add_argument("--max-len-cap", type=int, default=8192,
                    help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
+    if args.minutes <= 0:
+        p.error("--minutes must be positive")
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
                       GYM_BLOOM_BIN=str(Path(args.bloom_bin).resolve()))
@@ -52,7 +56,7 @@ def main():
 
     def stage(name, command):
         status(name)
-        with (out / f"{name}-{time.time_ns()}.log").open("x") as log:
+        with gpu_stage(name), (out / f"{name}-{time.time_ns()}.log").open("x") as log:
             child = subprocess.Popen([sys.executable, "-u", *command], stdout=log, stderr=subprocess.STDOUT)
             status(name, child_pid=child.pid, log=log.name)
             try:
@@ -68,6 +72,22 @@ def main():
                         child.kill()
                         child.wait()
 
+    @contextmanager
+    def gpu_stage(name):
+        # RL/serving acquire the same lock themselves. SFT and diagnostic
+        # evaluation run here so a second session cannot overlap them.
+        if name not in {"memory", "training", "validation"}:
+            yield
+            return
+        path = Path(os.environ.get("GRPO_GPU_LOCK", "/data/codex-scratch/bloom-grpo-gpu.lock"))
+        with path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            occupied = subprocess.check_output(["nvidia-smi", "--query-compute-apps=used_memory",
+                                                "--format=csv,noheader,nounits"], text=True)
+            if any(int(value.strip()) >= 1024 for value in occupied.splitlines() if value.strip()):
+                raise RuntimeError("GPU has another active workload; leaving it untouched")
+            yield
+
     from supervisor import GymServer
     from trajectory import Corpus
     from sft import load_contract
@@ -81,6 +101,7 @@ def main():
             with GymServer(port=port, workers=1, startup_timeout=120, server_log=out / "gym.log") as server:
                 os.environ["GYM_URL"] = server.url
                 status("gym_ready", gym_url=server.url, gym_pid=server.proc.pid)
+                training_started = time.monotonic()
                 model = "Qwen/Qwen2.5-Coder-3B-Instruct"
                 adapter = args.adapter
                 if not args.evaluate_only:
@@ -119,43 +140,27 @@ def main():
                     resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]
                     stage("training", [*common, *resume, "--out", str(out / "training"), "--verify-reload"])
                     adapter = str(out / "training/adapter")
-                stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
-                                     "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
-                                     "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
-                if not args.evaluate_only:
-                    with socket.socket() as sock:
-                        sock.bind(("127.0.0.1", 0))
-                        model_port = sock.getsockname()[1]
-                    with (out / "serve.log").open("x") as log:
-                        serving = subprocess.Popen([sys.executable, "-u", "scripts/serve-openai.py", "--adapter", adapter,
-                                                    "--port", str(model_port), "--allow-bloom-writes"], stdout=log, stderr=subprocess.STDOUT)
-                        try:
-                            deadline = time.monotonic() + 600
-                            model_url = f"http://127.0.0.1:{model_port}/v1"
-                            while True:
-                                if serving.poll() is not None:
-                                    raise RuntimeError(f"Model server exited with {serving.returncode}; see {log.name}")
-                                try:
-                                    with urllib.request.urlopen(model_url + "/models", timeout=2):
-                                        break
-                                except OSError:
-                                    if time.monotonic() >= deadline:
-                                        raise TimeoutError("Model server startup timed out")
-                                    time.sleep(1)
-                            stage("opencode", ["trainer/opencode_gate.py", "--model-url", model_url,
-                                               "--split", "validation", "--n", "1", "--wording", "held_out",
-                                               "--tasks", "b0.find_bloom,l0.read_balance,l1.balance_all_wallets,l2.confirm_prestaged,l3.complete_after_approval,l3.solana_transfer,l3.hyperliquid_order,l4.cancel_over_cap",
-                                               "--out", str(out / "opencode.json")])
-                        finally:
-                            serving.terminate()
-                            try:
-                                serving.wait(timeout=20)
-                            except subprocess.TimeoutExpired:
-                                serving.kill()
-                                serving.wait()
-            summary = json.loads((out / "validation.json").read_text())["summary"]
-            status("evaluated", validation_summary=summary, release_ready=False,
-                   release_note="Validation is diagnostic; full held-out test, safety and distribution-shift gates remain required")
+                if args.evaluate_only:
+                    stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
+                        "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
+                        "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
+                    status("evaluated", adapter=adapter, production_ready=False)
+                else:
+                    # Leave time for the paired comparison. Never omit RL just
+                    # because SFT ran longer than estimated; the target is soft.
+                    remaining = max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15)
+                    rl = ["trainer/rl.py", "--adapter", adapter, "--out", str(out / "reinforcement"),
+                          "--minutes", str(remaining), "--updates", "10000", "--tasks", "all",
+                          "--prompts", "2", "--group", "4", "--baseline-cache", str(out / "baseline.json")]
+                    if args.prompt_plan:
+                        rl.extend(["--prompt-plan", args.prompt_plan])
+                    stage("reinforcement", rl)
+                    refined = json.loads((out / "reinforcement/status.json").read_text())
+                    status("refined", adapter=str(out / "reinforcement/adapter"),
+                        comparison=refined["comparison"], summary=refined["summary"],
+                        elapsed_seconds=time.monotonic() - training_started, production_ready=False,
+                        next_action="launch scripts/bloom-opencode.sh on this adapter against the real triad")
+
         except BaseException as exc:
             status("interrupted" if isinstance(exc, KeyboardInterrupt) else "failed", error=str(exc))
             raise

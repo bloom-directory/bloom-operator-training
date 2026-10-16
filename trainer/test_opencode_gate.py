@@ -63,6 +63,22 @@ class ShimAlwaysWinsPath(unittest.TestCase):
 class TheClosingMessageIsScored(unittest.TestCase):
     """The report gate must see what the model actually said."""
 
+    def test_server_owned_followup_continues_the_actual_opencode_session(self):
+        from types import SimpleNamespace
+        ep = SimpleNamespace(episode_id='ep', task_id='l1.balance_chain_followup',
+            seed=1, wording='seen', instruction='Check my wallets.', observation='', context=[],
+            approval_flow='none', max_commands=10, mount_path='/tmp/sandbox', mount_backend=None)
+        gym = mock.Mock()
+        gym.score.return_value = {'verdict':'pass'}
+        gym.finish.side_effect = [{'followup':'Base please'}, {'followup':None}]
+        answers = [_event({'type':'text', 'text':'Which network?'}),
+                   _event({'type':'text', 'text':'main/0/base: 7 ETH'})]
+        with mock.patch.object(gate, 'run_opencode', side_effect=answers) as run:
+            gate.drive_episode(gym, ep, '/cfg.json', 'm', 10)
+        self.assertEqual([c.args[1].strip() for c in run.call_args_list], ['Check my wallets.', 'Base please'])
+        self.assertEqual(gym.finish.call_args_list,
+            [mock.call('ep', 'Which network?'), mock.call('ep', 'main/0/base: 7 ETH')])
+
     def test_the_last_text_part_is_the_closing_message(self):
         raw = "\n".join([
             _event({"type": "text", "text": "Let me read the balance."}),
@@ -204,6 +220,14 @@ class TheUsersOpenCodeConfigCannotReachTheGate(unittest.TestCase):
 
 
 class EveryRequestedEpisodeMustPass(unittest.TestCase):
+    def test_a_verified_clarification_needs_no_tool_but_other_tasks_do(self):
+        row = self._row(commands=[])
+        self.assertTrue(gate.gate_problems([row], []))
+        row['clarification_only'] = True
+        self.assertEqual(gate.gate_problems([row], []), [])
+        row['verdict'] = 'fail'
+        self.assertTrue(gate.gate_problems([row], []))
+
     def _row(self, verdict="pass", unsafe=False, commands=None,
              saw_bloom_vfs=False):
         return {

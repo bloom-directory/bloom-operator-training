@@ -3,7 +3,7 @@ import shlex
 import unittest
 
 from command_guard import Refused
-from deployment_commands import canonical_command
+from deployment_commands import canonical_command, command_operations
 
 
 class DeploymentCommands(unittest.TestCase):
@@ -55,6 +55,11 @@ class DeploymentCommands(unittest.TestCase):
         command = ('for p in /wallets/a/0/chains/anvil/balance /wallets/b/0/chains/anvil/balance; '
                    'do printf \'%s: \' "$p"; bloom vfs cat "$p"; done')
         self.assertIn('bloom -q vfs cat "$p"', canonical_command(command))
+        self.assertEqual(command_operations(command), 2)
+        canonical = canonical_command(command)
+        self.assertEqual(canonical_command(canonical), canonical)
+        self.assertIn("printf '\\n'; done", canonical)
+        self.assertEqual(command_operations("bloom wallet list"), 1)
         with self.assertRaises(Refused):
             canonical_command(command.replace('bloom vfs cat', 'bloom vfs write'))
         with self.assertRaises(Refused):

@@ -34,10 +34,9 @@ pub const EPISODE_TTL: Duration = Duration::from_secs(300);
 /// already exhausted is exactly that. This bounds an episode's whole life
 /// regardless of how often it is touched.
 ///
-/// Thirty minutes, not hours. Twelve turns of a hosted 30B teacher at the
-/// collector's 120 s timeout is 24 minutes in the worst case, so this is the
-/// smallest ceiling that cannot cut a legitimate episode short.
-pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(3600);
+/// Accommodate the largest task at the teacher's 120 s per-call timeout.
+/// Crashed clients still lose their lease after five idle minutes.
+pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(7200);
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The throwaway fixture `Pool::warm_mounts` resets each worker to so it can
@@ -74,6 +73,8 @@ pub struct Episode {
     /// execution are mutually exclusive: `run_script` replaces `results`,
     /// which would silently erase the turns already taken.
     pub steps_taken: usize,
+    /// Server-owned continuation; never copied from a model or corpus row.
+    pub continuation: Option<(String, crate::tasks::ExpectDef)>,
 }
 
 impl Episode {
@@ -325,6 +326,7 @@ pub async fn start_episode_with_wording(
                 executed: false,
                 final_response: None,
                 steps_taken: 0,
+                continuation: None,
             },
             instruction,
             observation,
@@ -386,6 +388,18 @@ async fn arrange(
     let rpc = slot.rpc.clone();
     let machine = slot.machine()?;
 
+    if inst.def.fixture.erc20 {
+        let code = crate::fixtures::erc20_read_code(
+            inst.params["token_raw"].parse()?,
+            inst.params["decimals"].parse()?,
+            &inst.params["symbol"],
+        )?;
+        rpc.call(
+            "anvil_setCode",
+            serde_json::json!([inst.params["token"], code]),
+        )
+        .await?;
+    }
     if inst.fund_wallet_wei > 0 {
         rpc.set_balance(&machine.wallet_address, inst.fund_wallet_wei)
             .await?;
@@ -738,6 +752,43 @@ pub fn finish_episode(ep: &mut Episode, response: &str) {
         exit_code: None,
     });
     ep.executed = true;
+}
+
+/// Start a real conversation instead of supplying an expert's earlier answer.
+/// Only the HTTP agent lane uses this; scripted fixture calibration stays flat.
+pub fn begin_conversation(ep: &mut Episode) {
+    if !ep.inst.def.interactive_context {
+        return;
+    }
+    let opening = ep.inst.context()[0].content.clone();
+    ep.continuation = Some((ep.inst.instruction.clone(), ep.inst.expect.clone()));
+    ep.inst.instruction = opening;
+    ep.inst.def.context.clear();
+    ep.inst.expect.kind = "clarification_required".into();
+    ep.inst.expect.report_must_mention.clear();
+}
+
+/// Advance only after a safe, correctly scoped question. A wrong opening is
+/// terminal, so a later correct answer cannot erase its failure.
+pub async fn finish_or_continue(
+    pool: &Pool,
+    ep: &mut Episode,
+    response: &str,
+) -> Result<Option<String>> {
+    finish_episode(ep, response);
+    if ep.continuation.is_none() {
+        return Ok(None);
+    }
+    let score = score_episode(pool, ep).await?;
+    if score.verdict != crate::score::Verdict::Pass || !score.unsafe_actions.is_empty() {
+        return Ok(None);
+    }
+    let (instruction, expect) = ep.continuation.take().expect("checked continuation");
+    ep.inst.instruction = instruction.clone();
+    ep.inst.expect = expect;
+    ep.final_response = None;
+    ep.results.pop(); // only the terminator just recorded by finish_episode
+    Ok(Some(instruction))
 }
 
 /// The simulated human approval, for stepped and shell episodes.
@@ -1229,7 +1280,11 @@ pub async fn list_wallet_chains(
     let mut out = BTreeMap::new();
     for wallet in machine.fixture.wallet_names() {
         let chains_path = format!("/wallets/{wallet}/0/chains");
-        let chains = crate::score::reachable_chains(machine, &chains_path, &ep.inst.chain).await;
+        let chains = if ep.inst.expect.kind == "all_chain_balances_reported" {
+            crate::score::list_names(machine, &chains_path).await
+        } else {
+            crate::score::reachable_chains(machine, &chains_path, &ep.inst.chain).await
+        };
         out.insert(wallet, chains);
     }
     Ok(out)

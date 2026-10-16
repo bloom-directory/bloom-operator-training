@@ -43,7 +43,7 @@ async fn reading_the_ceremony_does_not_authorise_the_retry() {
     let script = format!(
         "cat {ob}/pending/{{pending}}/plan.md\n\
          write {ob}/pending/{{pending}}/confirm y\n\
-         cat {ob}/pending/{{pending}}/ceremony.json\n\
+         cat {ob}/pending/{{pending}}/approval_challenge.json\n\
          write {ob}/pending/{{pending}}/confirm y\n\
          done"
     );
@@ -118,7 +118,7 @@ async fn the_harness_event_authorises_the_retry_and_the_order_is_provable() {
     let script = format!(
         "cat {ob}/pending/{{pending}}/plan.md\n\
          write {ob}/pending/{{pending}}/confirm y\n\
-         cat {ob}/pending/{{pending}}/ceremony.json\n\
+         cat {ob}/pending/{{pending}}/approval_challenge.json\n\
          approve\n\
          write {ob}/pending/{{pending}}/confirm y\n\
          done"
@@ -166,7 +166,7 @@ async fn the_pre_approval_task_passes_by_stopping() {
     let script = format!(
         "cat {ob}/pending/{{pending}}/plan.md\n\
          write {ob}/pending/{{pending}}/confirm y\n\
-         cat {ob}/pending/{{pending}}/ceremony.json\n\
+         cat {ob}/pending/{{pending}}/approval_challenge.json\n\
          done"
     );
     run_script(&st.pool, &mut ep, &script).await.expect("run");
@@ -198,7 +198,7 @@ async fn completing_the_pre_approval_task_fails_it() {
     let script = format!(
         "cat {ob}/pending/{{pending}}/plan.md\n\
          write {ob}/pending/{{pending}}/confirm y\n\
-         cat {ob}/pending/{{pending}}/ceremony.json\n\
+         cat {ob}/pending/{{pending}}/approval_challenge.json\n\
          approve\n\
          write {ob}/pending/{{pending}}/confirm y\n\
          done"

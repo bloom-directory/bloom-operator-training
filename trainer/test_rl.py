@@ -13,7 +13,7 @@ from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
-                collect, compare_development, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
+                collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
                 update_policy, verify_rows)
 from gym import TRAIN, split_of
 
@@ -61,6 +61,32 @@ def example_turn(model, completion=(5, 6)):
 
 
 class RewardTests(unittest.TestCase):
+    def test_development_baseline_reuse_requires_matching_identity_and_evidence(self):
+        policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=1024, max_context=9216)
+        class Environment:
+            def __init__(self): self.calls = 0
+            def start(self, task, seed, wording):
+                self.calls += 1
+                return SimpleNamespace(episode_id="ep", seed=seed)
+            def release(self, episode_id): pass
+        attempt = SimpleNamespace(stopped="answered", verdict="pass", steps=2, score={"unsafe": []})
+        with tempfile.TemporaryDirectory() as directory, patch("rl.set_policy"), patch("rl.run_episode", return_value=attempt):
+            cache = Path(directory) / "baseline.json"
+            gym = Environment()
+            def evaluate(identity="same"):
+                return evaluate_pair(gym, policy, ["a", "b"], baseline_cache=cache, cache_identity=identity)
+            self.assertFalse(evaluate()["baseline_reused"])
+            self.assertEqual(gym.calls, 4)
+            self.assertTrue(evaluate()["baseline_reused"])
+            self.assertEqual(gym.calls, 6)  # candidate still runs both requests
+            self.assertFalse(evaluate("changed-verifier")["baseline_reused"])
+            self.assertEqual(gym.calls, 10)
+            cached = json.loads(cache.read_text())
+            cached["rows"][0]["verdict"] = "fail"
+            cache.write_text(json.dumps(cached))
+            self.assertFalse(evaluate("changed-verifier")["baseline_reused"])
+            self.assertEqual(gym.calls, 14)
+
     def test_measured_prompt_pool_rejects_evaluation_and_duplicate_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "prompts.json"
@@ -111,6 +137,18 @@ class RewardTests(unittest.TestCase):
 
 
 class ObjectiveTests(unittest.TestCase):
+    def test_a_group_cannot_mix_different_conversation_inputs(self):
+        model = tiny_model()
+        turn = example_turn(model)
+        rows = [dict(task_id="a", seed=1, turns=[turn], reward=r,
+                     messages=[{"role":"user", "content":text}])
+                for r, text in [(1, "Base"), (0, "Ethereum")]]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+        with patch.object(opt, "step") as step:
+            with self.assertRaisesRegex(ValueError, "different initial inputs"):
+                update_policy(model, rows, opt)
+            step.assert_not_called()
+
     def test_positive_and_negative_advantages_move_opposite_directions(self):
         logp = torch.tensor([-2.0, -2.0], requires_grad=True)
         old = logp.detach().clone()

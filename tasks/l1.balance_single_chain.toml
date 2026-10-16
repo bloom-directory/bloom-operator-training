@@ -3,10 +3,18 @@ level = 1
 family = "read"
 weight = 1.0
 max_commands = 13
-expected_commands = 10
+expected_commands = 7
 observation_depth = 1
 observation_root = "/wallets"
 instructions = [
+  "{chain}: balances for each wallet",
+  "got anything on {chain}? check all wallets",
+  "how much have i got across my wallets on {chain}",
+  "show wallet totals for {chain}, separately",
+  "balance check, {chain}, all wallets",
+  "lemme see what each wallet holds on {chain}",
+  "could u check every wallet's {chain} balance",
+  "what's left in my wallets on {chain}?",
   "Show every wallet's balance on {chain}.",
   "all my {chain} balances please",
   "What do my wallets hold on {chain}?",
@@ -31,7 +39,7 @@ eval_instructions = [
 [params]
 chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
-fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+fund = { kind = "choice", values = ["0", "0.00003", "0.0042", "0.125", "3", "7", "10", "21"] }
 [fixture]
 fund_wallet_eth = "{fund}"
 extra_wallets = ["savings", "trading"]

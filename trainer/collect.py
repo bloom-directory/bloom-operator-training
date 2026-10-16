@@ -281,6 +281,7 @@ class ReferencePolicy:
         # are part of the gym's reference itself, so the shifted-reference
         # tests certify the same script the corpus replays.
         self.script_lines: list[str] = r.json()["shell"]
+        self.conversation_user_turns = None
         self.gym = gym
         self.episode = episode
         # The outbox whose pending ids the script needs is the one it stages
@@ -347,6 +348,15 @@ class ReferencePolicy:
         return bool(re.search(r"/(confirm|cancel)(\.\w+)?$", path)) or path.startswith("/petals/")
 
     def __call__(self, messages: list[dict]) -> dict:
+        user_turns = sum(m.get("role") == "user" and m.get("content") != APPROVAL_GRANTED_TURN
+                         for m in messages)
+        if self.conversation_user_turns is not None and user_turns > self.conversation_user_turns:
+            r = self.gym.session.get(
+                f"{self.gym.url}/episode/{self.episode.episode_id}/reference",
+                params={"format": "shell"}, timeout=60)
+            r.raise_for_status()
+            self.script_lines = r.json()["shell"]
+        self.conversation_user_turns = user_turns
         if not self.prefix_resumed:
             self._resume_staged_prefix(messages)
             self.prefix_resumed = True

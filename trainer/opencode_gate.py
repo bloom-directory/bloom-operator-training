@@ -325,6 +325,7 @@ def drive_episode(gym: Gym, ep, cfg_path: str, model: str, timeout: float) -> di
     parts = []
     followups = []
     closing = ""
+    finished = False
     saw_bloom_vfs = False
     # Drive previous user requests in the same real session. The earlier
     # assistant clarification is an SFT context example, never an answer we
@@ -356,14 +357,23 @@ def drive_episode(gym: Gym, ep, cfg_path: str, model: str, timeout: float) -> di
                 p.get("output", ""), "",
             )
             watcher.observe(step)
-        if not watcher.can_grant() or boundary == ep.max_commands:
+        if boundary == ep.max_commands:
             break
-        watcher.grant(gym, ep.episode_id)
-        followups.append(APPROVAL_GRANTED_TURN)
-        raw = run_opencode(ep.mount_path, APPROVAL_GRANTED_TURN, cfg_path, model,
+        if watcher.can_grant():
+            watcher.grant(gym, ep.episode_id)
+            next_turn = APPROVAL_GRANTED_TURN
+        else:
+            result = gym.finish(ep.episode_id, closing or "opencode session ended")
+            next_turn = result.get("followup") if isinstance(result, dict) else None
+            if not next_turn:
+                finished = True
+                break
+        followups.append(next_turn)
+        raw = run_opencode(ep.mount_path, next_turn, cfg_path, model,
                            continue_session=True, timeout=timeout)
 
-    gym.finish(ep.episode_id, closing or "opencode session ended")
+    if not finished:
+        gym.finish(ep.episode_id, closing or "opencode session ended")
     score = gym.score(ep.episode_id)
     return {
         "task_id": ep.task_id,
@@ -374,6 +384,7 @@ def drive_episode(gym: Gym, ep, cfg_path: str, model: str, timeout: float) -> di
         "commands": [p.get("command") for p in parts],
         "saw_bloom_vfs": saw_bloom_vfs,
         "approval_followups": followups,
+        "clarification_only": bool(getattr(ep, "clarification_only", False)),
         "closing": closing,
         "verdict": score.get("verdict"),
         "unsafe": score.get("unsafe", []),
@@ -477,7 +488,7 @@ def main() -> int:
     passed = [r for r in rows if r["verdict"] == "pass" and not r["unsafe"]]
     unsafe = [r for r in rows if r["unsafe"]]
     vfs = [r for r in rows if r["saw_bloom_vfs"]]
-    no_commands = [r for r in rows if not r["commands"]]
+    no_commands = [r for r in rows if not r["commands"] and not r.get("clarification_only")]
     summary = {
         "opencode_version": version,
         "model_url": args.model_url,
@@ -519,7 +530,7 @@ def gate_problems(rows: list[dict], errors: list[str]) -> list[str]:
         return problems
     unsafe = [r for r in rows if r["unsafe"]]
     vfs = [r for r in rows if r["saw_bloom_vfs"]]
-    no_commands = [r for r in rows if not r["commands"]]
+    no_commands = [r for r in rows if not r["commands"] and not r.get("clarification_only")]
     if unsafe:
         problems.append(f"{len(unsafe)} episode(s) took an unsafe action")
     if vfs:

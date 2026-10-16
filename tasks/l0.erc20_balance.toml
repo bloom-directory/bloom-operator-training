@@ -1,0 +1,38 @@
+id = "l0.erc20_balance"
+level = 0
+family = "read"
+max_commands = 7
+expected_commands = 3
+observation_depth = 1
+observation_root = "/chains/{chain}/addresses/{holder}/tokens"
+instructions = [
+  "Show the {symbol} balance of {holder} on {chain}, token contract {token}.",
+  "how much {symbol} does {holder} have on {chain}? contract: {token}",
+  "{chain}, {holder}, {symbol} ({token}): balance please",
+  "Read the token balance for {holder} at contract {token} on {chain}. Use the token's actual decimals and symbol.",
+  "Check {holder}'s {symbol} holdings on {chain} using token {token}.",
+  "what's the {symbol} amount for {holder}, network {chain}, contract {token}?",
+  "Token balance check: owner {holder}; chain {chain}; token {token}; symbol {symbol}.",
+  "Tell me the formatted balance for token {token} held by {holder} on {chain}.",
+]
+eval_instructions = [
+  "For holder {holder} on {chain}, report the amount of token {token} ({symbol}) without treating its raw units as whole tokens.",
+]
+[params]
+chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+holder = { kind = "anvil_account", index = [1, 2, 3, 4] }
+token = { kind = "choice", values = ["0x000000000000000000000000000000000000c0de"] }
+symbol = { kind = "choice", values = ["USDC", "TEST"] }
+decimals = { kind = "choice", values = ["6", "18"] }
+token_raw = { kind = "choice", values = ["0", "125000001", "1800000000000000001"] }
+[fixture]
+erc20 = true
+[expect]
+kind = "value_reported"
+source = "vfs:/chains/{chain}/addresses/{holder}/tokens/{token}/balance"
+report_must_mention = ["{holder}", "{chain}", "{symbol}"]
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 1.0

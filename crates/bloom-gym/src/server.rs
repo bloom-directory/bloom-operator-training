@@ -14,9 +14,9 @@ use tokio::sync::Mutex;
 
 use crate::action::{tool_schema, tool_schema_hash};
 use crate::episode::{
-    approve_episode, finish_episode, list_pending, observe_episode, read_path, reap,
-    record_rejected_step, run_script, score_episode, shell_episode, start_episode_with_wording,
-    step_episode, Episode, EpisodeMap, Pool, StepOutcome,
+    approve_episode, list_pending, observe_episode, read_path, reap, record_rejected_step,
+    run_script, score_episode, shell_episode, start_episode_with_wording, step_episode, Episode,
+    EpisodeMap, Pool, StepOutcome,
 };
 use crate::score::Score;
 use crate::tasks::{FixtureProfile, TaskRegistry, Wording};
@@ -167,6 +167,7 @@ struct EpisodeView {
     chain: String,
     instruction: String,
     context: Vec<crate::tasks::ContextTurn>,
+    clarification_only: bool,
     observation: String,
     max_commands: usize,
     /// Commands in the reference script. The RL reward uses this as the
@@ -203,10 +204,11 @@ async fn create_episode(
         None => Wording::Seen,
         Some(w) => Wording::parse(w).map_err(|e| ApiError(e, StatusCode::BAD_REQUEST))?,
     };
-    let (ep, instruction, observation) =
+    let (mut ep, _, observation) =
         start_episode_with_wording(&st.pool, &st.registry, &req.task_id, req.seed, wording)
             .await
             .map_err(|e| ApiError(e, StatusCode::BAD_REQUEST))?;
+    crate::episode::begin_conversation(&mut ep);
     let view = {
         // Snapshot the worker's mount state while we still hold the episode,
         // without the slot lock: the view is a promise about the worker the
@@ -223,8 +225,10 @@ async fn create_episode(
             level: ep.inst.def.level,
             wallet: ep.inst.wallet.clone(),
             chain: ep.inst.chain.clone(),
-            instruction,
+            instruction: ep.inst.instruction.clone(),
             context: ep.inst.context(),
+            clarification_only: ep.inst.expect.kind == "clarification_required"
+                && ep.continuation.is_none(),
             observation,
             max_commands: ep.inst.max_commands(),
             expected_commands: ep.inst.expected_commands(),
@@ -482,10 +486,11 @@ async fn finish_ep(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let cell = episode_of(&st, &id).await?;
     let mut ep = cell.lock().await;
-    finish_episode(&mut ep, &req.response);
+    let followup = crate::episode::finish_or_continue(&st.pool, &mut ep, &req.response).await?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "commands_used": ep.steps_taken,
+        "followup": followup,
     })))
 }
 

@@ -759,6 +759,36 @@ impl Drop for SolanaFixture {
     }
 }
 
+/// An executable ERC-20 read fixture: balanceOf, decimals and ABI string
+/// symbol. Calls still traverse Bloom's production VFS and the real EVM.
+pub(crate) fn erc20_read_code(raw: u128, decimals: u8, symbol: &str) -> Result<String> {
+    if symbol.is_empty() || symbol.len() > 16 || !symbol.bytes().all(|b| b.is_ascii_alphabetic()) {
+        bail!("invalid fixture token symbol");
+    }
+    let encoded_symbol: String = symbol.bytes().map(|b| format!("{b:02x}")).collect();
+    let replies = [
+        format!("{raw:064x}"),
+        format!("{decimals:064x}"),
+        format!("{:064x}{:064x}{encoded_symbol:0<64}", 32, symbol.len()),
+    ];
+    let mut dispatch = String::new();
+    let mut bodies = String::new();
+    let mut data = String::new();
+    let mut offset = 3 * 16 + 5; // three selector branches, then REVERT
+    let mut data_offset = offset + 3 * 14;
+    for (selector, reply) in ["70a08231", "313ce567", "95d89b41"].iter().zip(replies) {
+        dispatch.push_str(&format!("63{selector}60003560e01c1461{offset:04x}57"));
+        let length = reply.len() / 2;
+        bodies.push_str(&format!(
+            "5b60{length:02x}61{data_offset:04x}60003960{length:02x}6000f3"
+        ));
+        offset += 14;
+        data_offset += length;
+        data.push_str(&reply);
+    }
+    Ok(format!("0x{dispatch}60006000fd{bodies}{data}"))
+}
+
 #[derive(Default)]
 pub(crate) struct SolanaLedger {
     seed: u64,

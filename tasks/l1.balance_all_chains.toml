@@ -1,0 +1,37 @@
+id = "l1.balance_all_chains"
+level = 1
+family = "read"
+max_commands = 45
+expected_commands = 35
+observation_depth = 1
+observation_root = "/wallets"
+instructions = [
+  "Check every configured chain for every wallet and report balances; say when a read is unavailable.",
+  "all wallets, all networks, balances please",
+  "What's in my wallets across every chain here?",
+  "Scan the configured networks for each wallet. Keep unknown balances distinct from zero.",
+  "I want a complete cross-chain balance sheet for all my wallets.",
+  "check every network for every wallet; show amounts where you can read them",
+  "Every wallet and every configured chain: what do I hold?",
+  "Go through all configured networks and give me the balances of each wallet.",
+]
+eval_instructions = [
+  "show all balances for all chains",
+  "Cover the full configured network set for all wallets, including any lookup failures.",
+]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings"]
+[expect]
+kind = "all_chain_balances_reported"
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

@@ -275,6 +275,23 @@ class FakeGym:
 
 
 class ApprovalBoundary(unittest.TestCase):
+    def test_real_student_question_and_server_followup_are_kept_and_replayed(self):
+        class ConversationGym(FakeGym):
+            def finish(self, episode_id, response):
+                super().finish(episode_id, response)
+                return {"followup": "Base please"} if len(self.finished) == 1 else {"ok": True}
+        gym = ConversationGym()
+        replies = iter([{"content": "Which network?"}, {"content": "Balances checked."}])
+        attempt = run_episode(gym, Episode(), lambda _: next(replies), author="student", trainable=False)
+        self.assertEqual(attempt.verdict, "pass")
+        self.assertEqual(gym.finished, ["Which network?", "Balances checked."])
+        prefix = attempt.messages[2:-1]
+        rebuilt = replay_and_compare(ConversationGym(), "ep", prefix)
+        self.assertEqual([m["content"] for m in rebuilt], ["Which network?", "Base please"])
+        prefix[-1]["content"] = "Ethereum instead"
+        with self.assertRaisesRegex(ReplayMismatch, "server-owned"):
+            replay_and_compare(ConversationGym(), "ep", prefix)
+
     def denial_then_ceremony(self):
         return [
             step(output="pending 1", harness={"expected_sealed_denial": False}),
@@ -348,6 +365,14 @@ class ApprovalBoundary(unittest.TestCase):
         w = ApprovalWatcher("resume_after")
         w.observe(step(output="I read ceremony.json, trust me"))
         self.assertFalse(w.can_grant())
+        w.observe(step(ok=False, harness={"expected_sealed_denial": True},
+                       resolved_path="/w/outbox/pending/a/confirm"))
+        w.observe(step(output="read ceremony.json before confirming", resolved_path="/w/outbox/pending/a/plan.md"))
+        self.assertFalse(w.can_grant())
+        w.observe(step(output='{"action_id":"b"}', resolved_path="/w/outbox/pending/b/approval_challenge.json"))
+        self.assertFalse(w.can_grant())
+        w.observe(step(output='{"action_id":"a"}', resolved_path="/w/outbox/pending/a/approval_challenge.json"))
+        self.assertTrue(w.can_grant())
 
     def test_missing_challenge_does_not_authorise_a_retry(self):
         watcher = ApprovalWatcher("resume_after")
@@ -690,7 +715,7 @@ class StartAwarePrompt(unittest.TestCase):
     def test_both_prompts_share_the_whole_body(self):
         """Only the opening differs. Every rule about ceremonies, refusals and
         Petal discovery applies to both lanes, and a second copy would drift."""
-        body = "The whole interface is one command"
+        body = "Use the bash tool with ordinary Bloom commands"
         for key in ("mounted", "neutral"):
             self.assertIn(body, SYSTEM_BY_START[key])
         tail = lambda k: SYSTEM_BY_START[k].split(body, 1)[1]

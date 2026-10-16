@@ -16,6 +16,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Generate distinct training inputs without starting a worker or GPU.
+    InputPlan {
+        #[arg(long, default_value_t = 10000)]
+        count: usize,
+        #[arg(long, default_value_t = 430000)]
+        seed_offset: u64,
+    },
     /// Run the HTTP environment server.
     Serve {
         #[arg(long, default_value_t = 8420)]
@@ -97,6 +104,14 @@ async fn main() -> Result<()> {
         .init();
 
     match Cli::parse().cmd {
+        Some(Cmd::InputPlan { count, seed_offset }) => {
+            let registry = bloom_gym::tasks::TaskRegistry::load()?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&registry.input_plan(count, seed_offset)?)?
+            );
+            Ok(())
+        }
         None => {
             println!("bloom-gym {}", env!("CARGO_PKG_VERSION"));
             Ok(())

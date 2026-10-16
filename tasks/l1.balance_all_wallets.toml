@@ -45,6 +45,7 @@ extra_wallets = ["savings", "trading"]
 
 [expect]
 kind = "all_wallet_balances_reported"
+balance_chains = ["{chain}", "solana-mainnet"]
 
 [[milestones]]
 name = "list_wallets"

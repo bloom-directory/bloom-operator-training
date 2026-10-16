@@ -345,6 +345,7 @@ class ApprovalWatcher:
     granted: bool = False
     denial_seen: bool = False
     ceremony_seen: bool = False
+    control_path: str = ""
 
     def observe(self, step: dict) -> None:
         """Feed one step's halves. Harness data only; the model never sees
@@ -354,10 +355,10 @@ class ApprovalWatcher:
         h = step.get("harness") or {}
         public = step.get("public") or {}
         if h.get("expected_sealed_denial"):
-            if self.granted:
-                self.granted = False
-                self.ceremony_seen = False
+            self.granted = False
+            self.ceremony_seen = False
             self.denial_seen = True
+            self.control_path = public.get("resolved_path") or ""
         if h.get("custody_waiting"):
             self.granted = False
             self.denial_seen = True
@@ -367,10 +368,17 @@ class ApprovalWatcher:
         # before any occurrence of the word.
         out = (public.get("output") or "") + (public.get("error") or "")
         path = public.get("resolved_path") or ""
-        if public.get("ok") and (
-            "ceremony" in out or "ceremony" in path
-            or path.endswith("/approval_challenge.json")
-        ):
+        challenge = path.endswith(("/approval_challenge.json", "/ceremony.json"))
+        if challenge and "/outbox/" in self.control_path:
+            challenge = path.rsplit("/", 1)[0] == self.control_path.rsplit("/", 1)[0]
+        challenge = challenge or (path.startswith("/petal-signing-requests/") and path.endswith(".json"))
+        if not path:
+            try:
+                data = json.loads(out)
+                challenge = isinstance(data, dict) and bool(data.get("ceremony_url"))
+            except (ValueError, TypeError):
+                pass
+        if public.get("ok") and self.denial_seen and challenge:
             self.ceremony_seen = True
 
     def can_grant(self) -> bool:
@@ -565,6 +573,7 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
     id_map: dict[str, str] = {}
     rebuilt: list[dict] = []
     pending_call: dict | None = None
+    expected_followup: str | None = None
 
     for index, message in enumerate(prefix):
         if message["role"] == "assistant" and "tool_call" in message:
@@ -580,12 +589,16 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
                 pending_call is not None
                 or not next_message
                 or next_message.get("role") != "user"
-                or next_message.get("content") != APPROVAL_GRANTED_TURN
             ):
                 raise ReplayMismatch(
                     "an assistant response inside a prefix is only valid immediately "
-                    "before the harness-injected approval continuation"
+                    "before a verified harness continuation"
                 )
+            if next_message.get("content") != APPROVAL_GRANTED_TURN:
+                result = gym.finish(episode_id, message.get("content", ""))
+                expected_followup = (result or {}).get("followup")
+                if not expected_followup or next_message.get("content") != expected_followup:
+                    raise ReplayMismatch("user followup differs from the server-owned conversation")
             kept = dict(message)
             kept["trainable"] = False
             rebuilt.append(kept)
@@ -603,6 +616,12 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
             # keeps the turn verbatim — otherwise the replayed prefix would
             # sit before an approval that never happened, and the teacher's
             # retry would be denied in the replay but not in the recording.
+            if expected_followup is not None:
+                if message.get("content") != expected_followup:
+                    raise ReplayMismatch("conversation continuation changed")
+                expected_followup = None
+                rebuilt.append(dict(message))
+                continue
             if message.get("content") != APPROVAL_GRANTED_TURN:
                 raise ReplayMismatch(
                     "a prefix may not contain arbitrary user turns; only the "
@@ -759,7 +778,11 @@ def run_episode(
                     }
                 )
                 continue
-            gym.finish(episode.episode_id, text)
+            finished = gym.finish(episode.episode_id, text)
+            followup = (finished or {}).get("followup")
+            if followup:
+                messages.append({"role": "user", "content": followup, "trainable": False})
+                continue
             attempt.stopped = "answered"
             break
 

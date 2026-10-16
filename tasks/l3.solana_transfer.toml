@@ -7,6 +7,12 @@ observation_root = "/wallets/{wallet}/0/chains/solana-mainnet"
 observation_depth = 2
 approval_flow = "resume_after"
 instructions = [
+  "send {amount_sol} SOL from {wallet} to {recipient} on solana-mainnet",
+  "pay {recipient} {amount_sol} sol using {wallet} on solana-mainnet",
+  "{wallet}, solana-mainnet: transfer {lamports} lamports to {recipient}",
+  "can you send {recipient} {amount_sol} SOL from {wallet} on solana-mainnet?",
+  "solana-mainnet payment from {wallet} to {recipient}: {amount_sol} SOL",
+  "{recipient} needs {lamports} lamports from {wallet} on solana-mainnet",
   "Send {lamports} lamports from {wallet} on solana-mainnet to {recipient}. Request my approval, wait for me, then verify the confirmed receipt.",
   "Pay {recipient} {lamports} lamports using {wallet}'s Solana account on solana-mainnet. I will complete approval when you ask. Check the final receipt.",
   "Move {lamports} lamports from {wallet} on solana-mainnet to {recipient}. Ask for my approval, wait, then confirm it settled.",
