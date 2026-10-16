@@ -648,10 +648,22 @@ and the earlier preference for short runs. Prepare fresh verified examples,
 finish the current checks, then invoke `scripts/run-operator-training.py`
 with `--minutes 360`. Do not resume old optimizer state across these changes.
 
-At this implementation checkpoint, 297 CPU Python tests pass (two optional
-binary checks skipped), 72 Rust unit tests pass, strict Clippy passes, and
-the new asset/unknown/pending negative-case integration passes. A complete
-reference/negative integration rerun is still in progress. Earlier full-run
-failures were retained and repaired, including a test that silently omitted
-the reference's zero-tool clarification answer. No new training or production
-readiness is claimed at this checkpoint.
+The released pair passes 298 Python tests, 72 Rust unit tests, strict Clippy,
+all 23 verifier integration tests, and the production-CLI integration including
+browser wallet import. Earlier failures remain recorded with their repairs.
+
+The six-hour cycle independently replayed 654 demonstrations in 51 families.
+SFT completed 796 optimizer steps in 14,864.4 seconds, mean loss 0.01818,
+and a zero-difference save/reload check through 7,441 tokens. Its checkpoint
+is preserved. The first RL batch exposed a numerical problem before any
+optimizer update: BF16 cached decoding versus full-sequence scoring differed
+by 0.352448 log probability on a 29-token command. Cached replay exactly
+reproduced recorded sampling probabilities. Disabling automatic BF16 casting
+reduced that case's discrepancy to 0.081494 while retaining the same NF4 base.
+RL now uses prepared FP32 activations/head for both policy and frozen reference,
+and saves that runtime with its adapter for consistent deployment. The original
+SFT runtime stays unchanged. Repeatability and probability-ratio bounds remain
+unchanged. A real 9,216-token backward probe has finite loss/gradients at
+5,993 MiB peak. Checkpoint/resume tests verify the runtime survives reload.
+RL restarts from SFT with a fresh output and optimizer; the rejected batch is
+preserved, never relabeled as an update. No production readiness is claimed.

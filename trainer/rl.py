@@ -574,8 +574,15 @@ def main():
         runtime = load_runtime(args.adapter)
         if runtime and runtime["autocast_dtype"] == "float16":
             raise ValueError("RL supports saved float32/bfloat16 precision; fp16 needs loss scaling")
+        # Keep the exact NF4 base, but avoid BF16 rounding in prepared FP32
+        # activations/head. Cached sampling and full-sequence scoring otherwise
+        # differed by 0.35 log probability on a measured 29-token tool call.
+        # Both policy and frozen reference use this runtime, saved for serving.
+        refined_runtime = dict(runtime, autocast_dtype=None) if runtime else None
+        settings["scoring_autocast_dtype"] = None
         model = load_inference_model(None, str(Path(args.resume_training) / "adapter") if state else args.adapter)
         model.load_adapter(args.adapter, adapter_name="reference", is_trainable=False)
+        model._training_autocast_dtype = None
         set_policy(model)
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.enable_input_require_grads()
@@ -676,6 +683,8 @@ def main():
                         original = Path(args.adapter) / name
                         if original.exists():
                             shutil.copy2(original, path / name)
+                    if refined_runtime:
+                        atomic_json(path / "training-runtime.json", refined_runtime)
 
                 checkpoint = save_checkpoint(out, update, save_adapter, optimizer, scheduler, scaler,
                     identity=identity, step=update, losses=losses, origin_adapter=args.adapter)
@@ -690,7 +699,7 @@ def main():
             print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
             comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks],
                 baseline_cache=args.baseline_cache,
-                cache_identity=dict(adapter=settings["adapter_identity"], packages=settings["packages"],
+                cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],
                                     sources=settings["sources"], verifier=health["verifier_revision"],
                                     contract=contract, reference_sha256=reference_hash(model),
                                     device=torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu"))

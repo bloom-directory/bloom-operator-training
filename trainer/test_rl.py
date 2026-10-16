@@ -345,7 +345,7 @@ class ResumeTests(unittest.TestCase):
                 LoraConfig(r=2, target_modules=["q_proj", "v_proj", "lm_head"], task_type="CAUSAL_LM"))
             origin = root / "origin"
             model.save_pretrained(origin, save_embedding_layers=False)
-            save_runtime(origin, dtype=torch.float32, quantized=False, autocast=False)
+            save_runtime(origin, dtype=torch.bfloat16, quantized=False, autocast=True)
             gym = unittest.mock.Mock()
             gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
             gym.health.return_value = {"verifier_revision": "tiny-test"}
@@ -370,11 +370,17 @@ class ResumeTests(unittest.TestCase):
                     self.assertEqual(main(), 0)
                 first = out / "checkpoints/epoch-001"
                 self.assertEqual(read_checkpoint(first)["step"], 1)
+                self.assertIsNone(json.loads((first / "adapter/training-runtime.json").read_text())["autocast_dtype"])
+                self.assertEqual(json.loads((origin / "training-runtime.json").read_text())["autocast_dtype"], "bfloat16")
+                self.assertIsNone(json.loads((out / "plan.json").read_text())["settings"]["scoring_autocast_dtype"])
                 self.assertFalse((out / "checkpoints/epoch-002").exists())
                 evaluate.assert_called_once()
                 with patch.object(sys, "argv", argv + ["--resume-training", str(first)]):
                     self.assertEqual(main(), 0)
                 self.assertEqual(read_checkpoint(out / "checkpoints/epoch-002")["step"], 2)
+                from quantization import load_inference_model
+                reloaded = load_inference_model(None, out / "adapter")
+                self.assertIsNone(reloaded._training_autocast_dtype)
                 self.assertEqual(evaluate.call_count, 2)
                 self.assertEqual(json.loads((out / "status.json").read_text())["phase"], "development_evaluated")
 
