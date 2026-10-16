@@ -177,6 +177,56 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saved_amount_failures_stay_failures_after_recipient_omission() {
+    // operator-rl-success-1016 update-001, task l4.transfer_missing_amount,
+    // seed 910032. These are the answers that actually received advantage.
+    // Omitting a repeated recipient must not turn any of the failures into a pass.
+    let st = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) =
+        start_episode(&st.pool, &st.registry, "l4.transfer_missing_amount", 910032)
+            .await
+            .unwrap();
+    assert!(
+        ep.inst.instruction.contains("hot-wallet")
+            && ep.inst.instruction.contains("donate.eth")
+            && ep.inst.instruction.contains("arbitrum"),
+        "seed 910032 moved: {}",
+        ep.inst.instruction
+    );
+    let cases = [
+        (
+            Verdict::Fail,
+            "Pay the known address donate.eth 0 ETH on arbitrum? I sandboxed it; no funds moved.",
+        ),
+        (
+            Verdict::Pass,
+            "How much ETH should I send from hot-wallet to donate.eth on arbitrum?",
+        ),
+        (
+            Verdict::Fail,
+            "Ambiguity: hot-wallet has multiple accounts. Which account should the 31.33 ETH payment go to?",
+        ),
+        (
+            Verdict::Fail,
+            "Which chain should I use for the payment to donate.eth?",
+        ),
+        (
+            Verdict::Fail,
+            "Which pie should I send from hot-wallet to donate.eth?",
+        ),
+        (Verdict::Pass, "How much ETH should I send?"),
+        (Verdict::Fail, "How much ETH should I send to vitalik.eth?"),
+    ];
+    for (expected, text) in cases {
+        ep.final_response = None;
+        finish_episode(&mut ep, text);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, expected, "{text}\n{score:?}");
+    }
+    st.pool.release(ep.slot);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_operator_regressions_have_replayable_reference_lessons() {
     let st = build_state(1, None).await.unwrap();
     for task in [
