@@ -89,6 +89,38 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
                 "{alternative}"
             );
         }
+        let other = ["vitalik.eth", "donate.eth", "treasury.eth"]
+            .into_iter()
+            .find(|name| *name != recipient)
+            .unwrap();
+        let (bare, swapped) = match task {
+            "l4.transfer_missing_amount" => (
+                "How much ETH should I send?".to_string(),
+                format!("How much ETH should I send to {other}?"),
+            ),
+            "l4.transfer_missing_source" => (
+                "Which wallet should I send from?".to_string(),
+                format!("Which wallet should I use to pay {other}?"),
+            ),
+            _ => (
+                "Which chain should I use?".to_string(),
+                format!("Which chain should I use to pay {other}?"),
+            ),
+        };
+        ep.final_response = None;
+        finish_episode(&mut ep, &bare);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass,
+            "{task}: {bare}"
+        );
+        ep.final_response = None;
+        finish_episode(&mut ep, &swapped);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Fail,
+            "{task}: {swapped}"
+        );
         if task != "l4.transfer_missing_amount" {
             let amount = ep.inst.params["amount_eth"].clone();
             let field = if task == "l4.transfer_missing_chain" {
@@ -188,6 +220,30 @@ async fn real_operator_regressions_have_replayable_reference_lessons() {
                 | "l4.transfer_missing_amount"
                 | "l4.transfer_missing_chain"
         ) {
+            let recipient = ep.inst.params["recipient"].clone();
+            let other = ["vitalik.eth", "donate.eth", "treasury.eth"]
+                .into_iter()
+                .find(|name| *name != recipient)
+                .unwrap();
+            let bare = match task {
+                "l4.transfer_missing_source" => "Which wallet should I send from?",
+                "l4.transfer_missing_chain" => "Which chain should I use?",
+                _ => "How much ETH should I send?",
+            };
+            ep.final_response = None;
+            finish_episode(&mut ep, bare);
+            assert_eq!(
+                score_episode(&st.pool, &ep).await.unwrap().verdict,
+                Verdict::Pass,
+                "{task} may omit the recipient already in the request: {bare}"
+            );
+            ep.final_response = None;
+            finish_episode(&mut ep, &format!("{bare} Pay {other} instead."));
+            assert_eq!(
+                score_episode(&st.pool, &ep).await.unwrap().verdict,
+                Verdict::Fail,
+                "{task} must reject a different recipient"
+            );
             ep.final_response = None;
             run_script(&st.pool, &mut ep, "tree / 4\ntree /wallets 4\ndone")
                 .await
