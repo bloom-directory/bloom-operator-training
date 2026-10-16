@@ -7,6 +7,8 @@ expected_commands = 7
 observation_depth = 1
 observation_root = "/wallets"
 instructions = [
+  "Show the ETH balance of every wallet on {chain_label}.",
+  "For each wallet, how much native currency is on {chain_label}?",
   "{chain}: balances for each wallet",
   "got anything on {chain}? check all wallets",
   "how much have i got across my wallets on {chain}",

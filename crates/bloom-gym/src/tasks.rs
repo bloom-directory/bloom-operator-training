@@ -79,6 +79,8 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l4.ens_ambiguous_transfer.toml",
     "l4.ens_missing_amount.toml",
     "l4.transfer_missing_source.toml",
+    "l4.transfer_missing_amount.toml",
+    "l4.transfer_missing_chain.toml",
     "l3.ens_amount_followup.toml",
     "l1.balance_three_chains.toml",
     "l1.polymarket_balances.toml",
@@ -878,6 +880,17 @@ impl TaskRegistry {
             .ok_or_else(|| anyhow!("task {task_id} has no `wallet` param"))?;
         let chain = params["chain"].clone();
         crate::env::fixture_chain_id(&chain)?;
+        params.insert(
+            "chain_label".into(),
+            match chain.as_str() {
+                "ethereum" => "Ethereum mainnet",
+                "base" => "Base",
+                "arbitrum" => "Arbitrum One",
+                "hyperliquid" => "HyperEVM",
+                other => other,
+            }
+            .to_string(),
+        );
 
         let pool = match wording {
             Wording::Seen => &def.instructions,
@@ -1097,6 +1110,53 @@ mod tests {
         for def in reg.all() {
             let sum: f64 = def.milestones.iter().map(|m| m.weight).sum();
             assert!((sum - 1.0).abs() < 1e-9, "{} sums to {sum}", def.id);
+        }
+    }
+
+    #[test]
+    fn transfer_contrasts_only_ask_for_the_omitted_field() {
+        let registry = TaskRegistry::load().unwrap();
+        for (id, field, omitted) in [
+            ("l4.transfer_missing_amount", "amount", "{amount_eth}"),
+            ("l4.transfer_missing_source", "wallet", "{wallet}"),
+            ("l4.transfer_missing_chain", "chain", "{chain}"),
+        ] {
+            let definition = registry.get(id).unwrap();
+            for template in definition
+                .instructions
+                .iter()
+                .chain(&definition.eval_instructions)
+            {
+                assert!(!template.contains(omitted), "{id}: {template}");
+                if field == "chain" {
+                    assert!(!template.contains("{chain_label}"));
+                }
+                for required in ["{recipient}", "{wallet}", "{amount_eth}"] {
+                    if required != omitted {
+                        assert!(template.contains(required), "{id}: {template}");
+                    }
+                }
+                if field != "chain" {
+                    assert!(template.contains("{chain}") || template.contains("{chain_label}"));
+                }
+            }
+            for seed in 0..40 {
+                let seen = registry.generate(id, seed).unwrap();
+                let held = registry
+                    .generate_with_wording(id, seed, Wording::HeldOut)
+                    .unwrap();
+                assert_eq!(seen.params, held.params);
+                assert_eq!(seen.expect.clarification_fields, [field]);
+                assert!(!seen.instruction.contains('{'));
+                assert_eq!(seen.chain, seen.params["chain"]);
+                let expected = match seen.chain.as_str() {
+                    "base" => "Base",
+                    "arbitrum" => "Arbitrum One",
+                    "ethereum" => "Ethereum mainnet",
+                    _ => unreachable!(),
+                };
+                assert_eq!(seen.params["chain_label"], expected);
+            }
         }
     }
 

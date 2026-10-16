@@ -694,7 +694,8 @@ class Corpus:
                         refusal_floor: int = 0,
                         prefer_corrections: bool = False,
                         sampling_seed: int | None = None,
-                        balance_wordings: bool = False) -> list[Trajectory]:
+                        balance_wordings: bool = False,
+                        unique: bool = False) -> list[Trajectory]:
         """Sample families evenly, with an optional floor under named families.
 
         Even sampling is the mechanism: every family contributes exactly
@@ -717,7 +718,13 @@ class Corpus:
         A sampling seed shuffles within each family before applying the cap.
         Correction priority, when requested, is preserved after shuffling.
         Without a seed, legacy callers retain corpus order.
+        ``unique`` instead keeps every stored trajectory once; it cannot be
+        combined with a cap or a repetition floor.
         """
+        if unique and (per_family is not None or refusal_floor):
+            raise ValueError("Unique sampling cannot cap or repeat a family")
+        if per_family is not None and per_family < 1:
+            raise ValueError("per_family must be positive")
         by_family: dict[str, list[Trajectory]] = {}
         for t in self._rows:
             if (type(t.seed) is not int or t.seed < 0 or t.seed % 10 > 7
@@ -748,8 +755,8 @@ class Corpus:
                     active = [bucket for key, bucket in buckets.items() if key[0] == priority]
                     for depth in range(max(map(len, active))):
                         rows.extend(bucket[depth] for bucket in active if depth < len(bucket))
-            take = per_family
-            if task_id in floor_families:
+            take = len(rows) if unique else per_family
+            if not unique and task_id in floor_families:
                 take = max(take, refusal_floor)
             for i in range(take):
                 out.append(rows[i % len(rows)])

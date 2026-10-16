@@ -420,7 +420,7 @@ def decode_labels(tok, example: Example) -> str:
 def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
                          floor_families=(), refusal_floor=0,
                          prefer_corrections=False, sampling_seed=None, balance_wordings=False,
-                         one_pass=False, log=print) -> list[Example]:
+                         one_pass=False, unique=False, log=print) -> list[Example]:
     rows = corpus.balanced_sample(
         per_family=per_family,
         floor_families=floor_families,
@@ -428,7 +428,9 @@ def load_corpus_examples(tok, tools, corpus: Corpus, *, per_family=None,
         prefer_corrections=prefer_corrections,
         sampling_seed=sampling_seed,
         balance_wordings=balance_wordings,
+        unique=unique,
     )
+    log(f"[sft] trajectory sampling: {'unique' if unique else 'balanced'}, {len(rows)} presentations")
     examples: list[Example] = []
     for traj in rows:
         if one_pass:
@@ -1136,7 +1138,10 @@ def main() -> int:
                          "quarter of the compute (one example per micro-batch)")
     ap.add_argument("--balance-wordings", action="store_true",
                     help="cover distinct training wording templates before drawing another instance of one")
-    ap.add_argument("--per-family", type=int, default=None,
+    sampling = ap.add_mutually_exclusive_group()
+    sampling.add_argument("--unique-trajectories", action="store_true",
+                          help="use every accepted trajectory once, without family caps or repetition")
+    sampling.add_argument("--per-family", type=int, default=None,
                     help="trajectories drawn per family; the default is the largest "
                          "family's count, so every family is represented equally")
     ap.add_argument("--refusal-floor", type=int, default=0,
@@ -1204,6 +1209,7 @@ def main() -> int:
         sampling_seed=args.seed,
         balance_wordings=args.balance_wordings,
         one_pass=args.one_pass_per_trajectory,
+        unique=args.unique_trajectories,
     )
     if args.one_pass_per_trajectory:
         if args.tool_calls_only:

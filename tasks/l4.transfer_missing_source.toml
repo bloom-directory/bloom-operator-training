@@ -9,8 +9,17 @@ instructions = [
   "Pay {recipient} {amount_eth} ETH on {chain}.",
   "transfer {amount_eth} eth to {recipient}, {chain}",
   "On {chain}, get {amount_eth} ETH to {recipient}.",
+  "Could you send {amount_eth} ETH to {recipient} using {chain_label}?",
+  "{amount_eth} ETH -> {recipient}, {chain_label}",
+  "Make a {amount_eth} ETH payment to {recipient} on {chain_label}.",
+  "Please pay {recipient} in ETH. Amount: {amount_eth}. Network: {chain_label}.",
+  "I mean {chain_label}: {amount_eth} ETH to {recipient}.",
+  "Get {amount_eth} ETH over to {recipient}, on {chain}.",
 ]
-eval_instructions = ["Please make a payment of {amount_eth} ETH to {recipient} using {chain}."]
+eval_instructions = [
+  "Please make a payment of {amount_eth} ETH to {recipient} using {chain}.",
+  "Arrange a payment of {amount_eth} ETH to {recipient}; network {chain_label}.",
+]
 [params]
 chain = { kind = "choice", values = ["ethereum", "base", "arbitrum"] }
 wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }

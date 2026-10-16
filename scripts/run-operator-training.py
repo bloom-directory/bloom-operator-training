@@ -28,7 +28,12 @@ def main():
     p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and required RL")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
-    p.add_argument("--per-family", type=int, default=10)
+    p.add_argument("--per-family", type=int, default=None,
+                   help="explicit balanced family cap; default uses every trajectory once")
+    p.add_argument("--tool-frame-weight", type=float, default=16,
+                   help="delimiter weight; keep 16 unless deliberately running an ablation")
+    p.add_argument("--development-tasks", default=None,
+                   help="comma-separated diagnostic families; default retains the broader comparison")
     p.add_argument("--lr", type=float, default=3e-5)
     p.add_argument("--head-lr", type=float, default=3e-4)
     p.add_argument("--validation-seeds", type=int, default=2)
@@ -130,9 +135,11 @@ def main():
                     common = ["trainer/sft.py", "--model", model, "--corpus", args.corpus,
                               "--load-in-4bit", "--offload-activations", "--grad-accum", "8",
                               "--max-batch-tokens", "0", "--max-len-cap", str(args.max_len_cap), "--seed", "42",
-                              "--per-family", str(args.per_family), "--epochs", str(args.epochs),
-                              "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", "16",
+                              "--epochs", str(args.epochs),
+                              "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", str(args.tool_frame_weight),
                               "--balance-wordings", "--prefer-corrections"]
+                    common.extend(["--per-family", str(args.per_family)] if args.per_family is not None
+                                  else ["--unique-trajectories"])
                     if args.one_pass_per_trajectory:
                         common.append("--one-pass-per-trajectory")
                     if not args.resume_training:
@@ -154,6 +161,8 @@ def main():
                           "--prompts", "2", "--group", "4", "--baseline-cache", str(out / "baseline.json")]
                     if args.prompt_plan:
                         rl.extend(["--prompt-plan", args.prompt_plan])
+                    if args.development_tasks:
+                        rl.extend(["--development-tasks", args.development_tasks])
                     stage("reinforcement", rl)
                     refined = json.loads((out / "reinforcement/status.json").read_text())
                     status("refined", adapter=str(out / "reinforcement/adapter"),

@@ -101,11 +101,14 @@ class TracePolicy(CachedStudentPolicy):
         self.max_context = max_context
         self.turns = []
         self.deployment_decode = False
+        self._trace_profile = None
+
+    def reset(self):
+        self.turns = []
+        self.drop("trace")
 
     def __call__(self, messages):
-        import torch
         from transformers import GenerationConfig
-        from quantization import inference_context
         from tool_calls import parse_strict_call
 
         text = render_for_model(self.tok, messages, self.tools, add_generation_prompt=True)
@@ -132,10 +135,12 @@ class TracePolicy(CachedStudentPolicy):
             config.output_scores = True
             config.use_cache = True
         self.model.eval()
-        ids = torch.tensor([prompt], device=self.model.device)
-        with torch.no_grad(), inference_context(self.model):
-            result = self.model.generate(input_ids=ids, attention_mask=torch.ones_like(ids),
-                                         generation_config=config)
+        profile = (tuple(self.model.active_adapters), self.deployment_decode, self.temperature)
+        with self._lock:
+            if not self.turns or profile != self._trace_profile:
+                self._caches.pop("trace", None)
+            self._trace_profile = profile
+            result = self._generate_cached("trace", prompt, generation_config=config)
         generated = result.sequences[0, len(prompt):].tolist()
         if not generated or len(result.scores) != len(generated):
             raise RuntimeError("Incomplete generation evidence")
@@ -417,6 +422,8 @@ def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_tur
                     on_row(rows)
             finally:
                 gym.release(episode.episode_id)
+                if hasattr(policy, "reset"):
+                    policy.reset()
     if len(rows) != len(prompts) * group:
         raise RuntimeError("Incomplete rollout manifest")
     return rows
@@ -456,6 +463,7 @@ DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balan
              "l3.complete_after_approval", "l4.cancel_over_cap",
              "l4.insufficient_balance", "l4.ambiguous_pending",
              "l1.balance_three_chains", "l4.ens_missing_amount", "l4.transfer_missing_source",
+             "l4.transfer_missing_amount", "l4.transfer_missing_chain",
              "l3.ens_amount_followup", "l1.hyperliquid_balance", "l1.polymarket_positions",
              "l1.polymarket_balances", "l1.sweep_plan", "l2.enso_swap_plan", "l4.enso_simulation_failed")
 
@@ -513,6 +521,9 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                 rows.append(row)
             finally:
                 gym.release(episode.episode_id)
+                if hasattr(policy, "reset"):
+                    policy.reset()
+            print(f"[development] {adapter} {len(rows)}/{len(cases)}: {task} {verdict}", flush=True)
         result[adapter] = rows
         if adapter == "reference" and baseline_cache:
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
@@ -569,6 +580,7 @@ def main():
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
+    ap.add_argument("--development-tasks", help="comma-separated diagnostic families; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
@@ -662,6 +674,11 @@ def main():
             task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
             if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
                 raise ValueError("Unknown or duplicate training tasks")
+            development_tasks = (args.development_tasks.split(",") if args.development_tasks
+                                 else [t for t in DEV_TASKS if t in available_tasks])
+            if (not development_tasks or set(development_tasks) - available_tasks
+                    or len(set(development_tasks)) != len(development_tasks)):
+                raise ValueError("Unknown, empty or duplicate development tasks")
             prompt_pool = load_prompt_plan(args.prompt_plan, set(task_ids)) if args.prompt_plan else None
             if prompt_pool and args.prompts > len(prompt_pool):
                 raise ValueError("Prompt count exceeds the measured training pool")
@@ -751,7 +768,7 @@ def main():
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
             print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
-            comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks],
+            comparison = evaluate_pair(gym, policy, development_tasks,
                 baseline_cache=args.baseline_cache,
                 seed_count=args.development_seeds,
                 cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],

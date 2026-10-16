@@ -621,6 +621,21 @@ class ToolPrefixWeighting(unittest.TestCase):
 
 
 class CorrectionFirstSampling(unittest.TestCase):
+    def test_unique_sampling_covers_uneven_families_without_repetition(self):
+        from types import SimpleNamespace
+        rows = [SimpleNamespace(task_id=task, seed=seed, source='demonstration')
+                for task, seeds in [('small', [0]), ('large', [1, 2, 3, 4])]
+                for seed in seeds]
+        corpus = self.corpus(rows)
+        for seed in [1, 42]:
+            picked = corpus.balanced_sample(unique=True, sampling_seed=seed)
+            self.assertEqual(len(picked), len(rows))
+            self.assertEqual({id(row) for row in picked}, {id(row) for row in rows})
+        with self.assertRaises(ValueError):
+            corpus.balanced_sample(unique=True, per_family=2)
+        with self.assertRaises(ValueError):
+            corpus.balanced_sample(unique=True, refusal_floor=5)
+
     @staticmethod
     def corpus(rows):
         corpus = Corpus.__new__(Corpus)
@@ -656,6 +671,8 @@ class CorrectionFirstSampling(unittest.TestCase):
             row = SimpleNamespace(task_id="a", source="demonstration", seed=seed, wording=wording)
             with self.subTest(seed=seed, wording=wording), self.assertRaises(CorpusError):
                 self.corpus([row]).balanced_sample()
+            with self.subTest(unique=True, seed=seed, wording=wording), self.assertRaises(CorpusError):
+                self.corpus([row]).balanced_sample(unique=True)
 
 
 class MemoryProbe(unittest.TestCase):

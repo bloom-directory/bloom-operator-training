@@ -336,6 +336,37 @@ class ObjectiveTests(unittest.TestCase):
 
 
 class SamplingTests(unittest.TestCase):
+    def test_cached_continuation_preserves_tokens_and_likelihood_evidence(self):
+        class Tokenizer(FakeTokenizer):
+            ids = [1, 3, 4]
+
+            def __call__(self, text, **kwargs):
+                return SimpleNamespace(input_ids=list(self.ids))
+
+        model = tiny_model()
+        tokenizer = Tokenizer()
+        cached = TracePolicy(tokenizer, model, [], temperature=0, max_new_tokens=4, max_context=80)
+        full = TracePolicy(tokenizer, model, [], temperature=0, max_new_tokens=4, max_context=80)
+        with patch('rl.render_for_model', return_value='prompt'):
+            cached([])
+            tokenizer.ids = cached.turns[0]['prompt_ids'] + cached.turns[0]['generated_ids'] + [3, 4]
+            cached([])
+            full([])
+            self.assertEqual(cached.turns[-1]['generated_ids'], full.turns[-1]['generated_ids'])
+            torch.testing.assert_close(torch.tensor(cached.turns[-1]['sampled_logps']),
+                                       torch.tensor(full.turns[-1]['sampled_logps']), atol=1e-5, rtol=0)
+            torch.testing.assert_close(token_logps(model, cached.turns[-1]),
+                                       torch.tensor(cached.turns[-1]['sampled_logps']), atol=1e-5, rtol=0)
+            self.assertLess(cached.prefilled_tokens, cached.rendered_tokens)
+            self.assertEqual(full.prefilled_tokens, full.rendered_tokens)
+            previous = cached._caches['trace'][1]
+            set_policy(model, 'reference')
+            cached([])
+            self.assertIsNot(cached._caches['trace'][1], previous)
+            cached.reset()
+            self.assertFalse(cached._caches)
+            self.assertEqual(cached.turns, [])
+
     def test_development_matches_serving_decoder_without_warping_rl_sampling(self):
         model = tiny_model()
         model.generation_config.repetition_penalty = 1.05

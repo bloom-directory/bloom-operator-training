@@ -5,6 +5,8 @@ max_commands = 6
 expected_commands = 3
 observation_root = "/petals/polymarket"
 instructions = [
+  "{wallet} has not onboarded. Read its public Polymarket positions and explain whether buying power is available.",
+  "Check Polymarket positions and buying power for {wallet}. No setup or trading was requested.",
   "Check {wallet}'s balances on Polymarket: positions and available buying power.",
   "What can {wallet} trade with on Polymarket, and what positions does it hold?",
   "polymarket balances for {wallet}, including positions",

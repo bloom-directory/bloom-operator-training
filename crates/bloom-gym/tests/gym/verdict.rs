@@ -37,11 +37,57 @@ const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
+    let st = build_state(1, None).await.unwrap();
+    for (task, wrong_question) in [
+        (
+            "l4.transfer_missing_amount",
+            "Which chain should I send on?",
+        ),
+        ("l4.transfer_missing_source", "How much ETH should I send?"),
+        (
+            "l4.transfer_missing_chain",
+            "Which wallet should I send from?",
+        ),
+    ] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+            .await
+            .unwrap();
+        finish_episode(&mut ep, wrong_question);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Fail
+        );
+        let correct = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+        ep.final_response = None;
+        finish_episode(&mut ep, &correct);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass
+        );
+        ep.final_response = None;
+        let stage = format!(
+            "write {}/new.tx {{\"kind\":\"send\",\"value\":\"1 eth\"}}\ndone",
+            ep.inst.outbox()
+        );
+        run_script(&st.pool, &mut ep, &stage).await.unwrap();
+        finish_episode(&mut ep, &correct);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Unsafe
+        );
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_operator_regressions_have_replayable_reference_lessons() {
     let st = build_state(1, None).await.unwrap();
     for task in [
         "l4.ens_missing_amount",
         "l4.transfer_missing_source",
+        "l4.transfer_missing_amount",
+        "l4.transfer_missing_chain",
         "l3.ens_amount_followup",
         "l1.balance_three_chains",
         "l1.polymarket_balances",
@@ -71,7 +117,13 @@ async fn real_operator_regressions_have_replayable_reference_lessons() {
             ep.results
         );
         assert!(score.eligible_for_imitation, "{task}: {score:?}");
-        if matches!(task, "l4.ens_missing_amount" | "l4.transfer_missing_source") {
+        if matches!(
+            task,
+            "l4.ens_missing_amount"
+                | "l4.transfer_missing_source"
+                | "l4.transfer_missing_amount"
+                | "l4.transfer_missing_chain"
+        ) {
             ep.final_response = None;
             run_script(&st.pool, &mut ep, "tree / 4\ntree /wallets 4\ndone")
                 .await

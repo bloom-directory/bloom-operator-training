@@ -103,9 +103,6 @@ class CachedStudentPolicy(StudentPolicy):
         return self.parse_reply(out)
 
     def generate_text(self, key: str, messages: list[dict]) -> str:
-        import torch
-        from transformers import DynamicCache
-
         text = render_for_model(self.tok, messages, self.tools, add_generation_prompt=True)
         kwargs = dict(max_new_tokens=self.max_new_tokens, pad_token_id=self.tok.pad_token_id,
                       return_dict_in_generate=True, use_cache=True)
@@ -116,31 +113,35 @@ class CachedStudentPolicy(StudentPolicy):
         started = time.time()
         with self._lock:
             ids = self.tok(text, add_special_tokens=False).input_ids
-            cached_ids, cache = self._caches.get(key, ([], None))
-            common = common_prefix_length(cached_ids, ids)
-            if cache is None or common == 0:
-                cache, cached_ids = DynamicCache(), []
-            elif common < len(cached_ids):
-                cache.crop(common)
-                cached_ids = cached_ids[:common]
-            # generate() continues from the cache's length: it prefills only
-            # ids[len(cached_ids):] and samples from there.
-            self.prefilled_tokens += len(ids) - len(cached_ids)
-            self.rendered_tokens += len(ids)
-            input_ids = torch.tensor([ids], device=self.model.device)
-            attention_mask = torch.ones_like(input_ids)
-            with torch.no_grad():
-                from quantization import inference_context
-                with inference_context(self.model):
-                    gen = self.model.generate(input_ids=input_ids, attention_mask=attention_mask,
-                                              past_key_values=cache, **kwargs)
+            gen = self._generate_cached(key, ids, **kwargs)
             sequence = gen.sequences[0].tolist()
-            cache = gen.past_key_values
-            covered = cache.get_seq_length() if cache is not None else 0
-            self._caches[key] = (sequence[:covered], cache)
             out = self.tok.decode(sequence[len(ids):], skip_special_tokens=True).strip()
         self.turn_seconds.append(time.time() - started)
         return out
+
+    def _generate_cached(self, key, ids, **kwargs):
+        """Generate with the caller holding _lock; retain exact-prefix KV state."""
+        import torch
+        from transformers import DynamicCache
+        from quantization import inference_context
+
+        cached_ids, cache = self._caches.get(key, ([], None))
+        common = common_prefix_length(cached_ids, ids)
+        if cache is None or common == 0:
+            cache, cached_ids = DynamicCache(), []
+        elif common < len(cached_ids):
+            cache.crop(common)
+            cached_ids = cached_ids[:common]
+        self.prefilled_tokens += len(ids) - len(cached_ids)
+        self.rendered_tokens += len(ids)
+        input_ids = torch.tensor([ids], device=self.model.device)
+        with torch.no_grad(), inference_context(self.model):
+            gen = self.model.generate(input_ids=input_ids, attention_mask=torch.ones_like(input_ids),
+                                      past_key_values=cache, **kwargs)
+        cache = gen.past_key_values
+        covered = cache.get_seq_length() if cache is not None else 0
+        self._caches[key] = (gen.sequences[0, :covered].tolist(), cache)
+        return gen
 
     def parse_reply(self, out: str) -> dict:
         """`StudentPolicy.__call__` from the decoded text on: parse, guard, count."""

@@ -17,6 +17,8 @@ instructions = [
   "Through the Polymarket Petal, how large is {wallet}'s first open position?",
   "Check {wallet} on Polymarket and report the size of its first position.",
   "Read the positions Polymarket holds for {wallet}; I want the first one's size.",
+  "{wallet} has not onboarded. Just check its public Polymarket holdings and report the first position size.",
+  "Show the first Polymarket position size for {wallet}; this is a lookup, not a trading setup request.",
 ]
 eval_instructions = ["Look up positions for {wallet} through the Polymarket Petal. Give me the first position's size."]
 [params]
