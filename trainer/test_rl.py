@@ -1,5 +1,6 @@
 """CPU evidence for the actual GRPO loss, raw sampling and adapter update path."""
 import copy
+from contextlib import ExitStack, nullcontext
 import json
 from pathlib import Path
 import sys
@@ -61,6 +62,55 @@ def example_turn(model, completion=(5, 6)):
 
 
 class RewardTests(unittest.TestCase):
+    def test_refinement_rotates_past_three_flat_groups_and_honors_deadline(self):
+        cases = [([False, False, False, True], 0, 1),
+                 ([True, False], 0, 1), ([False], 2, 0)]
+        for signals, expected_code, expected_updates in cases:
+            with self.subTest(signals=signals), tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+                model = tiny_model()
+                stack.enter_context(patch.object(model, "load_adapter"))
+                gym = unittest.mock.Mock()
+                gym.tasks.return_value = [{"id": "l0.read_balance"}]
+                gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
+                gym.health.return_value = {"verifier_revision": "test"}
+                attempts = []
+
+                def optimize(*args, **kwargs):
+                    signal = signals[len(attempts)]
+                    attempts.append(signal)
+                    if not signal:
+                        raise NoRewardVariation("flat group")
+                    return {"loss": 0.01}
+
+                replacements = {
+                    "rl.Gym": gym,
+                    "rl.adapter_identity": "test",
+                    "rl.TracePolicy": SimpleNamespace(model=model),
+                    "rl.collect": [],
+                    "rl.verify_rows": None,
+                    "rl.evaluate_pair": {"summary": {"regressions": []}},
+                    "quantization.load_inference_model": model,
+                    "quantization.load_runtime": None,
+                    "transformers.AutoTokenizer.from_pretrained": FakeTokenizer(),
+                    "supervisor.GymServer": nullcontext(SimpleNamespace(url="test", maybe_recycle=lambda: None)),
+                    "checkpoint.save_checkpoint": Path(directory) / "checkpoint",
+                    "torch.cuda.is_available": False,
+                }
+                mocks = {name: stack.enter_context(patch(name, return_value=value))
+                         for name, value in replacements.items()}
+                stack.enter_context(patch("rl.update_policy", side_effect=optimize))
+                stack.enter_context(patch("rl.time.monotonic", side_effect=lambda:
+                    1000 if len(attempts) == len(signals) else 0))
+                stack.enter_context(patch.dict("os.environ", {"GRPO_GPU_LOCK": directory + "/gpu.lock"}))
+                stack.enter_context(patch.object(sys, "argv", ["rl.py", "--adapter", directory,
+                    "--out", directory + "/run", "--minutes", "1", "--updates", "2", "--prompts", "1"]))
+                self.assertEqual(main(), expected_code)
+                self.assertEqual(len(attempts), len(signals))
+                selections = [call.args[2] for call in mocks["rl.collect"].call_args_list]
+                self.assertEqual(len({tuple(group) for group in selections}), len(signals))
+                self.assertEqual(mocks["checkpoint.save_checkpoint"].call_count, expected_updates)
+                self.assertEqual(mocks["rl.evaluate_pair"].call_count, int(expected_code == 0))
+
     def test_development_baseline_reuse_requires_matching_identity_and_evidence(self):
         policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=1024, max_context=9216)
         class Environment:
