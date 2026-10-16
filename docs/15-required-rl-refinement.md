@@ -592,11 +592,15 @@ production acceptance suite.
 
 ### Implemented after the branch audit
 
-The audit above describes the earlier checkpoint. The gym now pins landed
-Bloom `ba3839d8765121ee7f56402844bff864a5445ea3`, Broker
-`9f394aebbc9c04a6031de31a12385e5485f8ca9b` and Signer
-`bc88ad690757165ebf1978410ea5c7ec652215d3`. These are test dependencies;
+The audit above describes the earlier checkpoint. The gym pins the installed
+Bloom 0.3.2 release `03ffc32132f47f05debf2ae87b8f60dbde9431b3`, Broker
+`85e9a99985b2d103a084fb2720015f2d61220093` and Signer
+`97b9ac7e47ee682e59804d04f6288419f3598a58`. These are test dependencies;
 this change does not modify release packaging or deploy those services.
+An attempted move to current unreleased main introduced a real IPC mismatch:
+0.4.0's custody command serializes a `local` field that the installed 0.3.2
+CLI omits. The production-CLI regression now exercises browser wallet import,
+and the training corpus must replay against the matching released pair.
 EVM references read the public `approval_challenge.json`, refresh approval
 state after the simulated human event, and verify durable submission evidence.
 Approval observations must follow the denial and refer to its entry; a plan

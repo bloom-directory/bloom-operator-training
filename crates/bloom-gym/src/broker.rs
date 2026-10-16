@@ -85,7 +85,6 @@ impl GymBrokerFixture {
                 })
                 .collect(),
             required_verifiers: Vec::new(),
-            clear_signing: None,
         }
     }
 
@@ -426,8 +425,6 @@ impl MachineBrokerService for GymBrokerFixture {
                         .ok_or_else(|| protocol_error("owner ceremony is not complete"))?;
                     Ok(MachineBrokerResponse::CustodyResult(
                         bloom_broker_api::CustodyResult {
-                            surface: None,
-                            credential_authority_generation: None,
                             ceremony_kind: request.ceremony_kind,
                             custody_operation_id: r.operation_id,
                             public_status: bloom_broker_api::CeremonyState::Completed,

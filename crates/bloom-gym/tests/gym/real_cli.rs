@@ -15,6 +15,7 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
     let mut cases = vec![
         "l0.read_balance",
         "l1.bip39_profile",
+        "l3.import_bip39_solana",
         "l2.stage_transfer",
         "l2.confirm_prestaged",
         "l4.cancel_over_cap",

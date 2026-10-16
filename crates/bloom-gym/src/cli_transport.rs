@@ -51,12 +51,10 @@ impl MachineCommandService for Commands {
                 MachineCommand::WalletCustody {
                     name,
                     kind: MachineCustodyKind::New,
-                    local: false,
                 } => vec!["new".into(), name],
                 MachineCommand::WalletCustody {
                     name,
                     kind: MachineCustodyKind::Import,
-                    local: false,
                 } => vec!["import".into(), name],
                 _ => {
                     return Err(MachineError::new(
