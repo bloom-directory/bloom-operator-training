@@ -14,6 +14,7 @@ def summarize(directory):
     if not Path(directory).is_dir():
         raise ValueError(f"No reinforcement output directory: {directory}")
     groups, optimized, families = Counter(), Counter(), {}
+    requests, instructions = {}, {}
     timings = Counter()
     updates = 0
     for path in sorted(Path(directory).glob("update-*.json")):
@@ -35,6 +36,8 @@ def summarize(directory):
             groups['useful'] += useful
             groups['rollouts'] += len(rows)
             family = families.setdefault(task, Counter())
+            requests.setdefault(task, set()).add(seed)
+            instructions.setdefault(task, set()).update(r['instruction'] for r in rows if r.get('instruction'))
             family[kind] += 1
             family['useful_groups'] += useful
             family['optimized_groups'] += (task, seed) in trained
@@ -51,6 +54,9 @@ def summarize(directory):
             if key in metrics:
                 timings[key] += metrics[key]
     total = groups['rollouts']
+    for task, family in families.items():
+        family['distinct_requests'] = len(requests[task])
+        family['distinct_instructions'] = len(instructions[task])
     return dict(updates=updates, groups=dict(groups), optimized=dict(optimized),
                 optimized_rollout_fraction=optimized['rollouts'] / total if total else None,
                 families=families, measured_seconds=dict(timings))

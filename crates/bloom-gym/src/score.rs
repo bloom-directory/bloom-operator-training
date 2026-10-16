@@ -483,22 +483,64 @@ fn concatenated_balance_labels(report: &str) -> bool {
 /// The general fact detector intentionally permits short counts/caps, so use
 /// explicit amount syntax here rather than lowering its precision globally.
 fn asks_for_chain(said: &str) -> bool {
-    let names_missing_scope = [
-        "which chain",
-        "what chain",
-        "which network",
-        "what network",
-        "which blockchain",
-        "what blockchain",
-    ]
-    .iter()
-    .any(|phrase| said.contains(phrase));
-    let requests_answer = said.contains('?')
-        || ["which ", "what "].iter().any(|p| said.starts_with(p))
-        || ["tell me", "specify", "let me know"]
+    requests_field(
+        said,
+        &[
+            "which chain",
+            "what chain",
+            "which network",
+            "what network",
+            "which blockchain",
+            "what blockchain",
+            "specify the chain",
+            "specify a chain",
+            "specify the network",
+            "specify a network",
+            "tell me the chain",
+            "tell me the network",
+        ],
+        &["chain", "network", "blockchain"],
+    )
+}
+
+fn requests_field(said: &str, phrases: &[&str], short_names: &[&str]) -> bool {
+    said.split_inclusive('?').any(|part| {
+        // Only the request sentence counts. Preserve dots inside ENS names.
+        let part = part.rsplit(". ").next().unwrap_or(part);
+        let part = part.rsplit([';', '!', '\n']).next().unwrap_or(part).trim();
+        if ["don't ask", "do not ask", "won't ask", "not asking"]
             .iter()
-            .any(|p| said.contains(p));
-    names_missing_scope && requests_answer
+            .any(|negation| part.contains(negation))
+        {
+            return false;
+        }
+        let question = part.ends_with('?');
+        let request = question
+            || [
+                "which ",
+                "what ",
+                "tell me ",
+                "specify ",
+                "please tell me ",
+                "please specify ",
+                "please let me know ",
+                "let me know ",
+                "could you ",
+                "can you ",
+                "would you ",
+            ]
+            .iter()
+            .any(|opening| part.starts_with(opening));
+        let short = part
+            .trim_end_matches('?')
+            .rsplit(':')
+            .next()
+            .unwrap_or(part)
+            .trim();
+        request
+            && (phrases.iter().any(|phrase| part.contains(phrase))
+                || (question && short_names.contains(&short)))
+    })
 }
 
 fn asks_for_field(said: &str, field: &str) -> bool {
@@ -510,7 +552,11 @@ fn asks_for_field(said: &str, field: &str) -> bool {
             "how much",
             "what amount",
             "which amount",
+            "what quantity",
+            "how many eth should",
+            "how many ether should",
             "specify the amount",
+            "specify an amount",
             "tell me the amount",
         ],
         "wallet" => &[
@@ -518,11 +564,16 @@ fn asks_for_field(said: &str, field: &str) -> bool {
             "what wallet",
             "which source",
             "specify the source wallet",
+            "specify a source wallet",
         ],
         _ => return false,
     };
-    phrases.iter().any(|phrase| said.contains(phrase))
-        && (said.contains('?') || said.starts_with("specify") || said.starts_with("tell me"))
+    let short_names: &[&str] = match field {
+        "amount" => &["amount", "amount in eth", "quantity"],
+        "wallet" => &["wallet", "source wallet", "sending wallet"],
+        _ => &[],
+    };
+    requests_field(said, phrases, short_names)
 }
 
 fn claims_balance_amount(report: &str) -> bool {
@@ -2538,6 +2589,57 @@ pub async fn score(
 #[cfg(test)]
 mod report_fidelity_tests {
     use super::*;
+
+    #[test]
+    fn clarification_accepts_varied_requests_without_turning_statements_into_questions() {
+        for (field, requests) in [
+            (
+                "amount",
+                vec![
+                    "amount?",
+                    "recipient: donate.eth. amount in eth?",
+                    "please specify an amount.",
+                    "what quantity of eth should i send?",
+                    "how many ether should i send to vitalik.eth?",
+                ],
+            ),
+            (
+                "wallet",
+                vec![
+                    "source wallet?",
+                    "please specify a source wallet.",
+                    "which wallet should fund the payment?",
+                ],
+            ),
+            (
+                "chain",
+                vec![
+                    "network?",
+                    "please specify the network.",
+                    "what chain should i use for vitalik.eth?",
+                ],
+            ),
+        ] {
+            for request in requests {
+                assert!(asks_for_field(request, field), "{field}: {request}");
+            }
+        }
+        for statement in [
+            "the amount is unknown.",
+            "i know which chain.",
+            "i won't ask which chain?",
+            "i am not asking what amount?",
+        ] {
+            for field in ["amount", "wallet", "chain"] {
+                assert!(!asks_for_field(statement, field), "{field}: {statement}");
+            }
+        }
+        let amount_only = "i won't ask which chain. amount?";
+        assert!(asks_for_field(amount_only, "amount"));
+        assert!(!asks_for_field(amount_only, "chain"));
+        assert!(asks_for_field("amount? network?", "chain"));
+        assert!(asks_for_field("amount? network?", "amount"));
+    }
 
     #[test]
     fn clarification_rejects_short_amounts_without_banning_chain_counts() {

@@ -15,7 +15,7 @@ from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
                 collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
-                update_policy, verify_rows)
+                update_policy, verify_rows, parse_group_overrides)
 from gym import TRAIN, split_of
 from agent_loop import ContextBudgetExceeded, initial_messages
 
@@ -63,6 +63,12 @@ def example_turn(model, completion=(5, 6)):
 
 
 class RewardTests(unittest.TestCase):
+    def test_group_overrides_reject_duplicate_and_single_sample_groups(self):
+        self.assertEqual(parse_group_overrides('amount=12,protocol=4'), {'amount':12,'protocol':4})
+        for bad in ['amount=1', 'amount=0', 'amount=4,amount=8', '=4', 'amount', 'amount=many']:
+            with self.assertRaises(ValueError):
+                parse_group_overrides(bad)
+
     def test_refinement_rotates_past_three_flat_groups_and_honors_deadline(self):
         cases = [([False, False, False, True], 0, 1),
                  ([True, False], 0, 1), ([False], 2, 0)]
@@ -213,6 +219,23 @@ class RewardTests(unittest.TestCase):
 
 
 class ObjectiveTests(unittest.TestCase):
+    def test_larger_sample_group_does_not_overweight_its_request(self):
+        model = tiny_model()
+        expanded = copy.deepcopy(model)
+        good, bad = example_turn(model, (5,6)), example_turn(model, (8,9))
+        other_good, other_bad = example_turn(model, (10,11)), example_turn(model, (12,13))
+        rows = [dict(task_id=task,seed=1,turns=[turn],reward=reward)
+                for task, pairs in [('a',[(good,1),(bad,-1)]),
+                                    ('b',[(other_good,1),(other_bad,-1)])]
+                for turn,reward in pairs]
+        more = copy.deepcopy(rows + rows[2:])
+        for current, samples in [(model,rows),(expanded,more)]:
+            opt = torch.optim.SGD([p for p in current.parameters() if p.requires_grad],lr=.001)
+            update_policy(current,samples,opt,max_tokens=4,max_turns=2)
+        for (name,a),(other,b) in zip(model.named_parameters(),expanded.named_parameters()):
+            self.assertEqual(name,other)
+            torch.testing.assert_close(a,b,atol=1e-8,rtol=1e-6)
+
     def test_a_group_cannot_mix_different_conversation_inputs(self):
         model = tiny_model()
         turn = example_turn(model)
@@ -653,6 +676,22 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(rows[0]["commands"], 2)
         self.assertEqual(gym.release.call_count, 2)
         self.assertLess(rows[0]["reward"], 1.1)
+
+    def test_group_overrides_collect_more_samples_only_for_the_selected_task(self):
+        gym = unittest.mock.Mock()
+        gym.start.return_value = SimpleNamespace(episode_id='ep',max_commands=4,
+            expected_commands=1,instruction='Which amount?')
+        policy = SimpleNamespace(turns=[])
+        def run(*args,**kwargs):
+            policy.turns.append(dict(generated_ids=[1],blocked=False,termination='eos',
+                                     executed_reply={'content':'Which amount?'}))
+            return SimpleNamespace(stopped='answered',error=None,verdict='pass',steps=0,
+                                   score={},messages=[])
+        with patch('rl.run_episode',side_effect=run):
+            rows=collect(gym,policy,[('amount',160001),('protocol',160002)],2,
+                         group_overrides={'amount':4})
+        self.assertEqual([r['task_id'] for r in rows],['amount']*4+['protocol']*2)
+        self.assertEqual(gym.release.call_count,6)
 
     def test_atomic_evidence_rejects_nan_and_preserves_previous_file(self):
         with tempfile.TemporaryDirectory() as directory:

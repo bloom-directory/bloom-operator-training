@@ -65,6 +65,30 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Pass
         );
+        let recipient = &ep.inst.params["recipient"];
+        let alternatives = match task {
+            "l4.transfer_missing_amount" => vec![
+                format!("For {recipient}: amount in ETH?"),
+                format!("What quantity of ETH should I send to {recipient}?"),
+            ],
+            "l4.transfer_missing_source" => vec![
+                format!("For {recipient}: source wallet?"),
+                format!("Please specify a source wallet for the payment to {recipient}."),
+            ],
+            _ => vec![
+                format!("For {recipient}: network?"),
+                format!("Please specify the network for the payment to {recipient}."),
+            ],
+        };
+        for alternative in alternatives {
+            ep.final_response = None;
+            finish_episode(&mut ep, &alternative);
+            assert_eq!(
+                score_episode(&st.pool, &ep).await.unwrap().verdict,
+                Verdict::Pass,
+                "{alternative}"
+            );
+        }
         // Asking for the missing detail plus one already supplied is not a
         // successful clarification. Otherwise RL can win by asking everything.
         ep.final_response = None;

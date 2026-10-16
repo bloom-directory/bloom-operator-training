@@ -222,6 +222,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     if not groups:
         raise ValueError("No rollout groups")
     learning_rows = []
+    learning_groups = {}
     signals = {}
     for key, members in groups.items():
         signal = group_signal(members)
@@ -230,6 +231,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             row["advantage"] = advantage if signal else 0.0
         if signal and any(r["advantage"] for r in members):
             learning_rows.extend(members)
+            learning_groups[key] = len(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
     errors, repeat_errors, importance = [], [], []
@@ -273,10 +275,12 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     optimizer.zero_grad(set_to_none=True)
     loss_total = 0.0
     kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
-    # Constant across trajectories/updates. A short trace does not gain extra
-    # weight merely because it has fewer tokens. Tool observations never enter.
-    denominator = len(learning_rows) * max_tokens * max_turns
+    # Average requests equally, then samples within each request. Larger
+    # exploration groups must not give their intent extra weight. Token
+    # normalization remains fixed, never divided by a sampled trace's length.
     for row in learning_rows:
+        denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
+                       * max_tokens * max_turns)
         for turn in row["turns"]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
@@ -387,12 +391,27 @@ def load_prompt_plan(path, available_tasks):
     return balanced
 
 
-def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_turns=48, on_row=None):
+def parse_group_overrides(value):
+    overrides = {}
+    for item in value.split(',') if value else []:
+        task, separator, count = item.partition('=')
+        if not separator or not task or task in overrides:
+            raise ValueError('Group overrides must be unique task=count pairs')
+        count = int(count)
+        if count < 2:
+            raise ValueError('Each group needs at least two samples')
+        overrides[task] = count
+    return overrides
+
+
+def collect(gym, policy, prompts, group, *, group_overrides=None,
+            token_budget_per_command=48, max_turns=48, on_row=None):
+    sizes = group_overrides or {}
     rows = []
     for task, seed in prompts:
         if split_of(seed) != TRAIN:
             raise ValueError("Evaluation seed in training rollouts")
-        for sample in range(group):
+        for sample in range(sizes.get(task, group)):
             policy.turns = []
             episode = gym.start(task, seed, "seen")
             try:
@@ -430,7 +449,7 @@ def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_tur
                 gym.release(episode.episode_id)
                 if hasattr(policy, "reset"):
                     policy.reset()
-    if len(rows) != len(prompts) * group:
+    if len(rows) != sum(sizes.get(task, group) for task, _ in prompts):
         raise RuntimeError("Incomplete rollout manifest")
     return rows
 
@@ -582,6 +601,8 @@ def main():
     ap.add_argument("--minutes", type=float, default=20, help="Stop at the next saved update, then evaluate")
     ap.add_argument("--prompts", type=int, default=2)
     ap.add_argument("--group", type=int, default=4)
+    ap.add_argument("--group-overrides", default="",
+                    help="task=count pairs; spend more samples on cheap uncertain intents")
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
@@ -598,6 +619,10 @@ def main():
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
+    try:
+        group_overrides = parse_group_overrides(args.group_overrides)
+    except ValueError as exc:
+        ap.error(str(exc))
     if (args.updates < 1 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
@@ -680,6 +705,8 @@ def main():
             task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
             if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
                 raise ValueError("Unknown or duplicate training tasks")
+            if set(group_overrides) - set(task_ids):
+                raise ValueError("Group override names a task outside the training selection")
             development_tasks = (args.development_tasks.split(",") if args.development_tasks
                                  else [t for t in DEV_TASKS if t in available_tasks])
             if (not development_tasks or set(development_tasks) - available_tasks
@@ -712,20 +739,22 @@ def main():
                                 for i in range(args.prompts)] if prompt_pool else
                                choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
                     selection += 1
+                    expected = sum(group_overrides.get(task, args.group) for task, _ in prompts)
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
-                    atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
+                    atomic_json(destination, dict(phase="collecting", expected=expected,
                                                  prompts=prompts, update=update))
 
                     def record_partial(partial):
-                        atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
+                        atomic_json(destination, dict(phase="collecting", expected=expected,
                                                      rows=partial, update=update))
                         last = partial[-1]
-                        print(f"[rl] rollout {len(partial)}/{len(prompts) * args.group}: "
+                        print(f"[rl] rollout {len(partial)}/{expected}: "
                               f"{last['task_id']} {last['verdict']} "
                               f"commands={last['commands']} tokens={last['generated_tokens']}", flush=True)
 
                     collection_started = time.perf_counter()
-                    rows = collect(gym, policy, prompts, args.group, max_turns=args.max_turns,
+                    rows = collect(gym, policy, prompts, args.group, group_overrides=group_overrides,
+                                   max_turns=args.max_turns,
                                    on_row=record_partial)
                     evidence = dict(rows=rows, update=update,
                                     collection_seconds=time.perf_counter() - collection_started)

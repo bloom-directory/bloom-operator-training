@@ -1301,3 +1301,39 @@ correct attempt, and small groups for expensive tool workflows. The existing
 trainer can run these as scoped experiments; a new sampler framework is not
 required. Preserve failure/safety rewards and test whether gains transfer to
 reserved wording. Saved comparison: `runs/operator-rl-only-1016-comparison.json`.
+
+### Broader RL refinement: varied inputs and targeted exploration
+
+`prepare-rl-inputs.py --tasks ... --seed-offset ... --out ...` uses the existing
+reviewed wording pools. It selects one TRAIN seed per wording, shuffles within
+each intent reproducibly, and keeps the goal checks fixed. The RL loader
+interleaves intent families. Training uses public requests and observations;
+verifier metadata remains outside model inputs. These are candidate inputs,
+not teacher demonstrations; sampled executions still independently replay
+before every optimizer update. Held-out wording remains untouched.
+
+`trainer/rl.py --group-overrides l4.transfer_missing_amount=12` explores a cheap,
+previously all-failed intent more deeply while retaining group4 elsewhere.
+Different phrasings stay in separate groups. The loss averages requests equally
+and samples within each request, so a larger exploration group cannot outweigh
+another intent. Uniform group sizes reproduce the old normalization. A tiny
+actual-LoRA regression test duplicates one group's samples and verifies that
+the optimizer update remains unchanged. Fixed token normalization and centered
+advantages are retained, consistent with the length-bias concerns discussed in
+[Dr. GRPO](https://arxiv.org/html/2503.20783v2#S3.SS2); Bloom efficacy still needs
+measurement.
+
+Clarification success checks now accept terse questions and polite requests,
+including `amount in ETH?`, `source wallet?` and `please specify the network`.
+They inspect the request sentence, preserve ENS punctuation, and exclude
+explicitly negated requests. Known-field overasking, fabricated amounts and
+unrequested staging remain failures. Positive wording variants and adversarial
+counterexamples are covered by unit and actual-episode regression tests.
+
+Next authorized experiment: same fixed SFT checkpoint, fresh wording-balanced
+TRAIN bank across fourteen intent families, group4 with the amount override12,
+two requests per update, short-task collection cap6, up to8updates and a soft
+25-minute RL target. Learning rate1e-6, outcome/safety rewards, full contexts
+and likelihood/replay guards stay unchanged. Compare on two reserved validation
+seeds per family (24cases), at normal evaluation command limits, then launch
+the immutable candidate through normal OpenCode against the real triad.
