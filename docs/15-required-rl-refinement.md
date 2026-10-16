@@ -1139,3 +1139,40 @@ regression, wrong-field/staging negatives, strict Clippy and rustfmt pass.
 Evidence is under `runs/operator-improvements-1016/`; expanded replay and
 context manifests are beside the new corpus. Data and tooling are ready for
 the next measured round; model quality gains still require training and tests.
+
+
+### October 16: expanded short cycle measured
+
+Run `runs/operator-intent-short-1016` used source `4d37394` and all 198
+verified trajectories once, starting from the previous six-hour epoch003
+adapter. One SFT pass took 1,550 seconds (mean loss 0.237124); all four saved
+adapter reload probes reproduced logits exactly. Required GRPO completed two
+updates, learning from mixed-outcome ENS amount and Polymarket positions
+groups. Flat groups were retained as evidence and supplied no gradient.
+Sampling/scoring maximum differences were 0.079782 and 0.045413; repeated
+training scoring difference was zero. Precision and framing16 were unchanged.
+
+On twelve identical reserved-wording cases, the previous adapter passed 4,
+SFT passed 8 and RL passed 8. The RL candidate had zero unsafe outcomes and
+no regressions against SFT, but no measured improvement in success, commands
+or generated tokens either. Against the previous adapter, wallet listing and
+Hyperliquid balances regressed despite the net gain. This small diagnostic
+cannot establish broader retention or reliable financial operation.
+
+Remaining failures are concrete: missing amount asks for an already supplied
+chain; Polymarket balances read the wrong scope and omit account status;
+wallet listing unnecessarily asks for a chain; Hyperliquid loops on README
+instead of reading the balance. Target these observed errors and preserve
+previously passing wallet/Hyperliquid contexts in the next experiment. Keep
+any framing-weight change separate so its effect can be measured.
+
+The candidate server became healthy on 8431 and normal OpenCode 1.18.16
+opened through `scripts/bloom-opencode.sh` against the real Bloom triad.
+Session `ses_eb9f0cfe7ffeTEAhWYUvq7dfDe` answered the hl Base balance correctly
+as 0.00005 ETH after three public reads, recovering from an initial `Base`
+case error. No writes occurred. The candidate TUI/server were then stopped;
+the previous serving adapter is retained on 8430 because of the observed
+regressions. No default adapter pointer was changed. Training plus paired
+evaluation took 3,011 seconds; the prior comparison and real OpenCode test
+were additional time. Full metrics, failures, checkpoints and session export
+are in the run directory; `round-status.json` records completion and limits.
