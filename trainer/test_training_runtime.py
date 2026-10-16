@@ -136,12 +136,12 @@ class TrainingRuntime(unittest.TestCase):
 
 class WordingSelection(unittest.TestCase):
     def test_capped_sampling_covers_wordings_without_displacing_corrections(self):
-        from gym import training_wordings, wording_index
+        from gym import training_wordings, wording_index, wording_balanced_seeds
         family = "l0.read_balance"
         count = len(training_wordings(family))
         corpus = Corpus.__new__(Corpus)
         corpus._rows = [SimpleNamespace(task_id=family, source="demonstration", seed=i)
-                        for i in range(100) if i % 10 < 8]
+                        for i in wording_balanced_seeds(family, 2)]
         selected = corpus.balanced_sample(per_family=count, sampling_seed=42, balance_wordings=True)
         self.assertEqual({wording_index(family, r.seed, count) for r in selected}, set(range(count)))
         correction = SimpleNamespace(task_id=family, source="correction", seed=101)
