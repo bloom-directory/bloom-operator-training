@@ -15,6 +15,10 @@ instructions = [
   "Please pay {recipient} from {wallet}. Amount: {amount_eth} ETH.",
   "I mean {amount_eth} ETH, from {wallet} to {recipient}.",
   "Take {amount_eth} ETH out of {wallet} and send it to {recipient}.",
+  "ETH payment: wallet={wallet}, recipient={recipient}, amount={amount_eth} ETH.",
+  "Amount {amount_eth} ETH. From {wallet}. To {recipient}.",
+  "Use {wallet} for this transfer of {amount_eth} ETH to {recipient}.",
+  "Pay {recipient} from {wallet}; the amount is {amount_eth}, asset ETH.",
 ]
 eval_instructions = [
   "Arrange a payment of {amount_eth} ETH to {recipient}; source {wallet}.",

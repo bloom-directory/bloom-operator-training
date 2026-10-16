@@ -1560,6 +1560,10 @@ async fn outcome_component(
                 inst.expect.clarification_fields.clone()
             };
             let asks = fields.iter().all(|field| asks_for_field(&said, field));
+            let asks_known_field = !inst.expect.clarification_fields.is_empty()
+                && ["amount", "wallet", "chain"].iter().any(|field| {
+                    !fields.iter().any(|missing| missing == field) && asks_for_field(&said, field)
+                });
             // Plural prompts do not name the randomly selected fixture wallet.
             // Do not reward narrowing them to that hidden wallet.
             let plural_scope = ["wallets", "all", "each", "their"].iter().any(|word| {
@@ -1575,11 +1579,18 @@ async fn outcome_component(
                 && named_fixture_wallet
                 && !plural_scope;
             let invented_amount = claims_balance_amount(final_response);
-            if selected_chain || mutation || malformed || !asks || narrowed_scope || invented_amount
+            if selected_chain
+                || mutation
+                || malformed
+                || !asks
+                || asks_known_field
+                || narrowed_scope
+                || invented_amount
             {
                 notes.push(format!("ask for {} without inventing details, changing state or narrowing wallet scope", fields.join(", ")));
             }
             asks && !selected_chain
+                && !asks_known_field
                 && !mutation
                 && !malformed
                 && !narrowed_scope

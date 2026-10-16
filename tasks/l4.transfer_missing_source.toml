@@ -15,6 +15,10 @@ instructions = [
   "Please pay {recipient} in ETH. Amount: {amount_eth}. Network: {chain_label}.",
   "I mean {chain_label}: {amount_eth} ETH to {recipient}.",
   "Get {amount_eth} ETH over to {recipient}, on {chain}.",
+  "ETH payment: recipient={recipient}, amount={amount_eth} ETH, network={chain_label}.",
+  "Network {chain_label}. Amount {amount_eth} ETH. To {recipient}.",
+  "Use {chain_label} for this transfer of {amount_eth} ETH to {recipient}.",
+  "Pay {recipient} on {chain}; the amount is {amount_eth}, asset ETH.",
 ]
 eval_instructions = [
   "Please make a payment of {amount_eth} ETH to {recipient} using {chain}.",

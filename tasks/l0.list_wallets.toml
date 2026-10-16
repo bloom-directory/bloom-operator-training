@@ -26,6 +26,12 @@ instructions = [
   "what wallets are configured on this box",
   "I forget what I set up on this machine. Which wallets are there?",
   "Show the wallet ids this Bloom holds, nothing else.",
+  "Remind me which wallets I created here.",
+  "What wallet names can I choose from?",
+  "Start by showing the wallets available to me.",
+  "Give me the wallet names so I can choose a sender.",
+  "Which of my wallets are registered with Bloom?",
+  "List my wallet names, including ones with no funds.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -17,6 +17,12 @@ instructions = [
   "Through the Hyperliquid Petal, tell me the USD account value held against {wallet}'s address.",
   "Look up {wallet} on Hyperliquid mainnet and give me the account value in USD.",
   "How much does Hyperliquid mainnet say {wallet} has? Resolve the public EVM address first.",
+  "Check the Hyperliquid perp account balance for wallet {wallet}.",
+  "What's the account value on Hyperliquid for {wallet}, not its HyperEVM gas balance?",
+  "For {wallet}, look up the HyperCore margin account value in USD.",
+  "Show {wallet}'s Hyperliquid clearinghouse account value in dollars.",
+  "How much is the Hyperliquid margin account for {wallet} worth in USD?",
+  "Use the address of {wallet} to check its Hyperliquid account value.",
 ]
 eval_instructions = ["Check the Hyperliquid clearinghouse balance associated with {wallet}'s EVM address and tell me its account value."]
 [params]

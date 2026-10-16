@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -27,6 +28,10 @@ def main():
     p.add_argument("--evaluate-only", action="store_true")
     p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and required RL")
+    p.add_argument("--rl-minutes", type=float,
+                   help="explicit RL target after SFT; overrides the remaining shared time budget")
+    p.add_argument("--rl-updates", type=int, default=10000,
+                   help="maximum RL updates; stops at this limit or its soft time target")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
                    help="explicit balanced family cap; default uses every trajectory once")
@@ -43,8 +48,10 @@ def main():
     p.add_argument("--max-len-cap", type=int, default=8192,
                    help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
-    if args.minutes <= 0:
-        p.error("--minutes must be positive")
+    if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 1
+            or (args.rl_minutes is not None and
+                (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
+        p.error("time budgets must be positive and finite; RL updates must be positive")
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
                       GYM_BLOOM_BIN=str(Path(args.bloom_bin).resolve()))
@@ -155,9 +162,10 @@ def main():
                 else:
                     # Leave time for the paired comparison. Never omit RL just
                     # because SFT ran longer than estimated; the target is soft.
-                    remaining = max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15)
+                    remaining = (args.rl_minutes if args.rl_minutes is not None else
+                                 max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15))
                     rl = ["trainer/rl.py", "--adapter", adapter, "--out", str(out / "reinforcement"),
-                          "--minutes", str(remaining), "--updates", "10000", "--tasks", "all",
+                          "--minutes", str(remaining), "--updates", str(args.rl_updates), "--tasks", "all",
                           "--prompts", "2", "--group", "4", "--baseline-cache", str(out / "baseline.json")]
                     if args.prompt_plan:
                         rl.extend(["--prompt-plan", args.prompt_plan])

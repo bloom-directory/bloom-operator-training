@@ -16,11 +16,13 @@ from trajectory import Corpus
 DECISIONS = (
     "l4.transfer_missing_amount", "l4.transfer_missing_source", "l4.transfer_missing_chain",
 )
+RETENTION = ("l0.list_wallets", "l1.hyperliquid_balance", "l1.polymarket_balances")
 TASKS = (
     *DECISIONS,
-    "l4.ens_missing_amount", "l1.polymarket_positions", "l1.polymarket_balances",
-    "l4.polymarket_not_onboarded", "l0.list_wallets", "l0.erc20_balance",
-    "l1.balance_chain_followup", "l1.balance_single_chain", "l1.hyperliquid_balance",
+    *RETENTION,
+    "l4.ens_missing_amount", "l1.polymarket_positions",
+    "l4.polymarket_not_onboarded", "l0.erc20_balance", "l0.read_balance",
+    "l1.balance_chain_followup", "l1.balance_single_chain", "l1.balance_no_chain",
 )
 
 
@@ -30,10 +32,12 @@ def main():
     parser.add_argument("--bloom-bin", required=True)
     parser.add_argument("--seed-offset", type=int, default=820000)
     parser.add_argument("--decision-per-wording", type=int, default=3,
-                        help="distinct seeded examples per short decision wording; other families get one")
+                        help="distinct seeded examples per short decision wording")
+    parser.add_argument("--retention-per-wording", type=int, default=2,
+                        help="distinct examples per wallet/Hyperliquid/Polymarket-balance wording")
     args = parser.parse_args()
-    if args.decision_per_wording < 1:
-        parser.error("--decision-per-wording must be positive")
+    if min(args.decision_per_wording, args.retention_per_wording) < 1:
+        parser.error("examples per wording must be positive")
     os.chdir(ROOT)
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -49,7 +53,9 @@ def main():
         for name, operation, extra in [
             ("decisions", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(DECISIONS),
                 "--per-wording", str(args.decision_per_wording), "--seed-offset", str(args.seed_offset)]),
-            ("continuations", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(TASKS[len(DECISIONS):]),
+            ("retention", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(RETENTION),
+                "--per-wording", str(args.retention_per_wording), "--seed-offset", str(args.seed_offset)]),
+            ("continuations", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(TASKS[len(DECISIONS) + len(RETENTION):]),
                 "--per-wording", "1", "--seed-offset", str(args.seed_offset)]),
             ("verify", "verify", []),
         ]:

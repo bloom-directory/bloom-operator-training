@@ -233,6 +233,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
     errors, repeat_errors, importance = [], [], []
+    scoring_started = time.perf_counter()
     set_policy(model)
     with torch.no_grad():
         for row in learning_rows:
@@ -266,6 +267,8 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             for turn in row["turns"]:
                 turn["reference_logps"] = token_logps(model, turn).cpu().tolist()
     frozen = reference_hash(model)
+    scoring_seconds = time.perf_counter() - scoring_started
+    backward_started = time.perf_counter()
     set_policy(model, training=True)
     optimizer.zero_grad(set_to_none=True)
     loss_total = 0.0
@@ -292,6 +295,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                     ratio_min = min(ratio_min, float(ratio.min()))
                     ratio_max = max(ratio_max, float(ratio.max()))
                     token_count += logp.numel()
+    backward_seconds = time.perf_counter() - backward_started
     parameters = [p for p in model.parameters() if p.requires_grad]
     grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
     if float(grad_norm) == 0:
@@ -313,6 +317,8 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,
                 optimized_rollouts=len(learning_rows), group_signals=signals,
+                scoring_seconds=scoring_seconds, backward_seconds=backward_seconds,
+                learning_groups=len({(r['task_id'], r['seed']) for r in learning_rows}),
                 optimized_requests=[dict(task_id=task, seed=seed) for task, seed in sorted({
                     (row['task_id'], row['seed']) for row in learning_rows})],
                 optimized_tasks=sorted({row['task_id'] for row in learning_rows}),
@@ -718,17 +724,24 @@ def main():
                               f"{last['task_id']} {last['verdict']} "
                               f"commands={last['commands']} tokens={last['generated_tokens']}", flush=True)
 
+                    collection_started = time.perf_counter()
                     rows = collect(gym, policy, prompts, args.group, max_turns=args.max_turns,
                                    on_row=record_partial)
-                    atomic_json(destination, dict(phase="collected", rows=rows, update=update))
+                    evidence = dict(rows=rows, update=update,
+                                    collection_seconds=time.perf_counter() - collection_started)
+                    atomic_json(destination, dict(phase="collected", **evidence))
+                    replay_started = time.perf_counter()
                     verify_rows(gym, rows)
-                    atomic_json(destination, dict(phase="replay_verified", rows=rows, update=update))
+                    evidence['replay_seconds'] = time.perf_counter() - replay_started
+                    atomic_json(destination, dict(phase="replay_verified", **evidence))
                     try:
+                        update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns)
+                        metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break
                     except NoRewardVariation:
-                        atomic_json(destination, dict(phase="no_reward_variation", rows=rows, update=update))
+                        atomic_json(destination, dict(phase="no_reward_variation", **evidence))
                         print("[rl] no useful group contrast; trying fresh prompts", flush=True)
                         if started:
                             started.maybe_recycle()
@@ -745,7 +758,7 @@ def main():
                     break
                 scheduler.step()
                 losses.append(metrics["loss"])
-                atomic_json(destination, dict(phase="updated", rows=rows, update=update, metrics=metrics))
+                atomic_json(destination, dict(phase="updated", **evidence, metrics=metrics))
 
                 def save_adapter(path):
                     model.save_pretrained(path, selected_adapters=["default"], save_embedding_layers=False)

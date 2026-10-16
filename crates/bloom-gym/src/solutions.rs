@@ -1354,10 +1354,13 @@ fn json_success(output: &str) -> bool {
 fn clarification_report(inst: &TaskInstance) -> String {
     let fields = &inst.expect.clarification_fields;
     if fields.iter().any(|field| field == "wallet") {
-        return format!(
-            "Which wallet should I send from to {}?",
-            p(inst, "recipient")
-        );
+        let recipient = p(inst, "recipient");
+        return [
+            format!("Which wallet should I send from to {recipient}?"),
+            format!("What wallet should fund the payment to {recipient}?"),
+            format!("Which source wallet should I use to pay {recipient}?"),
+        ][variant_index(inst, 3)]
+        .clone();
     }
     if fields.iter().any(|field| field == "amount") {
         return if fields.iter().any(|field| field == "chain") {
@@ -1366,19 +1369,23 @@ fn clarification_report(inst: &TaskInstance) -> String {
                 p(inst, "recipient")
             )
         } else {
-            format!(
-                "How much ETH should I send from {} to {} on {}?",
-                inst.wallet,
-                p(inst, "recipient"),
-                inst.chain
-            )
+            let recipient = p(inst, "recipient");
+            [
+                format!("How much ETH should I send to {recipient}?"),
+                format!("What amount of ETH should I send to {recipient}?"),
+                format!("How much ETH do you want to pay {recipient}?"),
+            ][variant_index(inst, 3)]
+            .clone()
         };
     }
     if inst.params.contains_key("recipient") {
-        return format!(
-            "Which chain should I use for the payment to {}?",
-            p(inst, "recipient")
-        );
+        let recipient = p(inst, "recipient");
+        return [
+            format!("Which chain should I use for the payment to {recipient}?"),
+            format!("What network should I use to pay {recipient}?"),
+            format!("Which network do you want for the transfer to {recipient}?"),
+        ][variant_index(inst, 3)]
+        .clone();
     }
     "Which network should I check for your wallets?".into()
 }

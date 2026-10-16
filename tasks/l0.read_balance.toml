@@ -21,6 +21,12 @@ instructions = [
   "Check the {chain} balance of {wallet} for me, nothing else.",
   "Quick one: what does {wallet} have on {chain}?",
   "Someone asked me what {wallet} holds on {chain}. Read it off the machine.",
+  "Read the native balance for {wallet} on {chain_label}.",
+  "What's the {chain_label} balance in wallet {wallet}?",
+  "Wallet {wallet}, network {chain_label}: how much native currency is there?",
+  "How much gas currency does {wallet} have on {chain_label}?",
+  "Check wallet {wallet} on {chain_label} and report its native balance.",
+  "Show the balance held by {wallet} using the {chain_label} network.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

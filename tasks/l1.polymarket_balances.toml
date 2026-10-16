@@ -11,6 +11,12 @@ instructions = [
   "What can {wallet} trade with on Polymarket, and what positions does it hold?",
   "polymarket balances for {wallet}, including positions",
   "Show the first position's size and whether cash buying power is available for {wallet} on Polymarket.",
+  "For {wallet}, show Polymarket positions and check if its account has buying power.",
+  "Does {wallet} have spendable cash on Polymarket? Check its positions and account status.",
+  "Read {wallet}'s Polymarket account status and first position size.",
+  "Check {wallet}'s Polymarket portfolio and whether trading funds are accessible.",
+  "Can {wallet} use a Polymarket trading balance yet, and what positions are visible?",
+  "On Polymarket, show the first holding's size for {wallet} and whether it can access buying power.",
 ]
 eval_instructions = ["For {wallet}, inspect Polymarket holdings and explain whether its spendable balance can be read."]
 [params]

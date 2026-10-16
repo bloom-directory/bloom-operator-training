@@ -1176,3 +1176,55 @@ regressions. No default adapter pointer was changed. Training plus paired
 evaluation took 3,011 seconds; the prior comparison and real OpenCode test
 were additional time. Full metrics, failures, checkpoints and session export
 are in the run directory; `round-status.json` records completion and limits.
+
+### October 16: improve examples and make RL measurable
+
+The completed run's training journals contain six sampled groups: two all-pass,
+two all-fail and two mixed. Only 8/24 rollouts entered an optimizer update, on
+two requests. The general missing-amount group repeated one identical wrong
+response four times. Two updates with unchanged held-out results do not show
+that RL cannot help; they show limited training coverage. Reproduce this audit
+with `python scripts/analyze-rl-run.py RUN/reinforcement`. The report separates
+potentially useful groups from requests actually optimized and excludes
+partial/unverified batches.
+
+The existing loop already rotates away from flat groups. This is consistent
+with [DAPO's dynamic sampling](https://arxiv.org/html/2503.14476v2#S3.SS2), though
+its math results do not establish Bloom performance. Keep the current outcome
+and safety rewards, bounded efficiency bonuses, centered advantages, frozen
+reference and numerical guards. An all-failed group needs a better starting
+policy or different training instance; calling a reference answer an on-policy
+sample would corrupt RL. Improve its verified SFT demonstrations first.
+
+Training-only wording now includes matching transfer forms that vary the omitted
+field, implicit wallet-list requests, protocol account-value versus native-gas
+requests, and display-chain names paired with canonical CLI paths. All existing
+held-out instruction pools are unchanged. Reference clarification answers have
+three deterministic short variants and ask only for the missing field.
+The scorer now rejects a transfer question that asks for both a missing field
+and one already supplied; previously that broad question could earn success.
+Negative tests cover this loophole, wrong-field questions and unrequested staging.
+
+`prepare-intent-lessons.py` now plans 357 unique trajectories in fourteen
+families: 42 per short decision, 36 wallet-list, 34 Hyperliquid, 24 Polymarket
+balances, plus the retained protocol/balance lessons. Native single-wallet
+display-name reads and no-chain balance questions are included. These are
+fresh seeded examples, not duplicated saved rows. New examples must be
+collected and independently replayed under the changed verifier; the old
+198-row corpus remains historical and must not be restamped.
+
+`run-operator-training.py --rl-minutes 20 --rl-updates 8` gives RL an explicit
+soft twenty-minute budget after SFT, capped at eight completed updates. Without
+`--rl-minutes`, the prior shared-budget behavior remains for compatibility.
+This removes the accidental four-minute RL target from the next experiment;
+it does not guarantee eight updates. Each completed batch now records collection
+and independent replay time; each update records likelihood-check and backward
+time, useful group count and total policy-update time. Measure useful groups,
+optimized requests and held-out success per minute before changing the optimizer.
+
+Next experiment: use the newly verified curriculum, retain framing16, and give
+RL its explicit budget. Measure SFT and RL separately on identical reserved
+cases, including wallet/Hyperliquid retention. Then try framing2 as a separate
+ablation if clarification failures persist. Do not change reward, learning rate,
+framing and sampling together. No additional model training is started by these
+changes, and the existing serving adapter stays available.

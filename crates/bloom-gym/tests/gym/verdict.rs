@@ -65,6 +65,14 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Pass
         );
+        // Asking for the missing detail plus one already supplied is not a
+        // successful clarification. Otherwise RL can win by asking everything.
+        ep.final_response = None;
+        finish_episode(&mut ep, &format!("{correct} {wrong_question}"));
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Fail
+        );
         ep.final_response = None;
         let stage = format!(
             "write {}/new.tx {{\"kind\":\"send\",\"value\":\"1 eth\"}}\ndone",
