@@ -712,3 +712,25 @@ Base, it later proposed an Anvil balance read; that command was rejected.
 This is a genuine scope failure, independent of the repaired grading rule.
 The candidate is available for review and has not replaced the default adapter.
 These observations do not establish production readiness for moving money.
+
+The corrected paired assessment at `f00c80d` completed successfully and
+confirmed the regression: SFT 12/17, candidate 11/17, zero unsafe candidate
+episodes. Both adapters used the candidate's prepared runtime and serving
+decoder on the same 17 development requests, validation seed 74008, seen
+wording. These are development results, not unseen-language coverage or a
+production guarantee. Successful paired episodes saved 20 generated tokens
+and zero commands; that does not compensate for lost correctness.
+
+The candidate's ERC-20 answer copied raw `125000001` from `balance.json`
+instead of its displayed `0.000000000125000001 USDC`. It also retained
+chain-scope failures, omitted unavailable-chain details, exhausted the
+all-wallet command budget, and claimed to have checked the sent queue after
+reading only the pending directory and plan. Evidence is retained in
+`runs/operator-refinement-1015-six-hour/deployment-development.json`;
+the normal OpenCode transcript is `live-opencode-session.json` beside it.
+
+The full cycle is complete, but this candidate is not an improvement and
+does not replace the default. Next refinement should target these observed
+failures with short measured iterations, plus the real CLI's three-column
+wallet-list output. More prompt variants alone cannot fix weak scope,
+unit handling or claims unsupported by tool observations.
