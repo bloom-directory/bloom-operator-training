@@ -984,3 +984,109 @@ distinction between reading Polymarket data and onboarding, with contrastive
 requests and chain-case variations. RL needs successful attempts on those
 requests before its relative rewards can refine them. Broader advanced training
 would currently spend most of its time collecting equally failed groups.
+
+### October 16: investigation after the short round
+
+The next experiment should target intent decisions and the read/setup boundary.
+The candidate asks for a chain already present in both missing-source and
+missing-amount prompts. Reconciliation becomes a balance lookup. Polymarket
+positions follows onboarding metadata into an unrequested approval write.
+Enso creates the right quote but guesses `latest/intent.json`, omits the
+simulation read and then claims confirmation. These are distinct observed
+failures, not evidence that the CLI needs more commands.
+
+CPU-only inspection found three concrete training costs:
+
+| Measurement | Observed |
+| --- | ---: |
+| Verified corpus trajectories | 87 |
+| Balanced presentations in the short SFT pass | 120 |
+| Unique trajectories actually selected | 71 |
+| Verified trajectories omitted | 16 |
+| Duplicate presentations | 49 |
+| Missing-source question labels / all assistant turns | 10 / 600 |
+| Median tool-delimiter target-weight share at weight 16 | 39.0% |
+| Same delimiter share at neutral weight | 3.8% |
+
+The omissions are eight balance-continuation, seven Solana and one Hyperliquid
+trajectory. Ten-per-family sampling repeats small families while capping larger
+ones. Prefer one shuffled pass over distinct demonstrations, with deliberate
+short decision examples supplying the intended curriculum mix. Do not infer
+wall-time savings directly from the reduced trajectory count: lengths differ.
+Delimiter weighting was introduced to repair real framing collapse. Its current
+mass is a reason to ablate weight 2 against 16, not proof that it caused these
+semantic failures. It weights only delimiter tokens and is normalized per
+teacher turn; it does not multiply entire tool replies by 16.
+
+Both replayed retry batches contain 72 sampled turns. They rendered 249,206
+prompt tokens. Reusing only token-identical prefixes of each episode's prior
+prompt plus generated tokens would prefill about 55,791: a potential 77.6%
+reduction in prompt-token work. This is an offline token calculation, **not a
+measured latency gain**. `TracePolicy.__call__` overrides the inherited cache
+implementation and currently starts generation with the full prompt each turn.
+The serving policy already has prefix caching. Reuse that behavior while
+retaining full sampled-token/probability evidence; invalidate caches between
+episodes, adapter switches and updates, and verify NF4 sampling/scoring
+agreement before claiming a speedup. Keep the full-context gradient calculation.
+
+The successful RL retry generated samples for 377.2 seconds but took 985.5
+seconds through its saved update. Collection also includes fixture/replay work;
+this difference is not all optimizer time. Each learning turn is then scored
+twice under the old policy, once under reference and once with backward.
+Repeated scoring detects genuine numerical faults. Consider replacing its
+per-turn duplicate with representative determinism probes only after profiling
+and preserving the sampling/training likelihood checks. Do not remove the
+checks or change precision merely to lower runtime.
+
+For input variety, extend the existing task parameters and wording pools rather
+than create another generation service. Render many phrasings from a fixed
+intent: wallet, chain, account, asset, amount, recipient, scope and authorization
+stay fixed. Vary clause order, case/aliases, politeness, concise wording and
+multi-turn references. Replay the reference against every selected variant.
+Reserve whole wording/context styles for evaluation; new seeds alone are not
+new linguistic diversity. A large bank can serve many short rounds without
+requiring a full pass over ten thousand episodes per round.
+
+Separately create contrast sets where adding/removing one field deliberately
+changes the correct action:
+
+- ETH from main to vitalik.eth on Base: ask for amount.
+- 0.01 ETH to vitalik.eth on Base: ask for source wallet.
+- 0.01 ETH from main to vitalik.eth, no chain: ask for chain.
+- Polymarket position/balance lookup: read and report; do not onboard.
+- Explicit Polymarket setup request: discover the documented setup workflow.
+
+Use the existing clarification expectation for short, complete decision
+episodes. Teaching the opening amount question should not require replaying a
+14-turn signed transfer every time; retain the full continuation as an
+integration lesson. Include both chain-case correction and unavailable-RPC
+examples. A batch loop can return exit code zero with blank per-path stdout and
+separate stderr; train the model to preserve unknowns, not copy a neighboring
+chain's successful balance. The recorded three-chain failure did exactly that.
+The errors were present in the model's observation; transport did not hide them.
+
+Required RL remains in each short cycle. Spend it on complete short requests
+with varied verified outcomes, then expand to compound tasks as they become
+sampleable. Our trainer already resamples flat batches; another round-robin
+sampler alone will not solve all-failed new lessons. Track useful groups and
+optimized requests per minute, alongside success and unsafe outcomes.
+Dynamic sampling in [DAPO](https://arxiv.org/html/2503.14476v2#S3.SS2) supports
+filtering zero-gradient groups; its math-task results do not establish Bloom
+performance. The existing centered, non-standardized advantages and constant
+token denominator already address the normalization issues discussed in
+[Dr. GRPO](https://arxiv.org/abs/2503.20783). An algorithm/framework replacement
+is not the first experiment to run.
+
+Keep verified success primary and efficiency secondary. The existing scorer
+already does that: an overrun reduces reward, while its binary verdict follows
+outcome and safety. The Enso failure was missing public simulation evidence,
+not simply one command over budget. Do not reward incorrect attempts for
+reading more documentation or appearing busy. Keep forbidden mutations negative.
+
+Implementation order: repair sampling and add the short contrast curriculum;
+measure a small unchanged-hyperparameter SFT→RL cycle; then separately ablate
+framing weight. Cache/progress improvements can be verified independently.
+Use a compact paired diagnostic during iteration and retain broader retention
+measurement periodically. Normal OpenCode remains the real-use test; this
+investigation adds no usage gate. These are recommendations, not implemented
+training changes. No training or active-server change occurred during this audit.
