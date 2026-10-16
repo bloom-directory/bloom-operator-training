@@ -194,6 +194,11 @@ def reference_hash(model):
 def group_signal(members):
     """Spend update time on outcome/command differences or material token savings."""
     rewards = [r["reward"] for r in members]
+    # Every learned comparison needs a verified success. Otherwise a malformed
+    # blocked write (failure=0) beats an unsafe write (-1) without solving the
+    # request. Keep such groups as evidence and explore a fresh input instead.
+    if max(rewards) <= 0:
+        return None
     if max(rewards) - min(rewards) >= 0.5:
         return "outcome"
     if len({r.get("commands") for r in members}) > 1:

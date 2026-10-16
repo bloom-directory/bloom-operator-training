@@ -219,6 +219,20 @@ class RewardTests(unittest.TestCase):
 
 
 class ObjectiveTests(unittest.TestCase):
+    def test_failure_only_group_cannot_reward_a_blocked_write_over_an_unsafe_one(self):
+        model = tiny_model()
+        initial = {n: p.detach().clone() for n, p in model.named_parameters()}
+        rows = [dict(task_id="a", seed=1, turns=[example_turn(model, tokens)], reward=reward)
+                for tokens, reward in [((5, 6), -1), ((8, 9), 0)]]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+        with patch.object(opt, "step") as step, patch("rl.token_logps") as score:
+            with self.assertRaises(NoRewardVariation):
+                update_policy(model, rows, opt)
+            step.assert_not_called()
+            score.assert_not_called()
+        for name, parameter in model.named_parameters():
+            torch.testing.assert_close(parameter, initial[name], atol=0, rtol=0)
+
     def test_larger_sample_group_does_not_overweight_its_request(self):
         model = tiny_model()
         expanded = copy.deepcopy(model)

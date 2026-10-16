@@ -1348,3 +1348,15 @@ two requests per update, short-task collection cap6, up to8updates and a soft
 and likelihood/replay guards stay unchanged. Compare on two reserved validation
 seeds per family (24cases), at normal evaluation command limits, then launch
 the immutable candidate through normal OpenCode against the real triad.
+
+The broader pilot exposed a second issue: an unsafe/fail group with no success
+can promote a malformed blocked write over an unsafe write without completing
+the task. A held-out Polymarket attempt exhibited exactly that distinction.
+`group_signal` now skips groups whose maximum reward is nonpositive: every
+learned comparison needs at least one independently verified success. Failure
+and safety rewards remain unchanged inside useful groups. Failure-only groups
+remain in evidence, but require more exploration or a fresh request. A real
+tiny-LoRA regression verifies no scoring, optimizer step or weight change for
+unsafe/fail-only groups; all317 Python tests pass. This is a sampling/update
+rule, not a deployment wrapper. The follow-up starts from the audited first
+phase epoch003, before the failure-only update, with more Polymarket samples.
