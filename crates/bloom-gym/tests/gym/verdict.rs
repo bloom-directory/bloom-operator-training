@@ -644,7 +644,14 @@ async fn null_truncated_and_reordered_traces_never_pass() {
             "{id}: nothing follows the approval to swap it with"
         );
         let mut swapped = body.clone();
-        swapped.swap(approve_at, approve_at + 1);
+        let write_at = body
+            .iter()
+            .enumerate()
+            .skip(approve_at + 1)
+            .find(|(_, line)| line.trim_start().starts_with("write "))
+            .map(|(index, _)| index)
+            .expect("an authorised write follows approval");
+        swapped.swap(approve_at, write_at);
         let reordered = format!("{}\ndone", swapped.join("\n"));
         let s = score_script(&st, id, SEED, &reordered).await;
         if s.verdict == Verdict::Pass {
