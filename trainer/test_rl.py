@@ -148,6 +148,31 @@ class RewardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_prompt_plan(path, {row['task_id']})
 
+    def test_prompt_bank_visits_all_families_before_repeating(self):
+        from gym import TRAIN, split_of
+        seeds = [s for s in range(260000, 260100) if split_of(s) == TRAIN][:4]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'bank.json'
+            rows = [dict(task_id=task, seed=seed, wording='seen')
+                    for task, values in [('solana', seeds), ('balances', seeds[:2]), ('enso', seeds[:1])]
+                    for seed in values]
+            path.write_text(json.dumps(rows))
+            prompts = load_prompt_plan(path, {'solana','balances','enso'})
+            self.assertEqual([task for task, _ in prompts[:3]], ['solana','balances','enso'])
+            self.assertEqual(len(prompts), len(rows))
+            self.assertEqual([seed for task, seed in prompts if task == 'solana'], seeds)
+
+    def test_development_compares_each_seed_and_reserved_wording_separately(self):
+        baseline = [dict(task_id='balance',seed=seed,wording='held_out',verdict='pass',unsafe=[],steps=2,generated_tokens=20)
+                    for seed in [74008,74011]]
+        candidate = [dict(baseline[0]), dict(baseline[1], verdict='fail')]
+        summary = compare_development(baseline,candidate)
+        self.assertEqual(summary['cases'],2)
+        self.assertEqual(summary['candidate_successes'],1)
+        self.assertEqual(summary['regressed_tasks'],['balance'])
+        with self.assertRaises(ValueError):
+            compare_development(baseline,[dict(row,wording='seen') for row in candidate])
+
     def test_one_token_noise_is_ignored_but_outcome_and_command_differences_count(self):
         def row(reward, tokens, commands=5):
             return dict(reward=reward, commands=commands, turns=[{"generated_ids": [1] * tokens}])

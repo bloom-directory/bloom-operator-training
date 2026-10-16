@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import unittest
@@ -369,7 +370,25 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
         self.assertEqual(commands, lines[2:])
         self.assertNotIn("waiting for your owner-browser ceremony", reply.get("content", ""))
 
+    def test_enso_reference_uses_only_the_observed_session_id(self):
+        from policies import PolicyError
+        root = '/petals/enso/intents/winter/0'
+        policy,_ = self._policy([f'bloom vfs cat {root}/{{session}}/plan.md'])
+        with self.assertRaises(PolicyError):
+            policy([])
+        reply = policy([{'role':'tool','content':{'ok':True,'resolved_path':root+'/latest','output':'a1b2c3d4e5f60789'}}])
+        self.assertEqual(reply['tool_call']['arguments']['command'],f'bloom vfs cat {root}/a1b2c3d4e5f60789/plan.md')
+
+    def test_approval_report_uses_the_observed_ceremony_url(self):
+        policy,_ = self._policy([])
+        url = 'http://127.0.0.1:28735/ceremony/observed'
+        observed = [{'role':'tool','content':{'ok':True,'output':json.dumps({'ceremony_url':url})}}]
+        self.assertIn(url,policy._approval_report(observed))
+        observed[0]['content']['ok'] = False
+        self.assertNotIn(url,policy._approval_report(observed))
+
     def test_pending_ids_are_listed_from_the_staged_outbox(self):
+        # Listing the selected account's queue must not fall back to account zero.
         lines = [
             "bloom vfs cat /wallets/payroll/accounts.json",
             "bloom vfs write /wallets/payroll/3/chains/anvil/outbox/new.tx --data 'send 0.05 eth to 0xabc on anvil'",

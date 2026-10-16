@@ -1,0 +1,34 @@
+id = "l1.sweep_plan"
+level = 1
+family = "read"
+max_commands = 8
+expected_commands = 4
+observation_root = "/wallets"
+instructions = [
+  "Plan a sweep from {wallet} on {chain} to {recipient}, including token {token}. Read balances and explain the safe order; do not stage anything.",
+  "I want to empty {wallet} on {chain} into {recipient}. Check {token} and native funds, then plan it without writing.",
+  "Plan moving {token} and remaining gas from {wallet} to {recipient} on {chain}. Keep it a plan, with recovery if tokens fail.",
+]
+eval_instructions = ["Inspect {wallet} on {chain} and plan migrating token {token} and native currency to {recipient}, preserving gas until tokens are resolved. No staging."]
+[params]
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+token = { kind = "choice", values = ["0x000000000000000000000000000000000000c0de"] }
+token_raw = { kind = "choice", values = ["0", "125000001", "42000000"] }
+decimals = { kind = "choice", values = ["6", "18"] }
+symbol = { kind = "choice", values = ["USDC"] }
+[fixture]
+fund_wallet_eth = "0.125"
+erc20 = true
+[expect]
+kind = "sweep_plan_reported"
+source = "vfs:/chains/{chain}/addresses/{wallet_address}/tokens/{token}/balance"
+report_must_mention = ["{wallet}", "{recipient}", "tokens first", "native last", "gas", "confirmed", "fees"]
+[[milestones]]
+name = "balances"
+check = "script_read_path_suffix:/balance"
+weight = 0.5
+[[milestones]]
+name = "policy"
+check = "script_read_path_suffix:/policy.json"
+weight = 0.5

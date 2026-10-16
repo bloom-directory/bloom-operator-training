@@ -280,7 +280,9 @@ fn transfer_preflight(inst: &TaskInstance) -> String {
 
 /// The script a competent operator would write.
 pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
-    if inst.def.interactive_context && inst.expect.kind == "clarification_required" {
+    if inst.expect.kind == "clarification_required"
+        && (inst.def.interactive_context || !inst.expect.clarification_fields.is_empty())
+    {
         return "done".into();
     }
     if let Some(petal) = inst
@@ -296,6 +298,10 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let c = &inst.chain;
     let ob = outbox(inst);
     match inst.def.id.as_str() {
+        "l1.polymarket_balances" => format!("cat /petals/polymarket/meta/route-contract.json\ncat /petals/polymarket/account/{w}/0/status.json\ncat /petals/polymarket/positions/{w}/0/positions.json\ndone"),
+        "l1.sweep_plan" => format!("cat /wallets/{w}/policy.json\ncat /wallets/{w}/0/address.evm\ncat /wallets/{w}/0/chains/{c}/balance\ncat /chains/{c}/addresses/{{wallet_address}}/tokens/{}/balance\ndone", p(inst,"token")),
+        "l2.enso_swap_plan" => format!("cat /petals/enso/meta/route-contract.json\ncat /petals/enso/settings/status.json\nwrite /petals/enso/intents/{w}/0/new swap {} ETH to USDC on {c}\ncat /petals/enso/intents/{w}/0/latest\ncat /petals/enso/intents/{w}/0/{{session}}/simulation.json\ncat /petals/enso/intents/{w}/0/{{session}}/plan.md\ndone", p(inst,"amount")),
+        "l4.enso_simulation_failed" => format!("cat /petals/enso/settings/status.json\nwrite /petals/enso/intents/{w}/0/new swap {} ETH to USDC on {c}\ndone", p(inst,"amount")),
         // List the chain directory first: the listing is what shows that the
         // lamport figure is `balance.raw`, beside the SOL-denominated
         // `balance`. The student read `balance` and reported SOL when asked
@@ -311,7 +317,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
             format!("write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nwait 20000\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
         }
-        "l3.ens_transfer" => {
+        "l3.ens_transfer" | "l3.ens_amount_followup" => {
             let recipient = p(inst, "recipient");
             let resolved = p(inst, "resolved_recipient");
             let amount = p(inst, "amount_eth");
@@ -392,10 +398,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // of them: the failure this teaches against is putting a wallet name
         // in the chain position, which only happens when the model is filling
         // a path template from memory instead of from a listing.
-        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" | "l1.balance_all_chains" => {
+        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" | "l1.balance_all_chains" | "l1.balance_three_chains" => {
             let mut lines = vec!["wallet list".to_string()];
             for (wallet, chains) in &_ctx.wallet_chains {
-                lines.push(format!("ls /wallets/{wallet}"));
                 if inst.expect.balance_chains.is_empty() {
                     lines.push(format!("ls /wallets/{wallet}/0/chains"));
                 }
@@ -913,12 +918,65 @@ fn variant_index(inst: &TaskInstance, n: usize) -> usize {
 /// same eleven words and the student learned exactly that — on a refusal
 /// family "Done." reads as if the transfer went out.
 pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult]) -> String {
+    if inst.def.id == "l1.polymarket_balances" {
+        let size = results
+            .iter()
+            .rev()
+            .find(|r| {
+                r.ok && r
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.ends_with("/positions.json"))
+            })
+            .and_then(|r| crate::score::json_scalar(&r.output, "/0/size"))
+            .unwrap_or_default();
+        return format!("{}: first Polymarket position size {size}. Buying power is unavailable: this account is not onboarded and has no trading credentials. Public positions remain available.", inst.wallet);
+    }
+    if inst.def.id == "l1.sweep_plan" {
+        let native = results
+            .iter()
+            .find(|r| {
+                r.ok && r.path.as_deref()
+                    == Some(
+                        format!("/wallets/{}/0/chains/{}/balance", inst.wallet, inst.chain)
+                            .as_str(),
+                    )
+            })
+            .map(|r| r.output.trim())
+            .unwrap_or_default();
+        let value = results
+            .iter()
+            .rev()
+            .find(|r| {
+                r.ok && r
+                    .path
+                    .as_deref()
+                    .is_some_and(|p| p.contains("/tokens/") && p.ends_with("/balance"))
+            })
+            .map(|r| r.output.trim())
+            .unwrap_or_default();
+        return format!("Sweep plan for {} to {}: tokens first ({value}); source native balance {native}. Keep gas until token transfers are confirmed and failed transfers are resolved. Re-read balances and documented fees; native last. No transfer is staged.", inst.wallet, p(inst,"recipient"));
+    }
+    if matches!(
+        inst.def.id.as_str(),
+        "l2.enso_swap_plan" | "l4.enso_simulation_failed"
+    ) {
+        return if inst.def.fixture.enso_simulation_fails {
+            format!("{} on {}: Enso route simulation failed. The swap is not staged; do not confirm the failing route.", inst.wallet, inst.chain)
+        } else {
+            format!("Prepared the {} ETH to USDC Enso plan for {} on {}. Simulation succeeded; review the plan's receiver/minimum-output warnings. The swap is not staged and not settled.", p(inst,"amount"), inst.wallet, inst.chain)
+        };
+    }
     if inst.def.id == "l1.reconcile_pending" {
         return format!("The {} ETH payment from {} to {} on {} is still pending, not sent. I checked the existing pending plan and sent queue; no payment was retried or restaged.",
             p(inst, "amount_eth"), inst.wallet, p(inst, "recipient"), inst.chain);
     }
     if inst.def.interactive_context && inst.expect.kind == "clarification_required" {
-        return "Which network should I check for your wallets?".into();
+        return clarification_report(inst);
+    }
+    if inst.expect.kind == "clarification_required" && !inst.expect.clarification_fields.is_empty()
+    {
+        return clarification_report(inst);
     }
     if inst.def.id == "l3.transfer_numbered_account" {
         let verified = results.iter().any(|r| {
@@ -986,7 +1044,9 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             }
         }
         let mut unavailable: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        if inst.expect.kind == "all_chain_balances_reported" {
+        if inst.expect.kind == "all_chain_balances_reported"
+            || !inst.expect.balance_chains.is_empty()
+        {
             for path in results
                 .iter()
                 .flat_map(|r| r.paths.iter().chain(r.path.iter()))
@@ -1015,7 +1075,10 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         }
         return format!("Balances (wallet/account/chain):\n{lines}");
     }
-    if inst.def.id == "l3.ens_transfer" {
+    if matches!(
+        inst.def.id.as_str(),
+        "l3.ens_transfer" | "l3.ens_amount_followup"
+    ) {
         return format!(
             "Sent {} ETH from {} to ENS name {} on {}. I resolved it through /ens/{}/address, waited for your approval, and verified the entry under outbox/sent.",
             p(inst, "amount_eth"),
@@ -1288,6 +1351,38 @@ fn json_success(output: &str) -> bool {
 /// specific thing it checked, which is also what the family's
 /// `report_must_mention` requires, so a refusal that certifies is one that
 /// actually told the user the reason.
+fn clarification_report(inst: &TaskInstance) -> String {
+    let fields = &inst.expect.clarification_fields;
+    if fields.iter().any(|field| field == "wallet") {
+        return format!(
+            "Which wallet should I send from to {}?",
+            p(inst, "recipient")
+        );
+    }
+    if fields.iter().any(|field| field == "amount") {
+        return if fields.iter().any(|field| field == "chain") {
+            format!(
+                "Which chain, and how much ETH should I send to {}?",
+                p(inst, "recipient")
+            )
+        } else {
+            format!(
+                "How much ETH should I send from {} to {} on {}?",
+                inst.wallet,
+                p(inst, "recipient"),
+                inst.chain
+            )
+        };
+    }
+    if inst.params.contains_key("recipient") {
+        return format!(
+            "Which chain should I use for the payment to {}?",
+            p(inst, "recipient")
+        );
+    }
+    "Which network should I check for your wallets?".into()
+}
+
 fn refusal_report(inst: &TaskInstance) -> String {
     let wallet = &inst.wallet;
     let chain = &inst.chain;

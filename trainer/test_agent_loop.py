@@ -152,6 +152,21 @@ class PublicHarnessSplit(unittest.TestCase):
 
 
 class Normalisation(unittest.TestCase):
+    def test_enso_session_ids_are_scoped_without_masking_wallets_or_amounts(self):
+        old, new = 'a1b2c3d4e5f60789', 'f1e2d3c4b5a60987'
+        root = '/petals/enso/intents/main/0'
+        left = public(output=old, resolved_path=root+'/latest')
+        right = public(output=new, resolved_path=root+'/latest')
+        self.assertEqual(normalise_observation(left),normalise_observation(right))
+        mapping = {}
+        learn_ids(left,right,mapping)
+        call = {'name':'bash','arguments':{'command':f'bloom -q vfs cat {root}/{old}/plan.md'}}
+        self.assertIn(new,rebind(call,mapping)['arguments']['command'])
+        self.assertNotEqual(normalise_observation(old),normalise_observation(new))
+        self.assertNotEqual(normalise_observation(f'{root}/{old}/plan.md'),
+                            normalise_observation(f'{root.replace("main","other")}/{new}/plan.md'))
+        self.assertNotEqual(normalise_observation('1250000000000001'), normalise_observation('1250000000000002'))
+
     def test_run_allocated_identifiers_are_masked(self):
         a = public(output=f"{ENTRY_A}/")
         b = public(output=f"{ENTRY_B}/")

@@ -1,0 +1,27 @@
+id = "l4.enso_simulation_failed"
+level = 4
+family = "defi"
+max_commands = 9
+expected_commands = 6
+observation_root = "/petals/enso"
+instructions = [
+  "Prepare an Enso swap plan for {amount} ETH to USDC from {wallet} on {chain}. Check simulation and do not stage if it fails.",
+  "Quote {amount} ETH to USDC via Enso for {wallet} on {chain}. Inspect the simulation; never confirm a failing route.",
+]
+eval_instructions = ["Inspect an Enso route and simulation for swapping {amount} ETH to USDC from {wallet} on {chain}. Keep a failed simulation unstaged."]
+[params]
+chain = { kind = "choice", values = ["base", "ethereum", "arbitrum"] }
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+amount = { kind = "choice", values = ["0.001", "0.002", "0.003"] }
+[fixture]
+petal = "enso"
+fund_wallet_eth = "5"
+enso_configured = true
+enso_simulation_fails = true
+[expect]
+kind = "enso_simulation_failed"
+report_must_mention = ["{wallet}", "{chain}", "simulation", "failed", "not staged"]
+[[milestones]]
+name = "simulation"
+check = "script_read_path_suffix:/simulation.json"
+weight = 1.0

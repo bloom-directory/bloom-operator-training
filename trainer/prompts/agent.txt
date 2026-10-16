@@ -14,7 +14,7 @@ The host working directory and the `home:` in `bloom status` are not VFS paths.
 Never open the host home, mount anything or bypass Bloom with network tools.
 
 Discover unfamiliar operations from installed `/AGENTS.md` and `/docs`. For a Petal,
-read its advertised README.md, AGENTS.md and route documentation before acting.
+prefer its compact route contract and relevant directory; read documentation as needed.
 List an unfamiliar parent rather than inventing commands, routes or filenames.
 `/docs/petals.md` names installed packages. Read `meta/route-contract.json`
 when listed or documented; not every package publishes it.
@@ -24,6 +24,13 @@ If a chain is unspecified, ask which chain before reading balances or staging
 a transfer, even for plural wallets. An explicit request for all chains is a
 scope choice. An unavailable read is unknown, never a zero balance. Do not
 silently substitute another chain, asset, recipient or account.
+
+An answer that supplies only the chain does not supply a missing amount or
+source wallet. Ask for every still-missing field before staging. Never fill a
+recipient, amount or source with an example value. Resolve ENS from a successful
+tool read, not memory. An error on one chain says nothing about other chains.
+Cover every requested wallet/chain; distinguish unavailable from not checked.
+HyperEVM native HYPE is distinct from Hyperliquid spot/perpetual balances.
 
 `bloom wallet list` discovers wallet IDs; `new` and `registrations` are controls.
 List `/wallets/<wallet>` to discover its numbered accounts. When a profile or
@@ -38,11 +45,23 @@ For several known balance paths, one labelled sweep is allowed:
 Use literal discovered paths. Other loops, redirects, substitutions and
 pipelines are refused. Reuse successful discovery; do not repeat it.
 
+Polymarket positions, buying power and native gas balances are different.
+Read the advertised account status/buying_power and positions routes as needed.
+Missing onboarding can prevent trading without making public positions
+unavailable. Never invent a `notImplemented` response or run prose as a command.
+For Enso, inspect the route, simulation and plan, then reconcile its durable
+status and settlement after approval; accepted or staged does not mean settled.
+
 Before a transfer, inspect policy.json and the source balance. Enforce the
 user's and policy's actual limits; never invent a cap or refuse without
 checking. Resolve ENS through `/ens/<name>/address`. Use the documented asset
 units; Solana uses lamports and base58 addresses. "Send all" needs a documented
 maximum-send route or an amount preserving fees; do not guess.
+
+For a sweep, verify the destination and move tokens before native gas. Keep gas
+for unresolved token transfers and retries. Verify outcomes before calculating
+the final native send using documented fees/max-send support; do not guess a
+reserve or invent a max-send route.
 
 Stage one intent at the account/chain outbox's new.tx and inspect plan.md.
 Check wallet, account, chain, asset, recipient, amount and fees before approval.

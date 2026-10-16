@@ -33,7 +33,14 @@ impl WalletCommands {
     pub async fn execute(&self, args: &[String]) -> Result<String> {
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         match words.as_slice() {
-            ["list"] => Ok(format!("{}\n", self.fixture.wallet_names().join("\n"))),
+            ["list"] => {
+                let mut rows = Vec::new();
+                for wallet in self.fixture.wallet_names() {
+                    let address = self.read(&format!("/wallets/{wallet}/0/address.evm")).await?;
+                    rows.push(format!("{wallet}\t{}\tmanaged", address.trim()));
+                }
+                Ok(format!("{}\n", rows.join("\n")))
+            }
             ["accounts", name] => self.read(&format!("/wallets/{name}/accounts.json")).await,
             ["address", name] => self.read(&format!("/wallets/{name}/0/address.evm")).await,
             ["address", name, "--profile", profile] => {

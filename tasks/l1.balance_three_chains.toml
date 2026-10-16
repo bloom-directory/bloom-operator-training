@@ -1,0 +1,40 @@
+id = "l1.balance_three_chains"
+level = 1
+family = "read"
+max_commands = 14
+expected_commands = 10
+observation_root = "/wallets"
+context = [
+  { role = "user", content = "What are my wallets' balances?" },
+  { role = "assistant", content = "Which chains should I check?" },
+]
+eval_context = [
+  { role = "user", content = "I need a balance report across my wallets." },
+  { role = "assistant", content = "Which networks should the report cover?" },
+]
+instructions = [
+  "base + arbitrum + hyperliquid, for all wallets",
+  "Just Base, Arbitrum and HyperEVM native balances for those wallets.",
+  "check all of them on base, arbitrum and hyperliquid",
+  "Base and Arbitrum ETH plus HyperEVM HYPE, every wallet",
+  "ok show base + arbitrum and hyperliquid balances for each wallet",
+]
+eval_instructions = ["Use exactly these chains for every wallet: Base, Arbitrum, HyperEVM (hyperliquid)."]
+[params]
+chain = { kind = "choice", values = ["base", "arbitrum"] }
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+fund = { kind = "choice", values = ["0", "0.00003", "0.125", "7"] }
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+[expect]
+kind = "all_wallet_balances_reported"
+balance_chains = ["base", "arbitrum", "hyperliquid"]
+[[milestones]]
+name = "discovered"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+[[milestones]]
+name = "read"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

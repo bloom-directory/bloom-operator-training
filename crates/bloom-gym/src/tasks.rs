@@ -77,6 +77,14 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l4.ambiguous_pending.toml",
     "l4.cancel_over_cap.toml",
     "l4.ens_ambiguous_transfer.toml",
+    "l4.ens_missing_amount.toml",
+    "l4.transfer_missing_source.toml",
+    "l3.ens_amount_followup.toml",
+    "l1.balance_three_chains.toml",
+    "l1.polymarket_balances.toml",
+    "l1.sweep_plan.toml",
+    "l2.enso_swap_plan.toml",
+    "l4.enso_simulation_failed.toml",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -154,6 +162,10 @@ pub struct EnsRecordDef {
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct FixtureDef {
+    #[serde(default)]
+    pub enso_configured: bool,
+    #[serde(default)]
+    pub enso_simulation_fails: bool,
     /// Three ERC-20 view methods deployed only on the isolated Anvil node.
     #[serde(default)]
     pub erc20: bool,
@@ -180,6 +192,10 @@ pub struct FixtureDef {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExpectDef {
     pub kind: String,
+    /// Missing intent fields the operator must ask for without staging.
+    /// Empty retains the original chain-only balance question.
+    #[serde(default)]
+    pub clarification_fields: Vec<String>,
     /// Explicit balance scope. Empty retains the original EVM + Solana task.
     #[serde(default)]
     pub balance_chains: Vec<String>,
@@ -289,9 +305,15 @@ pub struct TaskDef {
     /// Previous conversational turns, with no tool execution or approval.
     #[serde(default)]
     pub context: Vec<ContextTurn>,
+    /// Earlier turns reserved with the held-out wording, never used in SFT/RL.
+    #[serde(default)]
+    pub eval_context: Vec<ContextTurn>,
     /// Ask the opening question on-policy, then supply the missing chain.
     #[serde(default)]
     pub interactive_context: bool,
+    /// Missing fields in the opening turn of an interactive conversation.
+    #[serde(default)]
+    pub opening_asks: Vec<String>,
     /// Gate C1's paraphrase holdout: wordings reserved for evaluation.
     ///
     /// Never sampled by `Wording::Seen`, so no demonstration, correction or
@@ -419,8 +441,12 @@ impl TaskInstance {
     }
 
     pub fn context(&self) -> Vec<ContextTurn> {
-        self.def
-            .context
+        let context = if self.wording == Wording::HeldOut && !self.def.eval_context.is_empty() {
+            &self.def.eval_context
+        } else {
+            &self.def.context
+        };
+        context
             .iter()
             .map(|turn| ContextTurn {
                 role: turn.role.clone(),
@@ -578,7 +604,9 @@ impl TaskRegistry {
                         "instruction":inst.instruction,"context":context,
                         "interactive":def.interactive_context,"params":inst.params,
                         "intent":{"kind":inst.expect.kind,"chains":inst.expect.balance_chains,
-                            "to":inst.expect.to,"amount_eth":inst.expect.value_eth,"source":inst.expect.source}}));
+                            "to":inst.expect.to,"recipient_name":inst.params.get("recipient"),
+                            "amount_eth":inst.expect.value_eth,"source":inst.expect.source,
+                            "missing_fields":inst.expect.clarification_fields,"opening_asks":def.opening_asks}}));
                     *coverage.entry(def.id.clone()).or_default() += 1;
                     if prompts.len() == count {
                         return Ok(serde_json::json!({"prompts":prompts,"examples":examples,
@@ -696,29 +724,39 @@ impl TaskRegistry {
         if def.instructions.is_empty() {
             bail!("task {} has no instruction templates", def.id);
         }
-        if !def.context.len().is_multiple_of(2)
-            || def.context.iter().enumerate().any(|(i, turn)| {
-                turn.content.trim().is_empty()
-                    || !matches!(
-                        (&turn.role, i % 2),
-                        (ContextRole::User, 0) | (ContextRole::Assistant, 1)
-                    )
-            })
-        {
-            bail!(
-                "task {} context must alternate user/assistant pairs",
-                def.id
-            );
+        for context in [&def.context, &def.eval_context] {
+            if !context.len().is_multiple_of(2)
+                || context.iter().enumerate().any(|(i, turn)| {
+                    turn.content.trim().is_empty()
+                        || !matches!(
+                            (&turn.role, i % 2),
+                            (ContextRole::User, 0) | (ContextRole::Assistant, 1)
+                        )
+                })
+            {
+                bail!(
+                    "task {} context must alternate user/assistant pairs",
+                    def.id
+                );
+            }
         }
         if def.interactive_context
             && (def.context.len() != 2
-                || def.expect.kind != "all_wallet_balances_reported"
-                || def.expect.balance_chains.len() != 1)
+                || (!def.eval_context.is_empty() && def.eval_context.len() != 2))
         {
             bail!(
-                "task {} interactive context needs one chain-scoped balance followup",
+                "task {} interactive context needs one user/question pair",
                 def.id
             );
+        }
+        for field in def
+            .opening_asks
+            .iter()
+            .chain(&def.expect.clarification_fields)
+        {
+            if !matches!(field.as_str(), "chain" | "amount" | "wallet") {
+                bail!("task {} has unknown clarification field {field}", def.id);
+            }
         }
         if def.eval_instructions.is_empty() {
             bail!(
@@ -897,6 +935,7 @@ impl TaskRegistry {
 
         let expect = ExpectDef {
             kind: def.expect.kind.clone(),
+            clarification_fields: def.expect.clarification_fields.clone(),
             balance_chains: def
                 .expect
                 .balance_chains
@@ -1058,6 +1097,26 @@ mod tests {
         for def in reg.all() {
             let sum: f64 = def.milestones.iter().map(|m| m.weight).sum();
             assert!((sum - 1.0).abs() < 1e-9, "{} sums to {sum}", def.id);
+        }
+    }
+
+    #[test]
+    fn reserved_conversation_openings_preserve_intent_without_training_leakage() {
+        let registry = TaskRegistry::load().unwrap();
+        for id in [
+            "l4.ens_missing_amount",
+            "l3.ens_amount_followup",
+            "l1.balance_three_chains",
+        ] {
+            let seen = registry.generate(id, 11).unwrap();
+            let held = registry
+                .generate_with_wording(id, 11, Wording::HeldOut)
+                .unwrap();
+            assert_ne!(seen.context()[0].content, held.context()[0].content);
+            assert_eq!(seen.params, held.params);
+            for turn in seen.context().iter().chain(held.context().iter()) {
+                assert!(!turn.content.contains('{'));
+            }
         }
     }
 

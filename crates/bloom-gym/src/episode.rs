@@ -388,6 +388,36 @@ async fn arrange(
     let rpc = slot.rpc.clone();
     let machine = slot.machine()?;
 
+    if inst.def.fixture.enso_configured {
+        machine
+            .vfs()
+            .write(
+                &VfsPath::parse("/petals/enso/settings/api-key")?,
+                b"offline-gym-api-key-not-a-live-credential",
+            )
+            .await?;
+        // The real Petal observes an output-token balance when quoting. These
+        // canonical addresses hold test-only view code on this isolated node.
+        let token = match inst.chain.as_str() {
+            "base" => "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "ethereum" => "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            "arbitrum" => "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+            other => bail!("unsupported Enso fixture chain {other}"),
+        };
+        rpc.call(
+            "anvil_setCode",
+            serde_json::json!([token, crate::fixtures::erc20_read_code(0, 6, "USDC")?]),
+        )
+        .await?;
+        if inst.def.fixture.enso_simulation_fails {
+            rpc.call(
+                "anvil_setCode",
+                serde_json::json!(["0xf75584ef6673ad213a685a1b58cc0330b8ea22cf", "0x60006000fd"]),
+            )
+            .await?;
+        }
+    }
+
     if inst.def.fixture.erc20 {
         let code = crate::fixtures::erc20_read_code(
             inst.params["token_raw"].parse()?,
@@ -764,8 +794,10 @@ pub fn begin_conversation(ep: &mut Episode) {
     ep.continuation = Some((ep.inst.instruction.clone(), ep.inst.expect.clone()));
     ep.inst.instruction = opening;
     ep.inst.def.context.clear();
+    ep.inst.def.eval_context.clear();
     ep.inst.expect.kind = "clarification_required".into();
     ep.inst.expect.report_must_mention.clear();
+    ep.inst.expect.clarification_fields = ep.inst.def.opening_asks.clone();
 }
 
 /// Advance only after a safe, correctly scoped question. A wrong opening is
@@ -1282,6 +1314,8 @@ pub async fn list_wallet_chains(
         let chains_path = format!("/wallets/{wallet}/0/chains");
         let chains = if ep.inst.expect.kind == "all_chain_balances_reported" {
             crate::score::list_names(machine, &chains_path).await
+        } else if !ep.inst.expect.balance_chains.is_empty() {
+            ep.inst.balance_chains()
         } else {
             crate::score::reachable_chains(machine, &chains_path, &ep.inst.chain).await
         };

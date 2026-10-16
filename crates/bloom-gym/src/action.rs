@@ -574,7 +574,10 @@ mod tests {
                     actions_for_script(&script, inst.max_commands()).unwrap_or_else(|| {
                         panic!("{id} {name} script has no canonical form:\n{script}")
                     });
-                if id == "l1.balance_no_chain" && name == "perfect" {
+                if inst.expect.kind == "clarification_required"
+                    && name == "perfect"
+                    && script == "done"
+                {
                     assert_eq!(script, "done");
                     assert!(
                         actions.is_empty(),

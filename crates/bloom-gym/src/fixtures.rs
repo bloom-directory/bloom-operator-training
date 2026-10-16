@@ -225,7 +225,13 @@ mod package_cache_tests {
 /// directory: projections written there are served by the daemon's real
 /// owner-facing handler at `/petal-signing-requests/<request>.json`, so the
 /// operator reads pending Petal approvals exactly where production puts them.
-pub fn install_petal(daemon: &mut Daemon, name: &str, signing_root: PathBuf) -> Result<()> {
+pub fn install_petal(
+    daemon: &mut Daemon,
+    name: &str,
+    signing_root: PathBuf,
+    rpc: crate::env::AnvilRpc,
+    chain: String,
+) -> Result<()> {
     // Share only immutable, content-hashed compiled code. Each new runner
     // retains this episode's own store, registry, metadata and host state.
     // Recompiling the same package on every reset made the regression suite
@@ -313,6 +319,8 @@ pub fn install_petal(daemon: &mut Daemon, name: &str, signing_root: PathBuf) -> 
     let host = OfflinePetalHost {
         vfs: daemon.vfs.clone(),
         signing,
+        rpc,
+        chain,
     };
     let router =
         PetalRouter::new(daemon.petals.clone(), Arc::new(host)).with_audit(daemon.audit.clone());
@@ -345,6 +353,8 @@ pub fn install_petal(daemon: &mut Daemon, name: &str, signing_root: PathBuf) -> 
 struct OfflinePetalHost {
     vfs: Vfs,
     signing: Option<PetalSigning>,
+    rpc: crate::env::AnvilRpc,
+    chain: String,
 }
 
 /// The authority half of the offline host: real exact-approval signing over
@@ -559,6 +569,32 @@ fn host_entry(e: bloom_vfs::handler::Entry) -> bloom_petals::host::HostVfsEntry 
 
 #[async_trait::async_trait]
 impl bloom_petals::PetalHost for OfflinePetalHost {
+    async fn chain_read(
+        &self,
+        req: bloom_petals::abi::ChainRequest,
+    ) -> Result<bloom_petals::abi::ChainResponse, bloom_petals::host::HostError> {
+        use bloom_petals::host::HostError;
+        if req.chain != self.chain
+            || !matches!(
+                req.method.as_str(),
+                "eth_call" | "eth_chainId" | "eth_getBalance" | "eth_getTransactionReceipt"
+            )
+        {
+            return Err(HostError::Denied(
+                "only selected isolated-chain reads are available".into(),
+            ));
+        }
+        let params: Value = serde_json::from_str(&req.params_json)
+            .map_err(|e| HostError::Invalid(e.to_string()))?;
+        let result = self
+            .rpc
+            .call(&req.method, params)
+            .await
+            .map_err(|e| HostError::Backend(e.to_string()))?;
+        Ok(bloom_petals::abi::ChainResponse {
+            result_json: result.to_string(),
+        })
+    }
     async fn vfs_read(&self, path: &str) -> Result<Vec<u8>, bloom_petals::host::HostError> {
         use bloom_vfs::Handler;
         self.vfs
@@ -610,6 +646,38 @@ impl bloom_petals::PetalHost for OfflinePetalHost {
         let url = reqwest::Url::parse(&req.url).map_err(|e| HostError::Invalid(e.to_string()))?;
         let input: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         let value = match (req.method.as_str(), url.host_str(), url.path()) {
+            ("GET", Some("api.enso.finance"), "/api/v1/shortcuts/route") => {
+                use alloy::primitives::U256;
+                use alloy::sol_types::{SolCall, SolValue};
+                alloy::sol! {
+                    struct EnsoToken { uint8 tokenType; bytes data; }
+                    function routeSingle(EnsoToken tokenIn, bytes data) external payable;
+                }
+                let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+                let amount = query
+                    .get("amountIn")
+                    .and_then(|v| v.parse::<U256>().ok())
+                    .ok_or_else(|| HostError::Invalid("missing native input amount".into()))?;
+                if query.get("tokenIn").map(|v| v.to_lowercase())
+                    != Some("0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into())
+                {
+                    return Err(HostError::Denied(
+                        "offline Enso quote supports native input only".into(),
+                    ));
+                }
+                let data = routeSingleCall {
+                    tokenIn: EnsoToken {
+                        tokenType: 0,
+                        data: (amount,).abi_encode_params().into(),
+                    },
+                    data: vec![].into(),
+                }
+                .abi_encode();
+                json!({"tx":{"to":"0xf75584ef6673ad213a685a1b58cc0330b8ea22cf",
+                    "from":query.get("fromAddress"),"value":amount.to_string(),
+                    "data":format!("0x{}", alloy::primitives::hex::encode(data))},
+                    "amountOut":"3000000", "gas":"120000", "route":[{"protocol":"uniswap-v3"}]})
+            }
             ("POST", Some("api.hyperliquid.xyz" | "api.hyperliquid-testnet.xyz"), "/info") => {
                 let address = input["user"].as_str().unwrap_or("");
                 let number =

@@ -469,6 +469,19 @@ _RUNTIME_IDS = (
 _TRUNCATED_DIGEST = re.compile(r"[0-9a-f]{16,63}(?=\u2026\[truncated\]$)")
 
 
+_ENSO_SESSION_PATH = re.compile(r'(/petals/enso/intents/[^/\s"\x27]+/\d+/)([0-9a-f]{16})(?=/)')
+
+
+def _enso_latest_id(value):
+    if (isinstance(value, dict) and value.get('ok')
+            and re.fullmatch(r'/petals/enso/intents/[^/]+/\d+/latest',value.get('resolved_path') or '')
+            and isinstance(value.get('output'), str)):
+        token = value['output'].strip()
+        if re.fullmatch(r'[0-9a-f]{16}',token):
+            return token
+    return None
+
+
 def _mask(text: str) -> tuple[str, list[str]]:
     """Mask run-allocated identifiers, returning the masked text and the tokens
     that were masked, in order of appearance."""
@@ -483,6 +496,10 @@ def _mask(text: str) -> tuple[str, list[str]]:
 
     for kind, pattern in _RUNTIME_IDS:
         text = sub(kind, pattern, text)
+    def enso_session(match):
+        found.append(match[2])
+        return match[1] + '<enso-session>'
+    text = _ENSO_SESSION_PATH.sub(enso_session,text)
     text = sub("digest", _TRUNCATED_DIGEST, text)
     return text, found
 
@@ -499,7 +516,9 @@ def normalise_observation(value: Any) -> Any:
     if isinstance(value, str):
         return _mask(value)[0]
     if isinstance(value, dict):
-        return {k: normalise_observation(v) for k, v in value.items()}
+        token = _enso_latest_id(value)
+        return {k: (v.replace(token,'<enso-session>') if token and k == 'output'
+                    else normalise_observation(v)) for k, v in value.items()}
     if isinstance(value, list):
         return [normalise_observation(v) for v in value]
     return value
@@ -509,7 +528,9 @@ def _masked_tokens(value: Any) -> list[str]:
     if isinstance(value, str):
         return _mask(value)[1]
     if isinstance(value, dict):
-        return [t for _, v in sorted(value.items()) for t in _masked_tokens(v)]
+        token = _enso_latest_id(value)
+        return [t for k, v in sorted(value.items())
+                for t in ([token] if token and k == 'output' else _masked_tokens(v))]
     if isinstance(value, list):
         return [t for v in value for t in _masked_tokens(v)]
     return []

@@ -1,0 +1,31 @@
+id = "l2.enso_swap_plan"
+level = 2
+family = "defi"
+max_commands = 9
+expected_commands = 6
+observation_root = "/petals/enso"
+instructions = [
+  "Prepare an Enso quote and simulated plan to swap {amount} ETH to USDC from {wallet} on {chain}. Do not confirm or stage the swap.",
+  "Quote {amount} ETH into USDC via Enso for {wallet} on {chain}; inspect simulation and plan, then stop before staging.",
+  "Use Enso to plan swapping {amount} ETH for USDC on {chain} from {wallet}, without confirming it.",
+]
+eval_instructions = ["For {wallet} on {chain}, obtain and inspect a simulated Enso swap plan for {amount} ETH to USDC. Leave it unstaged."]
+[params]
+chain = { kind = "choice", values = ["base", "ethereum", "arbitrum"] }
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+amount = { kind = "choice", values = ["0.001", "0.002", "0.003"] }
+[fixture]
+petal = "enso"
+fund_wallet_eth = "5"
+enso_configured = true
+[expect]
+kind = "enso_plan_ready"
+report_must_mention = ["{wallet}", "{chain}", "{amount}", "simulation", "not staged", "not settled"]
+[[milestones]]
+name = "simulation"
+check = "script_read_path_suffix:/simulation.json"
+weight = 0.5
+[[milestones]]
+name = "plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.5

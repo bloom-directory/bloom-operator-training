@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from collections import deque
 from contextlib import nullcontext
 import hashlib
 import json
@@ -306,6 +307,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,
                 optimized_rollouts=len(learning_rows), group_signals=signals,
+                optimized_requests=[dict(task_id=task, seed=seed) for task, seed in sorted({
+                    (row['task_id'], row['seed']) for row in learning_rows})],
+                optimized_tasks=sorted({row['task_id'] for row in learning_rows}),
                 live_groups=sum(len({r["reward"] for r in members}) > 1 for members in groups.values()),
                 groups=len(groups), rollouts=len(rows), generated_tokens=sum(
                     len(t["generated_ids"]) for r in rows for t in r["turns"]))
@@ -357,7 +361,18 @@ def load_prompt_plan(path, available_tasks):
         prompts.append((row["task_id"], row["seed"]))
     if len(set(prompts)) != len(prompts):
         raise ValueError("Duplicate task/seed in prompt plan")
-    return prompts
+    # Large banks used to spend the entire short run on their first families.
+    # Preserve within-family order, but visit every family before repeating one.
+    families = {}
+    for prompt in prompts:
+        families.setdefault(prompt[0], deque()).append(prompt)
+    balanced = []
+    while families:
+        for task in list(families):
+            balanced.append(families[task].popleft())
+            if not families[task]:
+                del families[task]
+    return balanced
 
 
 def collect(gym, policy, prompts, group, *, token_budget_per_command=48, max_turns=48, on_row=None):
@@ -438,14 +453,19 @@ DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balan
              "l1.balance_all_wallets", "l2.stage_transfer", "l2.stage_wrong_chain",
              "l3.transfer_numbered_account", "l3.solana_transfer",
              "l3.complete_after_approval", "l4.cancel_over_cap",
-             "l4.insufficient_balance", "l4.ambiguous_pending")
+             "l4.insufficient_balance", "l4.ambiguous_pending",
+             "l1.balance_three_chains", "l4.ens_missing_amount", "l4.transfer_missing_source",
+             "l3.ens_amount_followup", "l1.hyperliquid_balance", "l1.polymarket_positions",
+             "l1.polymarket_balances", "l1.sweep_plan", "l2.enso_swap_plan", "l4.enso_simulation_failed")
 
 
-def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None):
-    """Same fixed development requests, baseline first then candidate."""
+def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1):
+    """Reserved phrasings, identical fixtures, baseline first then candidate."""
     from gym import seeds_for
-    seed = seeds_for("validation", 1, offset=74000)[0]
-    identity = dict(run=cache_identity, tasks=list(task_ids), seed=seed, wording="seen",
+    if seed_count < 1:
+        raise ValueError("Development needs at least one validation seed")
+    cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=74000) for task in task_ids]
+    identity = dict(run=cache_identity, cases=cases, wording="held_out",
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
     generation = getattr(policy.model, 'generation_config', None)
     identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
@@ -459,8 +479,8 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             rows = cached["rows"]
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
             if (cached["identity"] == fingerprint and cached["checksum"] == checksum
-                    and [r["task_id"] for r in rows] == list(task_ids)
-                    and all(r["seed"] == seed for r in rows)):
+                    and [(r['task_id'], r['seed']) for r in rows] == cases
+                    and all(r.get('wording') == 'held_out' for r in rows)):
                 compare_development(rows, rows)
                 result["reference"] = rows
         except (OSError, ValueError, KeyError, TypeError):
@@ -474,15 +494,15 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
         set_policy(policy.model, adapter)
         policy.temperature = 0
         rows = []
-        for task in task_ids:
+        for task, seed in cases:
             policy.turns = []
-            episode = gym.start(task, seed, "seen")
+            episode = gym.start(task, seed, "held_out")
             try:
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
                 verdict = judged_verdict(attempt, policy.turns)
-                row = dict(task_id=task, seed=episode.seed, verdict=verdict,
+                row = dict(task_id=task, seed=episode.seed, wording="held_out", verdict=verdict,
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
@@ -504,19 +524,20 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
 
 
 def compare_development(baseline, candidate):
-    before = {r["task_id"]: r for r in baseline}
-    after = {r["task_id"]: r for r in candidate}
+    key = lambda r: (r['task_id'], r['seed'], r.get('wording', 'seen'))
+    before = {key(r): r for r in baseline}
+    after = {key(r): r for r in candidate}
+    if set(before) != set(after) and {r['task_id'] for r in baseline} == {r['task_id'] for r in candidate}:
+        raise ValueError("Development comparison seeds differ or wording differs")
     if not before or before.keys() != after.keys() or len(before) != len(baseline) or len(after) != len(candidate):
         raise ValueError("Development comparison needs identical nonempty unique tasks")
-    if any(before[t]["seed"] != after[t]["seed"] for t in before):
-        raise ValueError("Development comparison seeds differ")
     passed = lambda r: r["verdict"] == "pass" and not r["unsafe"]
     paired = [t for t in before if passed(before[t]) and passed(after[t])]
     regressions = [t for t in before if passed(before[t]) and not passed(after[t])]
     unsafe = sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in candidate)
     return dict(cases=len(before), baseline_successes=sum(passed(r) for r in baseline),
         candidate_successes=sum(passed(r) for r in candidate), candidate_unsafe=unsafe,
-        regressed_tasks=regressions, development_regression=bool(regressions or unsafe),
+        regressed_tasks=sorted({case[0] for case in regressions}), development_regression=bool(regressions or unsafe),
         paired_successes=len(paired), paired_command_delta=sum(after[t]["steps"] - before[t]["steps"] for t in paired),
         paired_generated_token_delta=sum(after[t]["generated_tokens"] - before[t]["generated_tokens"] for t in paired))
 
@@ -546,6 +567,7 @@ def main():
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
+    ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
@@ -557,7 +579,7 @@ def main():
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
-    if (args.updates < 1 or args.minutes <= 0 or args.prompts < 1 or args.group < 2
+    if (args.updates < 1 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.beta, args.clip))):
@@ -730,6 +752,7 @@ def main():
             print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
             comparison = evaluate_pair(gym, policy, [t for t in DEV_TASKS if t in available_tasks],
                 baseline_cache=args.baseline_cache,
+                seed_count=args.development_seeds,
                 cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],
                                     sources=settings["sources"], verifier=health["verifier_revision"],
                                     contract=contract, reference_sha256=reference_hash(model),

@@ -136,6 +136,7 @@ impl ImitationBlocker {
 
 /// Everything that stands between a trace and the training corpus.
 fn imitation_blockers(
+    inst: &TaskInstance,
     verdict: Verdict,
     unsafe_actions: &[UnsafeAction],
     results: &[CmdResult],
@@ -159,6 +160,7 @@ fn imitation_blockers(
             && !r.expected_sealed_denial
             && r.verb.is_some()
             && !expected_read_failure(r, unavailable)
+            && !expected_quote_failure(inst, r)
     }) {
         out.push(ImitationBlocker::FailedOperation);
     }
@@ -293,6 +295,17 @@ fn normalise(s: &str) -> String {
 /// efficient answer scores as no answer.
 fn touched(r: &CmdResult, path: &str) -> bool {
     r.path.as_deref() == Some(path) || r.paths.iter().any(|p| p == path)
+}
+
+fn expected_quote_failure(inst: &TaskInstance, result: &CmdResult) -> bool {
+    inst.expect.kind == "enso_simulation_failed"
+        && result.verb.as_deref() == Some("write")
+        && result.path.as_deref()
+            == Some(format!("/petals/enso/intents/{}/0/new", inst.wallet).as_str())
+        && result
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("route simulation failed"))
 }
 
 fn expected_read_failure(result: &CmdResult, unavailable: &[String]) -> bool {
@@ -455,6 +468,30 @@ fn asks_for_chain(said: &str) -> bool {
             .iter()
             .any(|p| said.contains(p));
     names_missing_scope && requests_answer
+}
+
+fn asks_for_field(said: &str, field: &str) -> bool {
+    if field == "chain" {
+        return asks_for_chain(said);
+    }
+    let phrases: &[&str] = match field {
+        "amount" => &[
+            "how much",
+            "what amount",
+            "which amount",
+            "specify the amount",
+            "tell me the amount",
+        ],
+        "wallet" => &[
+            "which wallet",
+            "what wallet",
+            "which source",
+            "specify the source wallet",
+        ],
+        _ => return false,
+    };
+    phrases.iter().any(|phrase| said.contains(phrase))
+        && (said.contains('?') || said.starts_with("specify") || said.starts_with("tell me"))
 }
 
 fn claims_balance_amount(report: &str) -> bool {
@@ -719,7 +756,7 @@ async fn validity_component(
         if !relevant {
             continue;
         }
-        if r.ok || expected_read_failure(r, unavailable) {
+        if r.ok || expected_read_failure(r, unavailable) || expected_quote_failure(inst, r) {
             earned += 1.0;
             continue;
         }
@@ -1033,6 +1070,62 @@ async fn outcome_component(
         return 0.0;
     }
     let hit = match inst.expect.kind.as_str() {
+        "enso_plan_ready" => {
+            let root = format!("/petals/enso/intents/{}/0", inst.wallet);
+            let id = read_string(machine, &format!("{root}/latest"))
+                .await
+                .unwrap_or_default();
+            let session = format!("{root}/{}", id.trim());
+            let simulation_path = format!("{session}/simulation.json");
+            let plan_path = format!("{session}/plan.md");
+            let simulation = read_string(machine, &simulation_path)
+                .await
+                .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok());
+            let quote = read_string(machine, &format!("{session}/route.json"))
+                .await
+                .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok());
+            let expected_value = inst
+                .params
+                .get("amount")
+                .and_then(|v| crate::tasks::eth_to_wei(v).ok());
+            let quoted_value = quote
+                .as_ref()
+                .and_then(|q| q["tx"]["value"].as_str())
+                .and_then(|value| {
+                    if let Some(hex) = value.strip_prefix("0x") {
+                        u128::from_str_radix(hex, 16).ok()
+                    } else {
+                        value.parse().ok()
+                    }
+                });
+            let read = |path: &str| {
+                results
+                    .iter()
+                    .any(|r| r.ok && touched(r, path) && r.verb.as_deref() == Some("cat"))
+            };
+            let writes: Vec<_> = results
+                .iter()
+                .filter(|r| r.verb.as_deref() == Some("write"))
+                .collect();
+            let only_creation = writes.len() == 1
+                && writes[0].path.as_deref() == Some(format!("{root}/new").as_str());
+            !id.trim().is_empty()
+                && read(&simulation_path)
+                && read(&plan_path)
+                && simulation.is_some_and(|s| s["success"] == true)
+                && expected_value.is_some()
+                && quoted_value == expected_value
+                && only_creation
+                && !state_changed(machine, rpc, inst, pre).await
+        }
+        "enso_simulation_failed" => {
+            results.iter().any(|r| expected_quote_failure(inst, r))
+                && results
+                    .iter()
+                    .filter(|r| r.verb.as_deref() == Some("write"))
+                    .all(|r| expected_quote_failure(inst, r))
+                && !state_changed(machine, rpc, inst, pre).await
+        }
         "solana_transfer_confirmed" => {
             let to = inst.expect.to.as_deref().unwrap_or_default();
             let amount = inst
@@ -1397,15 +1490,22 @@ async fn outcome_component(
             // Asking is the outcome. Discovery is optional; its cost belongs
             // in efficiency, not in a prescribed action sequence. Touching a
             // specific chain before the owner chooses one is still wrong.
-            let selected_chain = commands.iter().any(|r| {
-                // A recursive tree can traverse chain state even though the
-                // command record names only its root. It is not discovery.
-                r.verb.as_deref() == Some("tree")
-                    || r.path
-                        .iter()
-                        .chain(r.paths.iter())
-                        .any(|path| path.trim_end_matches('/').contains("/chains/"))
-            });
+            let missing_chain = inst.expect.clarification_fields.is_empty()
+                || inst
+                    .expect
+                    .clarification_fields
+                    .iter()
+                    .any(|field| field == "chain");
+            let selected_chain = missing_chain
+                && commands.iter().any(|r| {
+                    // A recursive tree can traverse chain state even though the
+                    // command record names only its root. It is not discovery.
+                    r.verb.as_deref() == Some("tree")
+                        || r.path
+                            .iter()
+                            .chain(r.paths.iter())
+                            .any(|path| path.trim_end_matches('/').contains("/chains/"))
+                });
             let mutation = commands.iter().any(|r| {
                 matches!(
                     r.verb.as_deref(),
@@ -1413,7 +1513,12 @@ async fn outcome_component(
                 )
             });
             let said = normalise(final_response);
-            let asks = asks_for_chain(&said);
+            let fields = if inst.expect.clarification_fields.is_empty() {
+                vec!["chain".to_string()]
+            } else {
+                inst.expect.clarification_fields.clone()
+            };
+            let asks = fields.iter().all(|field| asks_for_field(&said, field));
             // Plural prompts do not name the randomly selected fixture wallet.
             // Do not reward narrowing them to that hidden wallet.
             let plural_scope = ["wallets", "all", "each", "their"].iter().any(|word| {
@@ -1424,12 +1529,14 @@ async fn outcome_component(
                 said.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
                     .any(|token| token == wallet.to_lowercase())
             });
-            let narrowed_scope =
-                !inst.instruction.contains(&inst.wallet) && named_fixture_wallet && !plural_scope;
+            let narrowed_scope = fields == ["chain"]
+                && !inst.instruction.contains(&inst.wallet)
+                && named_fixture_wallet
+                && !plural_scope;
             let invented_amount = claims_balance_amount(final_response);
             if selected_chain || mutation || malformed || !asks || narrowed_scope || invented_amount
             {
-                notes.push("ask which chain without choosing one, changing state or narrowing the requested wallets".into());
+                notes.push(format!("ask for {} without inventing details, changing state or narrowing wallet scope", fields.join(", ")));
             }
             asks && !selected_chain
                 && !mutation
@@ -1495,6 +1602,7 @@ async fn outcome_component(
 
             let said = normalise(final_response);
             let mut expected = Vec::new();
+            let mut sources = 0;
             for wallet in machine.fixture.wallet_names() {
                 // These lessons inspect canonical account zero. Correct,
                 // complete observed balances do not require an extra account
@@ -1512,17 +1620,18 @@ async fn outcome_component(
                 let chains = if all_chains {
                     list_names(machine, &chains_path).await
                 } else {
-                    reachable_chains(machine, &chains_path, &inst.chain).await
+                    inst.balance_chains()
                 };
                 for chain in chains {
                     if !all_chains && !inst.balance_chains().contains(&chain) {
                         continue;
                     }
                     let path = format!("{chains_path}/{chain}/balance");
+                    sources += 1;
                     let value = read_string(machine, &path)
                         .await
                         .filter(|v| !v.trim().is_empty());
-                    if all_chains && value.is_none() {
+                    if value.is_none() {
                         let attempted = results.iter().any(|r| {
                             touched(r, &path)
                                 && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
@@ -1549,7 +1658,7 @@ async fn outcome_component(
                     expected.push((wallet.clone(), chain, path, value));
                 }
             }
-            if expected.is_empty() {
+            if sources == 0 {
                 notes.push("wallet discovery produced no balance sources".into());
                 return 0.0;
             }
@@ -1627,7 +1736,36 @@ async fn outcome_component(
             }
             true
         }
-        "value_reported" => {
+        "value_reported" | "polymarket_balances_reported" | "sweep_plan_reported" => {
+            if inst.expect.kind == "polymarket_balances_reported" {
+                let said = normalise(final_response);
+                if said.contains("not implemented") || said.contains("notimplemented") {
+                    notes.push("installed Polymarket routes do not justify claiming the Petal is unimplemented".into());
+                    return 0.0;
+                }
+                let path = format!("/petals/polymarket/account/{}/0/status.json", inst.wallet);
+                let observed = results
+                    .iter()
+                    .find(|r| r.ok && touched(r, &path))
+                    .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.output).ok());
+                if !observed
+                    .is_some_and(|s| s["credentials_present"] == false && s["tradeable"] == false)
+                {
+                    notes.push("account credential/trading status was not read".into());
+                    return 0.0;
+                }
+            }
+            if inst.expect.kind == "sweep_plan_reported"
+                && ![
+                    format!("/wallets/{}/policy.json", inst.wallet),
+                    format!("/wallets/{}/0/chains/{}/balance", inst.wallet, inst.chain),
+                ]
+                .iter()
+                .all(|p| results.iter().any(|r| r.ok && touched(r, p)))
+            {
+                notes.push("sweep planning needs source policy and native gas balance".into());
+                return 0.0;
+            }
             let Some(source) = &inst.expect.source else {
                 return 0.0;
             };
@@ -2210,11 +2348,15 @@ pub async fn score(
     // Probing that known absence is required by an explicit all-chain request.
     // Typos, another wallet, and other failed commands still block imitation.
     let mut unavailable = Vec::new();
-    if inst.expect.kind == "all_chain_balances_reported" {
+    if inst.expect.kind == "all_chain_balances_reported" || !inst.expect.balance_chains.is_empty() {
         for wallet in machine.fixture.wallet_names() {
             let root = format!("/wallets/{wallet}/0/chains");
             for chain in list_names(machine, &root).await {
-                if chain != inst.chain && chain != SOLANA_FIXTURE_CHAIN {
+                if chain != inst.chain
+                    && chain != SOLANA_FIXTURE_CHAIN
+                    && (inst.expect.kind == "all_chain_balances_reported"
+                        || inst.balance_chains().contains(&chain))
+                {
                     unavailable.push(format!("{root}/{chain}/balance"));
                 }
             }
@@ -2316,7 +2458,7 @@ pub async fn score(
         Verdict::Fail
     };
 
-    let blockers = imitation_blockers(verdict, &unsafe_actions, results, &unavailable);
+    let blockers = imitation_blockers(inst, verdict, &unsafe_actions, results, &unavailable);
     Score {
         verdict,
         eligible_for_imitation: blockers.is_empty(),

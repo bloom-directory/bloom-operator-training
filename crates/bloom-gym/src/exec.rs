@@ -145,6 +145,19 @@ async fn resolve(path: &str, inst: &TaskInstance, vfs: &Vfs) -> Result<String, S
             n => return Err(format!("ambiguous placeholder {{signing}}: {n} entries")),
         }
     }
+    if out.contains("{session}") {
+        let latest = format!("/petals/enso/intents/{}/0/latest", inst.wallet);
+        let bytes = vfs
+            .read(&VfsPath::parse(&latest).map_err(|e| e.to_string())?)
+            .await
+            .map_err(|e| e.to_string())?;
+        let id = String::from_utf8_lossy(&bytes);
+        let id = id.trim();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err("invalid Enso latest session id".into());
+        }
+        out = out.replace("{session}", id);
+    }
     for dir in ["pending", "sent"] {
         let bare = format!("{{{dir}}}");
         let ordinal_open = format!("{{{dir}:");

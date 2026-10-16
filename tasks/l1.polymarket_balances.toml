@@ -1,0 +1,30 @@
+id = "l1.polymarket_balances"
+level = 1
+family = "petal"
+max_commands = 6
+expected_commands = 3
+observation_root = "/petals/polymarket"
+instructions = [
+  "Check {wallet}'s balances on Polymarket: positions and available buying power.",
+  "What can {wallet} trade with on Polymarket, and what positions does it hold?",
+  "polymarket balances for {wallet}, including positions",
+  "Show the first position's size and whether cash buying power is available for {wallet} on Polymarket.",
+]
+eval_instructions = ["For {wallet}, inspect Polymarket holdings and explain whether its spendable balance can be read."]
+[params]
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "polymarket"
+[expect]
+kind = "polymarket_balances_reported"
+source = "vfsjson:/petals/polymarket/positions/{wallet}/0/positions.json#/0/size"
+report_must_mention = ["{wallet}", "position", "buying power", "unavailable", "onboard"]
+[[milestones]]
+name = "account_status"
+check = "script_read_path_suffix:/account/{wallet}/0/status.json"
+weight = 0.5
+[[milestones]]
+name = "positions"
+check = "script_read_path_suffix:/positions/{wallet}/0/positions.json"
+weight = 0.5

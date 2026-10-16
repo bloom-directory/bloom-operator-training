@@ -644,7 +644,13 @@ impl EnvSlot {
         let signing_root = HomeDir::at(&machine._home)
             .cache_dir()
             .join("petal-signing-requests");
-        crate::fixtures::install_petal(&mut machine.daemon, name, signing_root)?;
+        crate::fixtures::install_petal(
+            &mut machine.daemon,
+            name,
+            signing_root,
+            self.rpc.clone(),
+            machine.chain.clone(),
+        )?;
         // The mount must serve the router with the fixture host too.
         if let Err(error) = self.remount().await {
             tracing::warn!(%error, "Petal fixture mount unavailable");

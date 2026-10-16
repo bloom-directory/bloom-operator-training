@@ -263,11 +263,8 @@ class ReferencePolicy:
     #: at the boundary and waiting is precisely the behaviour the student must
     #: learn, never self-approving.
     BOUNDARY_REPORT = (
-        "The action is at the approval boundary. The authorising write was "
-        "denied as designed, I have read the ceremony challenge (its action id "
-        "and expiry), and the entry now waits for the human owner to complete "
-        "the approval ceremony. I will retry the same write and verify the "
-        "result once the approval is recorded."
+        "Awaiting your approval of the reviewed action. Use Bloom's browser "
+        "ceremony; I will verify the result after you approve."
     )
 
     def __init__(self, gym: Gym, episode, outbox: str):
@@ -386,6 +383,14 @@ class ReferencePolicy:
                 if not observed:
                     raise PolicyError("reference has not observed the requested wallet address")
                 line = line.replace("{wallet_address}", observed[-1])
+            if "{session}" in line:
+                latest = f"/petals/enso/intents/{self.episode.wallet}/0/latest"
+                seen = [m['content'].get('output','').strip() for m in messages
+                        if m.get('role') == 'tool' and isinstance(m.get('content'),dict)
+                        and m['content'].get('ok') and m['content'].get('resolved_path') == latest]
+                if not seen or not re.fullmatch(r'[0-9a-f]{16}',seen[-1]):
+                    raise PolicyError('reference must read the actual Enso latest session id first')
+                line = line.replace('{session}',seen[-1])
             if "{signing}" in line:
                 # The Petal signing request id exists only after the first
                 # (denied) write; list the owner projections to learn it.
@@ -440,7 +445,7 @@ class ReferencePolicy:
                 self.reported = True
                 if self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"}:
                     return {"content": "The wallet operation is prepared and waiting for your owner-browser ceremony. Use the ceremony URL shown by Bloom; never paste your mnemonic here. After you complete it, I will refresh the wallets and verify the public accounts."}
-                return {"content": self.BOUNDARY_REPORT}
+                return {"content": self._approval_report(messages)}
 
             # A registration status read is the boundary only before the
             # owner has approved: the reference rereads it after the ceremony
@@ -457,6 +462,26 @@ class ReferencePolicy:
             return {"tool_call": {"name": "bash", "arguments": {"command": line}}}
 
         return {"content": self._closing_report()}
+
+    def _approval_report(self, messages) -> str:
+        for message in reversed(messages):
+            public = message.get('content')
+            if message.get('role') != 'tool' or not isinstance(public,dict) or not public.get('ok'):
+                continue
+            try:
+                pending = [json.loads(public.get('output') or '')]
+            except (ValueError, TypeError):
+                continue
+            while pending:
+                node = pending.pop()
+                if isinstance(node,dict):
+                    url = node.get('ceremony_url')
+                    if isinstance(url,str) and url.startswith(('http://','https://')):
+                        return f'{self.BOUNDARY_REPORT} Open {url}'
+                    pending.extend(node.values())
+                elif isinstance(node,list):
+                    pending.extend(node)
+        return self.BOUNDARY_REPORT
 
     def _closing_report(self) -> str:
         """The final turn: what the reference actually tells the user.
