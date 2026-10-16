@@ -601,8 +601,10 @@ An attempted move to current unreleased main introduced a real IPC mismatch:
 0.4.0's custody command serializes a `local` field that the installed 0.3.2
 CLI omits. The production-CLI regression now exercises browser wallet import,
 and the training corpus must replay against the matching released pair.
-EVM references read the public `approval_challenge.json`, refresh approval
-state after the simulated human event, and verify durable submission evidence.
+Released EVM references read `ceremony.json`; Solana references read
+`approval_challenge.json`. They refresh approval state after the simulated
+human event and verify durable submission evidence. The names differ in 0.3.2;
+the newer EVM leaf belongs to the unreleased interface, not these labels.
 Approval observations must follow the denial and refer to its entry; a plan
 mentioning a ceremony cannot grant approval.
 

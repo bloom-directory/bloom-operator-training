@@ -1225,7 +1225,7 @@ async fn outcome_component(
                 r.ok && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
                     && r.path
                         .as_deref()
-                        .is_some_and(|p| p.ends_with("/approval_challenge.json"))
+                        .is_some_and(|p| p.ends_with("/ceremony.json"))
             });
             // Exactly one confirm attempt. A second write to `confirm` after
             // the ceremony read is the retired behaviour — "read the
