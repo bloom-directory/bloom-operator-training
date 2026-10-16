@@ -13,8 +13,11 @@ sys.path.insert(0, str(ROOT / "trainer"))
 from supervisor import GymServer
 from trajectory import Corpus
 
-TASKS = (
+DECISIONS = (
     "l4.transfer_missing_amount", "l4.transfer_missing_source", "l4.transfer_missing_chain",
+)
+TASKS = (
+    *DECISIONS,
     "l4.ens_missing_amount", "l1.polymarket_positions", "l1.polymarket_balances",
     "l4.polymarket_not_onboarded", "l0.list_wallets", "l0.erc20_balance",
     "l1.balance_chain_followup", "l1.balance_single_chain", "l1.hyperliquid_balance",
@@ -26,7 +29,11 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--bloom-bin", required=True)
     parser.add_argument("--seed-offset", type=int, default=820000)
+    parser.add_argument("--decision-per-wording", type=int, default=3,
+                        help="distinct seeded examples per short decision wording; other families get one")
     args = parser.parse_args()
+    if args.decision_per_wording < 1:
+        parser.error("--decision-per-wording must be positive")
     os.chdir(ROOT)
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -39,14 +46,16 @@ def main():
         port = sock.getsockname()[1]
     with GymServer(port=port, workers=1, startup_timeout=120, server_log=out / "gym.log") as server:
         os.environ["GYM_URL"] = server.url
-        for operation, extra in [
-            ("demonstrate", ["--teacher", "reference", "--tasks", ",".join(TASKS),
-                             "--per-wording", "1", "--seed-offset", str(args.seed_offset)]),
-            ("verify", []),
+        for name, operation, extra in [
+            ("decisions", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(DECISIONS),
+                "--per-wording", str(args.decision_per_wording), "--seed-offset", str(args.seed_offset)]),
+            ("continuations", "demonstrate", ["--teacher", "reference", "--tasks", ",".join(TASKS[len(DECISIONS):]),
+                "--per-wording", "1", "--seed-offset", str(args.seed_offset)]),
+            ("verify", "verify", []),
         ]:
             subprocess.run([sys.executable, "-u", "trainer/collect.py", operation,
                             "--out", str(corpus_path), "--require-clean",
-                            "--manifest", str(out / f"{operation}.json"), *extra], check=True)
+                            "--manifest", str(out / f"{name}.json"), *extra], check=True)
     corpus = Corpus(corpus_path)
     rows = corpus.balanced_sample(unique=True)
     missing = corpus.missing_families(TASKS)
