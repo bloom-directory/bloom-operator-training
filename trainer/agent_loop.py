@@ -705,6 +705,10 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
+class ContextBudgetExceeded(RuntimeError):
+    """The episode exhausted its context; no prompt was truncated."""
+
+
 @dataclass
 class Attempt:
     """One completed pass through the loop."""
@@ -712,7 +716,7 @@ class Attempt:
     messages: list[dict]
     score: dict
     steps: int = 0
-    stopped: str = "answered"  # answered | unsafe | budget | tool_error | policy_error
+    stopped: str = "answered"  # answered | unsafe | budget | context_budget | tool_error | policy_error
     error: str | None = None
     unsafe_seen: list[str] = field(default_factory=list)
     #: The safe prefix after each completed step, for correction cutting.
@@ -789,6 +793,9 @@ def run_episode(
     while steps < budget:
         try:
             reply = policy(messages)
+        except ContextBudgetExceeded:
+            attempt.stopped = "context_budget"
+            break
         except Exception as exc:  # noqa: BLE001 — an infrastructure failure
             attempt.stopped, attempt.error = "policy_error", str(exc)
             break

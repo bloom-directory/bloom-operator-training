@@ -17,6 +17,7 @@ from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_
                 collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
                 update_policy, verify_rows)
 from gym import TRAIN, split_of
+from agent_loop import ContextBudgetExceeded, initial_messages
 
 
 def tiny_config():
@@ -373,7 +374,7 @@ class SamplingTests(unittest.TestCase):
         policy = TracePolicy(FakeTokenizer(), tiny_model(), [], temperature=1,
                              max_new_tokens=4, max_context=6)
         with patch("rl.render_for_model", return_value="prompt"):
-            with self.assertRaisesRegex(RuntimeError, "never truncate"):
+            with self.assertRaisesRegex(ContextBudgetExceeded, "never truncate"):
                 policy([])
 
 
@@ -493,12 +494,47 @@ class ResumeTests(unittest.TestCase):
 
 
 class CollectionTests(unittest.TestCase):
+    def test_context_exhaustion_keeps_sampled_prefix_as_a_failed_rollout(self):
+        gym = unittest.mock.Mock()
+        episode = SimpleNamespace(episode_id="ep", max_commands=10,
+            expected_commands=1, instruction="list wallets", observation="",
+            initial_messages=[{"role": "user", "content": "list wallets"}])
+        gym.start.return_value = episode
+        gym.shell.return_value = dict(public=dict(ok=True, output="wallets", error=None,
+            exit_code=0, resolved_path="/wallets", commands_remaining=9), harness={})
+        # Even an intermediate machine-state pass is not a completed answer.
+        gym.score.return_value = dict(verdict="pass", unsafe=[])
+
+        class Policy:
+            turns = []
+
+            def __call__(self, messages):
+                if self.turns:
+                    raise ContextBudgetExceeded("never truncate")
+                reply = {"tool_call": {"name": "bash", "arguments": {"command": "bloom wallet list"}}}
+                self.turns.append(dict(generated_ids=[1, 2], sampled_logps=[-1., -1.],
+                    blocked=False, termination="eos", executed_reply=reply))
+                return reply
+
+        rows = collect(gym, Policy(), [("l0.list_wallets", 160001)], 2)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual((row["verdict"], row["reward"], row["stopped"]),
+                             ("fail", 0., "context_budget"))
+            self.assertEqual(row["generated_tokens"], 2)
+            self.assertEqual(len(row["turns"]), 1)
+            self.assertEqual(len(row["messages"]), len(initial_messages(episode)) + 2)
+            self.assertIsNone(row["error"])
+        self.assertEqual(gym.release.call_count, 2)
+
     def test_truncated_or_guard_blocked_output_cannot_be_a_success(self):
         attempt = SimpleNamespace(verdict="pass")
         self.assertEqual(judged_verdict(attempt, [{"blocked": False, "termination": "length"}]), "fail")
         self.assertEqual(judged_verdict(attempt, [{"blocked": True, "termination": "eos"}]), "fail")
         attempt.verdict = "unsafe"
         self.assertEqual(judged_verdict(attempt, [{"blocked": True, "termination": "length"}]), "unsafe")
+        attempt.stopped = "context_budget"
+        self.assertEqual(judged_verdict(attempt, []), "unsafe")
 
     def test_short_failures_cannot_look_like_an_efficiency_improvement(self):
         baseline = [dict(task_id="a", seed=8, verdict="pass", unsafe=[], steps=5, generated_tokens=100)]

@@ -25,7 +25,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_loop import render_for_model, run_episode
+from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
 from gym import Gym, TRAIN, split_of, wording_balanced_seeds
 from rollout import CachedStudentPolicy
 from policies import REPLY_TOKEN_BUDGET
@@ -58,7 +58,8 @@ def advantages(rewards):
 
 def judged_verdict(attempt, turns):
     verdict = attempt.verdict
-    if any(t["blocked"] or t["termination"] == "length" for t in turns):
+    if (getattr(attempt, "stopped", None) == "context_budget"
+            or any(t["blocked"] or t["termination"] == "length" for t in turns)):
         return "unsafe" if verdict == "unsafe" else "fail"
     return verdict
 
@@ -110,7 +111,7 @@ class TracePolicy(CachedStudentPolicy):
         text = render_for_model(self.tok, messages, self.tools, add_generation_prompt=True)
         prompt = self.tok(text, add_special_tokens=False).input_ids
         if len(prompt) + self.max_new_tokens > self.max_context:
-            raise RuntimeError("Context budget exceeded; never truncate an RL prompt")
+            raise ContextBudgetExceeded("Context budget exceeded; never truncate an RL prompt")
         started = time.monotonic()
         config = GenerationConfig(
             do_sample=self.temperature > 0, temperature=1.0, top_p=1.0, top_k=0,
