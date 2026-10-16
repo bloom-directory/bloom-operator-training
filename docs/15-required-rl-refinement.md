@@ -734,3 +734,139 @@ does not replace the default. Next refinement should target these observed
 failures with short measured iterations, plus the real CLI's three-column
 wallet-list output. More prompt variants alone cannot fix weak scope,
 unit handling or claims unsupported by tool observations.
+
+### October 16: what the real OpenCode conversation changes
+
+The model has learned useful command patterns. The user's successful Base and
+Arbitrum reads are real progress. The 17-case development comparison is too
+small to rank overall usefulness, however, and it provides no evidence that
+this RL round improved the model broadly. The new transcript exposes failures
+that our current development requests mostly do not exercise.
+
+The most serious example stages `3.14 eth` to `0x1234…7890` after a request to
+send ETH to `vitalik.eth` without an amount. Neither value came from the user
+or an ENS read in the supplied conversation. A human signature still protects
+broadcast, but an invented payment plan is itself a model failure. That pending
+entry must not be treated as the requested payment or approved as one. This
+investigation does not cancel or otherwise change it.
+
+Observed gaps, and the smallest lessons that address them:
+
+| Observation | Training change |
+| --- | --- |
+| Reads Anvil after an unspecified-chain question, then generalizes its RPC failure to other chains | Ask for scope; distinguish not checked, failed read, actual zero and positive balance. Test each requested chain independently. |
+| Reads Base and Arbitrum but silently omits requested Hyperliquid | Check exact requested wallet/account/chain coverage. Teach native HyperEVM balances separately from Hyperliquid spot and perpetual account balances. |
+| Emits malformed tool tags or an error message as a bash command | Include short recovery dialogues and clean terminal answers. Existing outcome grading already rejects tool tags in reports; retain that rule. |
+| Lists Polymarket onboarding, then invents “not implemented” | Discover the advertised account/positions routes and read the relevant result; distinguish installed, onboarded, tradeable and funded. None is implied by a directory alone. |
+| “Mainnet is fine” loses the pending ENS request and switches to Polygon | Preserve recipient, source, asset and still-missing amount across partial answers. Change only fields the user changes. |
+| Full Ethereum wording still stages an invented amount/address | Missing required details prohibit staging. Resolve ENS from a tool response and compare every staged field with the accumulated request. |
+
+The six-hour corpus contains 654 replay-verified trajectories but only 637
+distinct initial instructions. Of 134 trajectories with multiple user turns,
+18 are balance clarification; the rest are approval or wallet-ceremony
+continuations. There are no general dialogues that combine corrections,
+multiple chains, interruptions and partially specified payments. The explicit
+ENS ambiguity task asks about both chain and amount, but does not continue
+through the user's incomplete answer. This is a conversation-coverage gap.
+
+The five valid RL updates are narrower still: 28 nonzero-advantage rollouts
+from seven distinct task/seed requests, across only `l3.solana_transfer`,
+`l1.reconcile_pending`, `l4.ambiguous_pending` and
+`l1.balance_single_chain`. None directly refined ENS, Enso, Polymarket,
+all-chain reporting or token units. The 10,000-input bank is a preparation
+artifact, not 10,000 trained demonstrations or optimized requests. Larger
+banks do not help if the optimizer sees only their first few requests.
+
+The invented `notImplemented` responses, `3.14` amount and placeholder
+recipient do not occur in the current corpus. There is no evidence that a
+literal bad label taught those values. The stronger explanation to test is
+that a small, mostly scripted corpus fails to suppress pretrained fabrication
+outside its narrow conversation patterns.
+
+Runtime inspection confirmed that Polymarket is installed, advertising
+`account/<wallet>/<index>/buying_power.json`, `portfolio.json`, `status.json`
+and separate positions routes. A position's share count, spendable collateral
+and wallet's native gas balance are different answers. The current lesson only
+asks for the first position's size; the refusal lesson concerns a trade without
+onboarding. Neither teaches a broad “check my Polymarket balances” request.
+Enso advertises account-scoped intent, plan, simulation, confirmation and
+settlement routes, but our lessons stop at readiness/discovery or absent
+configuration. A successful swap workflow is missing entirely.
+
+The installed route contracts were inspected through Bloom's public metadata,
+without reading credentials or making writes. Relevant remotes were fetched:
+Polymarket main `a0177ae`, Enso main `7bbe037`. Open changes include wallet
+identity/session-budget integration; they are not a reason to teach an
+unreleased route to this installed 0.3.2 operator. Route discovery must follow
+the actual installation. The advertised README/AGENTS files also contain
+substantial developer instructions: prefer the compact route contract and
+relevant parent listing over copying entire development guides into lessons.
+
+The rejected all-chain loop does not establish that batching is unsupported.
+`deployment_commands.canonical_command` accepts the documented literal,
+labelled balance loop; a pure parser probe confirmed this. The user's pasted
+loop is truncated by the refusal message, so its exact syntax cannot be
+diagnosed from that text alone. Do not remove the guard or add another parser
+repair to make malformed output count as competence. Teach a small accepted
+batch and a sequential fallback; avoid giant generated loops. Count actual
+Bloom operations and make latency/token savings secondary to complete results.
+
+For the next iteration:
+
+1. Turn these conversations into parameterized regression episodes, keeping
+   some phrasings and entity combinations out of training. Include missing
+   amount/source, “mainnet is fine,” explicit three-chain scope, RPC failure,
+   installed-but-not-onboarded Polymarket and interrupted payment recovery.
+   Expected outcomes inspect writes and reported facts, not just final prose.
+2. Add concise verified SFT examples for the new behavior. Remove unnecessary
+   address/chain discovery from native balance examples and repeated “nothing
+   changed” endings. Keep useful negative cases; add successful Petal cases
+   rather than balancing the corpus with more refusal wording.
+3. Continue with a short RL round on those failures, with a small sample of
+   earlier working behaviors. Rotate families before spending the whole budget
+   on Solana efficiency. Use the existing frozen reference, exact-input groups,
+   independent replay and resampling of flat groups. This already follows the
+   useful dynamic-sampling principle in [DAPO](https://arxiv.org/html/2503.14476v2);
+   its math results do not establish Bloom performance or justify copying all
+   its hyperparameters.
+4. Check the actual serving decoder on multiple seeds and reserved conversations,
+   then use the same candidate in normal OpenCode. Report failures by behavior,
+   useful updates and distinct optimized requests. Do not use training hours,
+   low SFT loss or one aggregate score as the optimization target.
+
+Generate language from an intent record: operation, wallet/account, chains,
+assets, amount or explicit missing fields, recipient and approval state. Vary
+wording around preserved placeholders, then instantiate them from the fixture.
+Also vary context: pronouns, corrections, split requests, incomplete answers
+and tool failures. Replay the reference after rendering. Compare equivalent
+phrasings for equivalent behavior, and minimal pairs where changing only the
+chain or amount must change the operation. Split by paraphrase pattern and
+conversation structure as well as fixture seed. Re-seeding an old sentence
+is useful instance coverage, not new language coverage. No separate learned
+reward model or intent-routing service is needed for this.
+
+Advanced strategies should then build on the same primitives:
+
+- **Sweep:** verify the selected destination account/address; discover assets;
+  reserve source gas; send tokens first; inspect durable results; recalculate
+  remaining native balance and fees; send native currency last. Include failed
+  or slow tokens, changing fees, insufficient gas and interrupted recovery.
+  Do not empty gas while unresolved token transfers need it. A new wallet also
+  needs its normal creation ceremony and verified public projection. An exact
+  maximum native send needs an available documented fee/max-send capability;
+  do not train the model to invent a `max` transfer or guess the reserve.
+- **Enso:** successful native/token swaps, exact approvals, simulation failure,
+  expired quotes, review, confirmation and settlement reconciliation. Preserve
+  the installed distinction between submitted transactions and attributable
+  settlement. Use controlled API fixtures for deterministic training and retain
+  honest limits on what those fixtures prove.
+- **Polymarket:** public positions, account status and buying power before
+  order/fund/redeem/withdraw continuations. Teach what can still be read before
+  onboarding. Unavailable credentials are a specific observed condition, not
+  proof the entire Petal is absent.
+
+Cut another blind long run, duplicated templates, boilerplate, ritual reads
+and evaluator work that measures a different decoder. Keep required RL, direct
+outcome verification, exact user intent and human approval. This investigation
+changes documentation only; it does not retrain, reload the user's active
+model, move funds or alter the staged entry.
