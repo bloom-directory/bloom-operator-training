@@ -616,14 +616,18 @@ def main():
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
             losses = list(state["losses"]) if state else []
             completed = state["step"] if state else 0
+            # Every attempted batch has durable evidence, including batches
+            # without a learning signal. Resume beyond those prompts too.
+            selection = len(list(out.glob("update-*.json")))
             started_at = time.monotonic()
             print(f"[rl] starting short cycle: at most {args.updates} update(s), {args.minutes:g} minute target", flush=True)
             for update in range(completed + 1, completed + args.updates + 1):
-                for retry in range(3):
-                    selection = (update - 1) * 3 + retry
+                metrics = None
+                while True:
                     prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
                                 for i in range(args.prompts)] if prompt_pool else
                                choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
+                    selection += 1
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
                     atomic_json(destination, dict(phase="collecting", expected=len(prompts) * args.group,
                                                  prompts=prompts, update=update))
@@ -646,13 +650,21 @@ def main():
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns)
                         break
                     except NoRewardVariation:
+                        atomic_json(destination, dict(phase="no_reward_variation", rows=rows, update=update))
+                        print("[rl] no useful group contrast; trying fresh prompts", flush=True)
                         if started:
                             started.maybe_recycle()
-                        if retry == 2 or time.monotonic() - started_at >= args.minutes * 60:
-                            atomic_json(out / "status.json", dict(phase="no_reward_variation",
-                                completed_updates=update - 1, production_ready=False,
-                                evidence=str(destination), next_action="repair sampling/reward discrimination"))
-                            return 2
+                        if time.monotonic() - started_at >= args.minutes * 60:
+                            if update == 1:
+                                atomic_json(out / "status.json", dict(phase="no_reward_variation",
+                                    completed_updates=0, production_ready=False,
+                                    evidence=str(destination), next_action="repair sampling/reward discrimination"))
+                                return 2
+                            update -= 1
+                            checkpoint = out / "checkpoints" / f"epoch-{update:03d}"
+                            break
+                if metrics is None:
+                    break
                 scheduler.step()
                 losses.append(metrics["loss"])
                 atomic_json(destination, dict(phase="updated", rows=rows, update=update, metrics=metrics))
