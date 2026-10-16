@@ -1228,3 +1228,22 @@ cases, including wallet/Hyperliquid retention. Then try framing2 as a separate
 ablation if clarification failures persist. Do not change reward, learning rate,
 framing and sampling together. No additional model training is started by these
 changes, and the existing serving adapter stays available.
+
+Preparation is complete at `runs/operator-intent-lessons-1016-refined/`:
+357/357 independently reproduced, zero errors/divergence/wrong verdicts,
+corpus hash `sha256:7c8d70b1322942f799ca7e16588b601c`. There are 355 distinct
+full conversations across the 357 seeded episodes. All trajectories are
+retained once. The context audit finds 731 assistant turns, maximum full
+context 4,454, maximum reply 138 and maximum RL context with reply allowance
+5,450; no truncation. Verifier implementation `22626b391edc`, tasks
+`022184988902`, environment hash `94705beb0369`. The new 10,000-request input
+bank covers all 61 families and remains explicitly execution-unverified.
+
+Checks: 311 Python tests, 74 Rust unit tests, strict Clippy, the clarification
+overasking/wrong-field/staging regression and the ten-lesson reference/negative
+suite pass. Expanding wordings exposed a test fixture that assumed its first
+100 random seeds covered every template; it now deliberately constructs full
+wording coverage. The sampler behavior was unchanged. Evidence is linked by
+`runs/operator-improvements-1016/intent-refinement-summary.json`. Implementation
+and data provenance are `62ca4e5`; the test-only fixture repair is `7980fc7`.
+No new adapter has been trained or substituted for the current server.
