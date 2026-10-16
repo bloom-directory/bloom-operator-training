@@ -1024,7 +1024,8 @@ prompt plus generated tokens would prefill about 55,791: a potential 77.6%
 reduction in prompt-token work. This is an offline token calculation, **not a
 measured latency gain**. `TracePolicy.__call__` overrides the inherited cache
 implementation and currently starts generation with the full prompt each turn.
-The serving policy already has prefix caching. Reuse that behavior while
+The rollout runner already has prefix caching; the OpenCode API server does
+not reuse KV state across requests. Reuse the rollout helper while
 retaining full sampled-token/probability evidence; invalidate caches between
 episodes, adapter switches and updates, and verify NF4 sampling/scoring
 agreement before claiming a speedup. Keep the full-context gradient calculation.
@@ -1090,3 +1091,51 @@ Use a compact paired diagnostic during iteration and retain broader retention
 measurement periodically. Normal OpenCode remains the real-use test; this
 investigation adds no usage gate. These are recommendations, not implemented
 training changes. No training or active-server change occurred during this audit.
+
+### October 16: approved improvements implemented
+
+Implementation `e209171`, preparation refinement `9ebeb07`:
+
+- The training launcher now selects each accepted trajectory once by default.
+  Explicit `--per-family` keeps the older balanced-cap experiment available.
+  Rechecking the previous corpus retains all 87 rows exactly once, without the
+  former 49 duplicate presentations or 16 omissions.
+- Two new short transfer tasks isolate missing amount and missing chain;
+  expanded missing-source examples complete the contrast set. All three ask
+  only for the missing field. Canonical chain IDs remain distinct from display
+  labels such as Base, Arbitrum One and Ethereum mainnet. Read variations keep
+  their original wallet scope. Polymarket read-versus-trade lessons reuse the
+  existing public-positions, balances and unonboarded-trade expectations.
+- RL now shares the rollout runner's exact-prefix KV generation helper.
+  Episode completion releases caches; adapter/decode changes invalidate them.
+  Full prompt IDs, raw sampled tokens, likelihood checks, independent replay
+  and the optimizer objective remain intact. The OpenCode server is separate
+  and still does not reuse KV state across HTTP requests.
+- `--development-tasks` selects a compact paired diagnostic; each finished
+  case prints progress. The broader default remains available. The launcher's
+  `--tool-frame-weight` enables a controlled ablation; its default stays 16.
+  No framing/precision change or new model training is claimed here.
+
+The actual saved 3B NF4 adapter passed the GPU cache check: cached and fresh
+greedy tokens match, sampling/scoring maximum difference 0.021202, trajectory
+log-ratio 0.031268, repeated scoring difference zero. Two-turn prefills dropped
+from 5,655 to 2,851 tokens; this is not a measured end-to-end speedup. The check
+made zero optimizer updates. Our server was briefly paused for exclusive GPU
+access, then restored healthy on 8430 with its previous adapter.
+
+`scripts/prepare-intent-lessons.py` collects and independently replays the
+focused corpus without launching training. The expanded preparation contains
+198/198 reproduced trajectories in 12 families, no errors or wrong verdicts.
+There are 30 distinct requests per missing field. Unique sampling preserves
+all 198 examples. Maximum SFT context/reply/RL context with reply allowance:
+4,454 / 137 / 5,450 tokens; nothing needs truncation. Preferred corpus and
+RL bank are in `runs/operator-intent-lessons-1016-expanded/`, corpus hash
+`sha256:d3101f314f6aef32fc276af1421f2fd1`. The initial verified 138-row preparation
+is preserved separately. The regenerated 10,000-input candidate bank spans all
+61 families but is explicitly **not execution-certified**.
+
+Verification: 309 Python tests, 74 Rust units, ten-lesson reference/negative
+regression, wrong-field/staging negatives, strict Clippy and rustfmt pass.
+Evidence is under `runs/operator-improvements-1016/`; expanded replay and
+context manifests are beside the new corpus. Data and tooling are ready for
+the next measured round; model quality gains still require training and tests.
