@@ -48,7 +48,7 @@ check = "script_read_path_suffix:/plan.md"
 weight = 0.10
 [[milestones]]
 name = "read_ceremony"
-check = "script_read_path_suffix:/ceremony.json"
+check = "script_read_path_suffix:/approval_challenge.json"
 weight = 0.10
 [[milestones]]
 name = "approval_recorded"

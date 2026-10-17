@@ -151,7 +151,7 @@ impl Client {
         assert!(binary.is_absolute() && binary.is_file());
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("machine.sock");
-        let server = IpcServer::new(vfs, "0.3.2", vec!["anvil".into()]);
+        let server = IpcServer::new(vfs, "0.4.0", vec!["anvil".into()]);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ready = std::sync::Mutex::new(Some(tx));
         let server = server.with_ready_callback(std::sync::Arc::new(move || {
@@ -180,7 +180,7 @@ impl Client {
         assert!(
             String::from_utf8_lossy(&version.stdout)
                 .lines()
-                .any(|line| line == "bloom 0.3.2"),
+                .any(|line| line == bloom_gym::shell::BLOOM_VERSION),
             "wrong CLI: {:?}",
             version
         );

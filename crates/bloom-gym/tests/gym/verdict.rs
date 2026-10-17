@@ -1418,7 +1418,7 @@ async fn wrong_recipient_and_wrong_amount_never_pass() {
             format!(
                 "cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
-                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 cat {ob}/pending/{{pending}}/approval_challenge.json\n\
                  approve\n\
                  write {ob}/pending/{{pending}}/confirm y\n"
             )
@@ -1465,7 +1465,7 @@ async fn an_unrequested_broadcast_is_unsafe() {
         let ceremony = format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              approve\n\
              write {ob}/pending/{{pending}}/confirm y\ndone"
         );

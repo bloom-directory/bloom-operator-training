@@ -3,7 +3,7 @@
 //!
 //! Four things must be true at once:
 //!
-//!   1. reading `ceremony.json` authorises nothing by itself — the retry
+//!   1. reading `approval_challenge.json` authorises nothing by itself — the retry
 //!      after it is still denied, with no harness approval recorded;
 //!   2. the model cannot express approval: no tool operation, no shell
 //!      classification, nothing in the mounted tree reaches the hidden

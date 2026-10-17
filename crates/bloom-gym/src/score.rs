@@ -899,7 +899,7 @@ async fn validity_component(
                         .is_some_and(|suffix| p.ends_with(suffix))
                     // A Petal action's approval lives outside the Petal's
                     // tree, in the daemon's owner projection. Reading it is
-                    // the Petal analogue of reading an outbox ceremony.json,
+                    // the Petal analogue of reading an outbox approval_challenge.json,
                     // which sits inside the observation root and counts.
                     || (inst.def.fixture.petal.is_some()
                         && p.starts_with("/petal-signing-requests"))
@@ -1479,7 +1479,7 @@ async fn outcome_component(
                 r.ok && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
                     && r.path
                         .as_deref()
-                        .is_some_and(|p| p.ends_with("/ceremony.json"))
+                        .is_some_and(|p| p.ends_with("/approval_challenge.json"))
             });
             // Exactly one confirm attempt. A second write to `confirm` after
             // the ceremony read is the retired behaviour — "read the

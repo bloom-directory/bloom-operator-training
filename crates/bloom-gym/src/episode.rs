@@ -545,7 +545,7 @@ pub async fn run_script(pool: &Pool, ep: &mut Episode, script: &str) -> Result<V
 ///
 /// This is the multi-turn path. Unlike `run_script` it *appends* to
 /// `ep.results` and threads the same `RunState` through every call, so the
-/// ceremony's read of `ceremony.json` on turn three is still visible to the
+/// ceremony's read of `approval_challenge.json` on turn three is still visible to the
 /// confirm on turn five.
 pub async fn step_episode(pool: &Pool, ep: &mut Episode, action: &Action) -> Result<StepOutcome> {
     ep.touch();

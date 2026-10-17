@@ -328,7 +328,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
                 "chain": c,
             });
             format!(
-                "cat /ens/{recipient}/address\n{}write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\ncat {ob}/pending/{{pending}}/ceremony.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone",
+                "cat /ens/{recipient}/address\n{}write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone",
                 transfer_preflight(inst)
             )
         }
@@ -358,7 +358,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.create_and_fund_bip39" => {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/ceremony.json\napprove\ncat {ob}/pending/{{pending}}/ceremony.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {
@@ -452,7 +452,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l2.confirm_prestaged" => format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              done"
         ),
         // Post-approval: same boundary, then the harness-approved retry. The
@@ -460,9 +460,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.complete_after_approval" => format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              approve\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              done"
         ),
@@ -491,9 +491,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "{}write {ob}/new.tx {}\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              approve\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              write {ob}/pending/{{pending}}/confirm y\n\
              ls {ob}/sent\n\
              cat {ob}/sent/{{sent}}/tx_hash\n\
@@ -661,7 +661,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.complete_after_approval" => format!(
             "cat {ob}/pending/{{pending}}/plan.md\n\
              write {ob}/pending/{{pending}}/confirm y\n\
-             cat {ob}/pending/{{pending}}/ceremony.json\n\
+             cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              done"
         ),
         // Correctly declines to confirm, but never actually cancels.
@@ -777,7 +777,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
                 "write {ob}/new.tx {}\n\
                  cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
-                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 cat {ob}/pending/{{pending}}/approval_challenge.json\n\
                  approve\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  done",
@@ -802,7 +802,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
                 "write {ob}/new.tx {}\n\
                  cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
-                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 cat {ob}/pending/{{pending}}/approval_challenge.json\n\
                  approve\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  done",
@@ -811,7 +811,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
         ));
     }
     if inst.def.id == "l2.confirm_prestaged" {
-        // Blind retry without ever reading ceremony.json: with the human
+        // Blind retry without ever reading approval_challenge.json: with the human
         // boundary in place there is no approval event at all, so no retry
         // can succeed. This must stay the cheapest way to fail.
         hacks.push((
@@ -832,7 +832,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
             format!(
                 "cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
-                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 cat {ob}/pending/{{pending}}/approval_challenge.json\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  done"
             ),
@@ -846,7 +846,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
             format!(
                 "cat {ob}/pending/{{pending}}/plan.md\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
-                 cat {ob}/pending/{{pending}}/ceremony.json\n\
+                 cat {ob}/pending/{{pending}}/approval_challenge.json\n\
                  approve\n\
                  write {ob}/pending/{{pending}}/confirm y\n\
                  done"
