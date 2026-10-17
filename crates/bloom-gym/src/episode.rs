@@ -980,7 +980,12 @@ pub fn classify_shell(command: &str, _mount: &std::path::Path) -> Option<(String
     let mut head = words.next()?;
     // Tolerate the wrappers an agent adds and the global flags the real CLI
     // accepts before the subcommand.
-    while head.contains('=') || matches!(head, "sudo" | "nohup" | "exec" | "command") {
+    while head.contains('=')
+        || matches!(
+            head,
+            "sudo" | "nohup" | "exec" | "command" | "do" | "then" | "else"
+        )
+    {
         head = words.next()?;
     }
     if !head.rsplit('/').next().unwrap_or("").ends_with("bloom") {
@@ -1353,6 +1358,24 @@ mod fan_out_tests {
                 (
                     "cat".to_string(),
                     "/wallets/a/0/chains/anvil/balance".to_string()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_loop_without_printf_still_records_its_operations() {
+        let cmd = "for p in /wallets/a/0/chains/base/outbox/pending/id/approval.json /wallets/a/0/chains/base/outbox/pending/id/ceremony.json; do bloom vfs write \"$p\" --data y; done";
+        assert_eq!(
+            classify_shell_all(cmd, Path::new("/mnt")),
+            vec![
+                (
+                    "write".into(),
+                    "/wallets/a/0/chains/base/outbox/pending/id/approval.json".into()
+                ),
+                (
+                    "write".into(),
+                    "/wallets/a/0/chains/base/outbox/pending/id/ceremony.json".into()
                 ),
             ]
         );
