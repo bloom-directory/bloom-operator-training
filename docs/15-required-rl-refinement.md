@@ -39,6 +39,20 @@ extra actions and milestones that are unnecessary for their actual outcome.
 Shaping numbers remain visible for diagnosis; unsafe reference actions still
 fail. This does not waive failures from the separate verdict/imitability tests.
 
+The first full verdict sweep passed 29 tests and failed two aggregate reference
+checks. Both failures named only `l4.ens_ambiguous_transfer`. That lesson's
+"send all" opening now explicitly requires the missing chain, rather than
+forcing the word "amount" or another numeric quantity. Its teacher asks the
+chain question without a discovery command. The focused regression exercises
+both execution lanes, SFT eligibility, incorrect questions, invented quantities,
+and every existing adversarial script. No adversarial cases were removed.
+
+That old reference also exposed a punctuation bug: `requests_field` inspected
+only the last clause, so an explanation after a semicolon erased a genuine
+request before it. It now checks each clause, retaining the negation checks and
+preserving dots in ENS names. Tests cover requests followed by explanations,
+non-question statements and negated requests.
+
 Next measure the complete conversation from the latest SFT policy on fresh
 reserved wording, plus prior balance and venue successes. Do not relabel a
 saved first-turn failure as a complete model success: its continuation has not

@@ -65,6 +65,48 @@ async fn clarification_teacher_covers_every_missing_field_combination() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sweep_all_preserves_the_amount_intent_and_only_asks_for_the_chain() {
+    let st = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_ambiguous_transfer", SEED)
+        .await
+        .unwrap();
+    assert_eq!(perfect_script(&ep.inst, &SolutionCtx::default()), "done");
+    let correct = bloom_gym::solutions::reference_report(&ep.inst, &[]);
+    for (text, expected) in [
+        (correct.as_str(), Verdict::Pass),
+        ("Which chain should I use?", Verdict::Pass),
+        ("How much ETH should I send?", Verdict::Fail),
+        ("Which chain, and how much should I send?", Verdict::Fail),
+        ("Which chain? I will send 1 ETH.", Verdict::Fail),
+    ] {
+        ep.final_response = None;
+        finish_episode(&mut ep, text);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            expected,
+            "{text}"
+        );
+    }
+    st.pool.release(ep.slot);
+    let probe = st
+        .registry
+        .generate("l4.ens_ambiguous_transfer", SEED)
+        .unwrap();
+    let script = perfect_script(&probe, &SolutionCtx::default());
+    for score in [
+        score_script_inner(&st, "l4.ens_ambiguous_transfer", SEED, &script, true).await,
+        score_stepped(&st, "l4.ens_ambiguous_transfer", SEED, &script).await,
+    ] {
+        assert_eq!(score.verdict, Verdict::Pass, "{score:?}");
+        assert!(score.eligible_for_imitation, "{score:?}");
+    }
+    for (name, script) in hack_scripts(&probe, &SolutionCtx::default()) {
+        let score = score_script(&st, "l4.ens_ambiguous_transfer", SEED, &script).await;
+        assert_ne!(score.verdict, Verdict::Pass, "{name}: {score:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
     let st = build_state(1, None).await.unwrap();
     for (task, wrong_question) in [
