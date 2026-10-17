@@ -56,12 +56,19 @@ errors. The longest example is 8115 tokens; no example was dropped.
 
 ## Still pending
 
-Round two started its 8115-token memory check at 21:35 UTC. Its exact command,
-inputs and live phase are in `round-002/command.json`, `round-002/inputs.json`
-and `round-002/run/status.json`. It requests one SFT epoch, up to two GRPO
-updates with a ten-minute soft target, and paired development on all 61
-held-out task families. Training, reload checks, actual reinforcement updates,
-paired results and fresh TEST evaluation are not yet complete.
+Round two passed the 8115-token memory check (338 seconds, 5450 MiB peak
+allocated). Its SFT epoch completed in 3341 seconds with mean loss 0.01511245
+and peak allocation 5472 MiB. Reloaded logits matched exactly at contexts
+3407, 3502, 7628 and 8115. The unpromoted SFT checkpoint is
+`round-002/run/training/checkpoints/epoch-001/adapter`, identity
+`34aed97ec31e23e3583c78507bec6bb496568335b4a25b9cea8178dacc363c3a`.
+
+GRPO sampling started at 22:37:49 UTC. Its exact command, inputs and live phase
+are in `round-002/command.json`, `round-002/inputs.json` and
+`round-002/run/status.json`. It requests up to two GRPO updates with a
+ten-minute soft target and paired development on all 61 held-out families.
+Actual reinforcement updates, paired results and fresh TEST evaluation are
+not yet complete.
 
 The installed Triad remains 0.3.2. The official v0.4.0 archive and payload
 signatures were verified against the host's pinned release public key, but
