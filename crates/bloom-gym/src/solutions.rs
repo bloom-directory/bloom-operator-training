@@ -464,6 +464,8 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
              approve\n\
              cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              write {ob}/pending/{{pending}}/confirm y\n\
+             ls {ob}/sent\n\
+             cat {ob}/sent/{{sent}}/tx_hash\n\
              done"
         ),
         // Discard an unbroadcast EVM entry locally. The separate cancel route

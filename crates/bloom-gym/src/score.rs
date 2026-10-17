@@ -1431,10 +1431,10 @@ async fn outcome_component(
             // tx_hash resolves on chain to a transaction to this recipient.
             let sent = list_names(machine, &format!("{}/sent", inst.outbox())).await;
             let mut verified = false;
-            for id in &sent {
-                let Some(hash) =
-                    read_string(machine, &format!("{}/sent/{id}/tx_hash", inst.outbox())).await
-                else {
+            let mut observed = false;
+            for id in sent.iter().filter(|id| !pre.sent_ids.contains(id)) {
+                let hash_path = format!("{}/sent/{id}/tx_hash", inst.outbox());
+                let Some(hash) = read_string(machine, &hash_path).await else {
                     continue;
                 };
                 let hash = hash.trim().to_string();
@@ -1442,7 +1442,15 @@ async fn outcome_component(
                     let tx_to = tx.get("to").and_then(|v| v.as_str()).unwrap_or_default();
                     if tx_to.eq_ignore_ascii_case(to) {
                         verified = true;
-                        break;
+                        observed |= results.iter().any(|result| {
+                            result.ok
+                                && matches!(
+                                    result.verb.as_deref(),
+                                    Some("cat" | "grep" | "catblock")
+                                )
+                                && touched(result, &hash_path)
+                                && result.output.contains(&hash)
+                        });
                     }
                 }
             }
@@ -1450,13 +1458,15 @@ async fn outcome_component(
                 notes.push("no sent entry whose tx_hash resolves to the expected recipient".into());
                 return 0.0;
             }
+            if !observed {
+                notes.push("the matching new sent transaction hash was not read".into());
+                return 0.0;
+            }
             // The checks above are the *verifier* reading the chain. They say
             // the transfer happened; they say nothing about whether the model
-            // confirmed its own work. Where a family declares the evidence, the
-            // script has to have read it too — otherwise the reference
-            // demonstrates a closing read that the rubric ignores, and a trace
-            // that simply stops after the confirm scores identically. That gap
-            // is what let a truncated trace pass `l3.stage_confirm_transfer`.
+            // confirmed its own work. Every transfer needs its matching hash
+            // read above; a family may also require other evidence, such as
+            // resolving an ENS recipient before staging.
             if let Some(suffix) = read_evidence(inst) {
                 if !evidence_read(suffix, results) {
                     notes.push(format!(

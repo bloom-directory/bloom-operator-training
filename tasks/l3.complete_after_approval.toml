@@ -18,7 +18,9 @@ level = 3
 family = "transfer"
 weight = 1.0
 max_commands = 12
-expected_commands = 3
+# Discovery, plan, challenge before/after approval, retry, sent listing and hash.
+# The expected first confirm denial is excluded from command accounting.
+expected_commands = 7
 observation_depth = 3
 observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 approval_flow = "resume_after"
