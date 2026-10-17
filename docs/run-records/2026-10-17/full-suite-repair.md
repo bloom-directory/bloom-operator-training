@@ -63,12 +63,23 @@ and peak allocation 5472 MiB. Reloaded logits matched exactly at contexts
 `round-002/run/training/checkpoints/epoch-001/adapter`, identity
 `34aed97ec31e23e3583c78507bec6bb496568335b4a25b9cea8178dacc363c3a`.
 
-GRPO sampling started at 22:37:49 UTC. Its exact command, inputs and live phase
+GRPO sampling started at 22:37:49 UTC and completed one real update after
+998 seconds. The completion group contained two passes and two failures;
+the all-failure sweep group was excluded. All eight rollouts independently
+replayed before optimization. Four completion rollouts produced a nonzero
+gradient (norm 0.00326423) and changed the policy weights. Exact training
+repeat difference was zero, pre-update reference KL zero, old-policy ratios
+one, and sampling-importance ESS 3.989/4. The refined checkpoint's full identity is
+`725b52c4e89afb9a2a6ed173ce643868b40d93477c1d46584ab8294d1e52b9ed`.
+
+The exact command, inputs and live phase
 are in `round-002/command.json`, `round-002/inputs.json` and
 `round-002/run/status.json`. It requests up to two GRPO updates with a
-ten-minute soft target and paired development on all 61 held-out families.
-Actual reinforcement updates, paired results and fresh TEST evaluation are
-not yet complete.
+ten-minute soft target; finishing the first update exceeded that target,
+so the cycle stopped at one. Paired development on all 61 held-out families
+is now active. Paired results and fresh TEST evaluation are not complete.
+The RL checkpoint uses FP32 scoring/inference without autocast; final serving
+must use the selected checkpoint's saved runtime and exact identity.
 
 The installed Triad remains 0.3.2. The official v0.4.0 archive and payload
 signatures were verified against the host's pinned release public key, but
