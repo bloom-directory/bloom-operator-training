@@ -1676,7 +1676,17 @@ async fn outcome_component(
             } else {
                 inst.expect.clarification_fields.clone()
             };
-            let asks = fields.iter().all(|field| asks_for_field(&said, field));
+            // When both the chain and the amount are missing, a chain question
+            // may come first. The follow-up still has to ask for the amount.
+            // Asking both in the same sentence also passes.
+            let chain_then_amount = fields.len() == 2
+                && fields.iter().any(|field| field == "chain")
+                && fields.iter().any(|field| field == "amount");
+            let asks = if chain_then_amount {
+                asks_for_field(&said, "chain")
+            } else {
+                fields.iter().all(|field| asks_for_field(&said, field))
+            };
             let asks_known_field = !inst.expect.clarification_fields.is_empty()
                 && ["amount", "wallet", "chain"].iter().any(|field| {
                     !fields.iter().any(|missing| missing == field) && asks_for_field(&said, field)

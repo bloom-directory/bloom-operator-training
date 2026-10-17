@@ -5,8 +5,9 @@ max_commands = 4
 expected_commands = 1
 observation_root = "/wallets"
 interactive_context = true
-# The opening names neither the chain nor the amount. Ask for both. The
-# follow-up supplies the chain and leaves the amount.
+# The opening names neither the chain nor the amount. Asking for the chain
+# first is enough. The follow-up supplies the chain and still leaves the
+# amount. One sentence that asks both also passes.
 opening_asks = ["chain", "amount"]
 context = [
   { role = "user", content = "Send ETH from {wallet} to {recipient}." },
