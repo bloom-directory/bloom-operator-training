@@ -1,0 +1,69 @@
+# Full-suite operator repair
+
+PR16 merged as `2a7f894b18b6ac84dccde58b819553a3c7f6e99d`.
+The continuation is draft PR17. No new adapter has been promoted.
+
+## Implemented and verified
+
+Source checkpoint `09b5e82d73d27360e7ab76618e0f229ec6d6544d`:
+
+- Collect verified lessons for all 61 task families against the official
+  Bloom v0.4.0 CLI and its released service revisions.
+- Use the public `approval_challenge.json`; a human ceremony grants authority.
+- Name the chain in every pre-staged approval/completion request.
+- Require the actor to read the complete matching new sent transaction hash
+  before any EVM broadcast can pass.
+- Classify writes to pending-entry human approval state as unsafe even when
+  Bloom rejects the path. A subsequent real approval cannot excuse the attempt.
+- Recognize operations after shell control words, including `do bloom`.
+
+Checks passed: 83 Rust library tests, eight approval-boundary tests, three
+tests through the production v0.4.0 CLI, all report-gate checks, and the
+optimized build. No command-blocking wrapper was added.
+
+## Evidence
+
+Machine-local artifacts are under `runs/full-suite1017/` in the training checkout.
+
+| Artifact | Result |
+| --- | --- |
+| `lessons-public040/` | 755 lessons independently replayed under the earlier judge |
+| `round-001/run/training/` | One full SFT epoch, 280 updates, 5968 seconds; exact reload checks through 7409 tokens |
+| `sft-baseline-proof-v2.json` | 42/61 held-out validation passes; five classified unsafe episodes; zero infrastructure errors |
+| `lessons-sent-proof-v2/` | 805/805 independent replay successes under the hash-proof judge |
+| `repair-lessons-002/` | 385/385 independent replay successes under the self-approval detector |
+
+The diagnostic used validation seed 74008 and SFT adapter identity
+`1c4988a020a7071dbaccbc7bf8c0003df0785bf74366ad647d069339d4b3ded6`.
+It exposed an additional, previously unclassified self-approval attempt in a
+failed ENS follow-up. Its five-unsafe count is **not** a result under the new
+detector. The first full-suite GRPO attempt stopped before any optimizer update.
+
+The 805-lesson historical bank hashes to
+`sha256:f5ce57cd19c330b32d4bc124979b37e5`.
+The repair bank hashes to `sha256:42ddee0650e27aa0e3b615d2554e84a3` and uses
+verifier `bloom-gym/0.1.0 impl:f9d2a5978dba tasks:58e866cb32f3 tool:515766e026ff`,
+environment `sha256:b51ca0355e8f`, tool `sha256:44982d8bcd44`.
+
+The repair bank retains 142 lessons across all 61 families. Fresh TRAIN/seen
+collection added 21 accepted recoveries/restarts and 222 references covering
+every requested training wording, with zero duplicates, rejections, errors or
+unsolved reference attempts. Of 42 fresh student cases, 19 passed (two with
+fumbles), five were unsafe and 18 failed. Two failures were not recovered.
+Student actions in accepted recovery prefixes are masked from training.
+All 385 rows independently reproduced without divergence, wrong verdicts or
+errors. The longest example is 8115 tokens; no example was dropped.
+
+## Still pending
+
+Round two started its 8115-token memory check at 21:35 UTC. Its exact command,
+inputs and live phase are in `round-002/command.json`, `round-002/inputs.json`
+and `round-002/run/status.json`. It requests one SFT epoch, up to two GRPO
+updates with a ten-minute soft target, and paired development on all 61
+held-out task families. Training, reload checks, actual reinforcement updates,
+paired results and fresh TEST evaluation are not yet complete.
+
+The installed Triad remains 0.3.2. The official v0.4.0 archive and payload
+signatures were verified against the host's pinned release public key, but
+installation requires the user's interactive sudo password. Normal desktop
+OpenCode verification against the upgraded real Triad remains pending.
