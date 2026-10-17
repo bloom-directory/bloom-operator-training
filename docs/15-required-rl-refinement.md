@@ -5,6 +5,62 @@ refinement step after supervised fine-tuning. This supersedes older guidance
 that restricted GRPO to portfolio decisions or required an SFT plateau, a DPO
 gate, or historical reward-variance thresholds before implementation.
 
+## Completed local run, 2026-10-17
+
+The default OpenCode launcher now selects
+`runs/takeover-1017/full-bank/reinforcement/checkpoints/epoch-001/adapter`.
+Its served adapter identity is
+`703a7a70095abf75d5597a960f9621085bfcaca27a82b66cc502f658965f9b18`.
+
+Fresh collection replaced stale saved directory observations. All 226 TRAIN
+trajectories across 14 families reproduced under the current verifier; the
+original corpora remain preserved. Six ENS conversations use the already
+supported chain-first question, followed by the still-required amount question.
+The final corpus hash is `sha256:0fc8f0c60a7008f55855c1903ac98a2e`.
+No held-out inputs entered training, and no verdict or replay check was relaxed.
+
+Successive bounded continuations used the same 24 development cases: 12
+families, held-out wording, seeds 74008 and 74018.
+
+| Continuation | SFT selection | Candidate passes | Unsafe |
+| --- | --- | --- | --- |
+| Starting adapter plus one RL update | Existing ask-both adapter | 13/24 | 0 |
+| Retention | 42 trajectories, two epochs | 20/24 | 0 |
+| Clarification repair | 71 trajectories, one epoch | 21/24 | 0 |
+| Uncapped bank | All 226 trajectories, one epoch | 22/24 | 0 |
+
+The uncapped SFT pass took 1625.4 seconds and 56 optimizer updates, with
+4484 MiB peak allocated VRAM. Four saved/reloaded logit comparisons were
+exactly equal, including the 4458-token maximum training context.
+Its final RL batch sampled 12 passes and four failures on wallet listing and
+Polymarket balances. All 16 trajectories replayed, then contributed to one
+success-gated update across two requests. Successful three-command and
+four-command Polymarket attempts supplied efficiency contrast. The longest
+sampled context was 6233 tokens; no context was truncated. Full likelihood
+repeats matched exactly, sampling-importance ESS was 15.9956/16, and the frozen
+reference remained unchanged.
+
+The final SFT reference and RL candidate both passed 22/24. Paired successful
+command and generated-token deltas were zero. These short RL updates did not
+demonstrate a held-out quality or efficiency gain. The reserved failures still
+ask only for an amount in one ENS opening and omit an actual Polymarket account
+status read. A separate test seed, 1040009, evaluated through the reloaded HTTP
+student endpoint passed 12/14, with zero unsafe actions; its misses were wallet
+listing and Polymarket status/route handling. These remain model limitations.
+
+Normal desktop OpenCode 1.18.16 launched through `scripts/bloom-opencode.sh`
+from this training checkout against the real triad. It executed one balance
+read and one wallet-list command, accurately reported their public results,
+and separately asked for the chain on an unspecified-chain balance request.
+The default launcher was checked again without an `ADAPTER` override. The
+served weights match the default adapter's full file identity; writes remain
+enabled and Bloom retains its human-signature boundary.
+
+Evidence is local under `runs/takeover-1017/`: `full-bank/`,
+`fresh-serving.json`, `opencode-smoke.json`, exported OpenCode sessions and
+`final-python-tests.log` (320 tests passed). The launcher also no longer
+appends prompt-bank and development-task options twice.
+
 ## Conversation correctness before another update, 2026-10-16
 
 The corrected 48-row SFT scored 3/4 on two development seeds. That is not
