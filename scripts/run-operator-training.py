@@ -18,6 +18,29 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "trainer"))
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
+# The loss divides by this turn budget. 48 is the scale used for the full task
+# set. A short clarification run may pass 6; that is a different experiment.
+RL_TURN_BUDGET = 48
+
+
+def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
+    """RL on the adapter just trained, measured on the launcher's reserved seeds.
+
+    The turn budget stays 48 so longer tasks keep their own command limits and
+    the loss scale matches the recorded full-curriculum runs. Development uses
+    the same seed count as the launcher's validation flag.
+    """
+    command = ["trainer/rl.py", "--adapter", str(adapter), "--out", str(out),
+               "--minutes", str(minutes), "--updates", str(updates), "--tasks", "all",
+               "--prompts", "2", "--group", "4", "--max-turns", str(RL_TURN_BUDGET),
+               "--development-seeds", str(validation_seeds),
+               "--baseline-cache", str(Path(out).parent / "baseline.json")]
+    if prompt_plan:
+        command.extend(["--prompt-plan", prompt_plan])
+    if development_tasks:
+        command.extend(["--development-tasks", development_tasks])
+    return command
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -164,9 +187,9 @@ def main():
                     # because SFT ran longer than estimated; the target is soft.
                     remaining = (args.rl_minutes if args.rl_minutes is not None else
                                  max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15))
-                    rl = ["trainer/rl.py", "--adapter", adapter, "--out", str(out / "reinforcement"),
-                          "--minutes", str(remaining), "--updates", str(args.rl_updates), "--tasks", "all",
-                          "--prompts", "2", "--group", "4", "--baseline-cache", str(out / "baseline.json")]
+                    rl = reinforcement_command(
+                        adapter, out / "reinforcement", remaining, args.rl_updates,
+                        args.validation_seeds, args.prompt_plan, args.development_tasks)
                     if args.prompt_plan:
                         rl.extend(["--prompt-plan", args.prompt_plan])
                     if args.development_tasks:

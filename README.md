@@ -207,8 +207,9 @@ scripts/test-gate-final.sh            # the final gate's judgement, on fixtures
 scripts/gate-final.sh runs/imitation/r2/adapter   # the full sweep and verdict
 ```
 
-`bloom-gym selftest` runs the reference script for every family and asserts it
-scores exactly 1.0. `bloom-gym calibrate` is the full Phase 2 gate.
+`bloom-gym selftest` runs the reference script for every family and asserts a
+passing verdict. A shorter correct episode can score below 1.0 and still pass.
+`bloom-gym calibrate` is the full Phase 2 gate.
 `bloom-gym opencode-contract` prints the pinned OpenCode `bash` contract and
 the verifier
 `bloom-gym tool-schema` prints the legacy internal `bloom_vfs` contract
@@ -235,9 +236,11 @@ systemd-run --user --unit=bloom-operator-training \
 The launcher checks task coverage, seed separation, contract agreement and
 trainable commands, then probes memory before training. It records phase and
 child PID in `status.json`, writes separate stage logs, and saves complete epoch
-snapshots under `training/checkpoints/epoch-NNN`. After training it checks reload
-logits, evaluates all task families on validation seeds and both wordings, and
-tests eight representative workflows through actual OpenCode.
+snapshots under `training/checkpoints/epoch-NNN`. It then runs RL. The paired
+development check uses the reserved wording and the same validation seed count
+as `--validation-seeds`. That check is not an all-family sweep, and it does not
+launch OpenCode. A run is not done until `scripts/bloom-opencode.sh` opens the
+adapter against the real triad.
 
 `--adapter` continues weights with a fresh optimizer. For exact recovery from a
 completed epoch, repeat the original command with `--resume-training` pointing

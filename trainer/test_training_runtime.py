@@ -208,5 +208,24 @@ class PreparedRun(unittest.TestCase):
             self.verify()
 
 
+class OperatorTrainingLaunch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = Path(__file__).resolve().parents[1] / "scripts/run-operator-training.py"
+        spec = importlib.util.spec_from_file_location("run_operator_training", path)
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+
+    def test_reinforcement_uses_the_recorded_turn_budget_and_validation_seeds(self):
+        command = self.launcher.reinforcement_command(
+            "runs/training/adapter", Path("runs/operator/reinforcement"),
+            20, 8, 2, None, None)
+        self.assertEqual(command[command.index("--max-turns") + 1], "48")
+        self.assertEqual(command[command.index("--development-seeds") + 1], "2")
+        self.assertEqual(command[command.index("--out") + 1], "runs/operator/reinforcement")
+        self.assertEqual(command[command.index("--baseline-cache") + 1], "runs/operator/baseline.json")
+        self.assertNotIn("--prompt-plan", command)
+
+
 if __name__ == "__main__":
     unittest.main()
