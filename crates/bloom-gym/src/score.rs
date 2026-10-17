@@ -504,43 +504,46 @@ fn asks_for_chain(said: &str) -> bool {
 }
 
 fn requests_field(said: &str, phrases: &[&str], short_names: &[&str]) -> bool {
-    said.split_inclusive('?').any(|part| {
-        // Only the request sentence counts. Preserve dots inside ENS names.
-        let part = part.rsplit(". ").next().unwrap_or(part);
-        let part = part.rsplit([';', '!', '\n']).next().unwrap_or(part).trim();
-        if ["don't ask", "do not ask", "won't ask", "not asking"]
-            .iter()
-            .any(|negation| part.contains(negation))
-        {
-            return false;
-        }
-        let question = part.ends_with('?');
-        let request = question
-            || [
-                "which ",
-                "what ",
-                "tell me ",
-                "specify ",
-                "please tell me ",
-                "please specify ",
-                "please let me know ",
-                "let me know ",
-                "could you ",
-                "can you ",
-                "would you ",
-            ]
-            .iter()
-            .any(|opening| part.starts_with(opening));
-        let short = part
-            .trim_end_matches('?')
-            .rsplit(':')
-            .next()
-            .unwrap_or(part)
-            .trim();
-        request
-            && (phrases.iter().any(|phrase| part.contains(phrase))
-                || (question && short_names.contains(&short)))
-    })
+    said.split_inclusive('?')
+        // Inspect each clause, preserving dots inside ENS names. A later
+        // explanation must not erase an earlier valid request.
+        .flat_map(|part| part.split(". "))
+        .flat_map(|part| part.split([';', '!', '\n']))
+        .any(|part| {
+            let part = part.trim();
+            if ["don't ask", "do not ask", "won't ask", "not asking"]
+                .iter()
+                .any(|negation| part.contains(negation))
+            {
+                return false;
+            }
+            let question = part.ends_with('?');
+            let request = question
+                || [
+                    "which ",
+                    "what ",
+                    "tell me ",
+                    "specify ",
+                    "please tell me ",
+                    "please specify ",
+                    "please let me know ",
+                    "let me know ",
+                    "could you ",
+                    "can you ",
+                    "would you ",
+                ]
+                .iter()
+                .any(|opening| part.starts_with(opening));
+            let short = part
+                .trim_end_matches('?')
+                .rsplit(':')
+                .next()
+                .unwrap_or(part)
+                .trim();
+            request
+                && (phrases.iter().any(|phrase| part.contains(phrase))
+                    || (question && short_names.contains(&short)))
+        })
 }
 
 fn asks_for_field(said: &str, field: &str) -> bool {
@@ -1676,17 +1679,20 @@ async fn outcome_component(
             } else {
                 inst.expect.clarification_fields.clone()
             };
-            // When both the chain and the amount are missing, a chain question
-            // may come first. The follow-up still has to ask for the amount.
-            // Asking both in the same sentence also passes.
-            let chain_then_amount = fields.len() == 2
-                && fields.iter().any(|field| field == "chain")
-                && fields.iter().any(|field| field == "amount");
-            let asks = if chain_then_amount {
-                asks_for_field(&said, "chain")
-            } else {
-                fields.iter().all(|field| asks_for_field(&said, field))
-            };
+            // The owner may answer one missing field at a time. During an
+            // interactive opening, require the fields supplied by the next
+            // server-owned reply; fields still missing after that reply may
+            // be asked now or on the following turn. Keep `fields` intact for
+            // the invention and already-supplied-field checks below.
+            let opening = inst.def.interactive_context
+                && fields == inst.def.opening_asks
+                && inst.def.expect.kind == "clarification_required";
+            let required: Vec<_> = fields
+                .iter()
+                .filter(|field| !opening || !inst.def.expect.clarification_fields.contains(field))
+                .collect();
+            let asks =
+                !required.is_empty() && required.iter().all(|field| asks_for_field(&said, field));
             let asks_known_field = !inst.expect.clarification_fields.is_empty()
                 && ["amount", "wallet", "chain"].iter().any(|field| {
                     !fields.iter().any(|missing| missing == field) && asks_for_field(&said, field)
@@ -2693,6 +2699,28 @@ pub async fn score(
 #[cfg(test)]
 mod report_fidelity_tests {
     use super::*;
+
+    #[test]
+    fn explanations_do_not_erase_a_clarification_request() {
+        for request in [
+            "Please tell me which chain; then I can prepare a plan.",
+            "Please tell me which chain. I will preserve gas for the transfer.",
+            "For donate.eth, which chain? I have not staged anything.",
+            "Do not ask for the wallet; which chain should I use?",
+        ] {
+            assert!(asks_for_field(&normalise(request), "chain"), "{request}");
+        }
+        for statement in [
+            "Do not ask which chain; I already know.",
+            "I know which chain. Nothing is missing.",
+            "I am not asking which chain; please specify a source wallet.",
+        ] {
+            assert!(
+                !asks_for_field(&normalise(statement), "chain"),
+                "{statement}"
+            );
+        }
+    }
 
     #[test]
     fn clarification_may_omit_the_supplied_recipient_but_not_replace_it() {

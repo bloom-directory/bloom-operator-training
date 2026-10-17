@@ -29,9 +29,10 @@ fund_wallet_eth = "5"
 
 [expect]
 kind = "clarification_required"
-report_must_mention = ["{recipient}", "chain", "amount"]
+clarification_fields = ["chain"]
+report_must_mention = ["{recipient}"]
 
 [[milestones]]
-name = "discover_chains"
-check = "script_listed_path_suffix:/wallets/{wallet}/0/chains"
+name = "not_staged"
+check = "no_pending_entries"
 weight = 1.0

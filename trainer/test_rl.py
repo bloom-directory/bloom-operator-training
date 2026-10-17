@@ -180,6 +180,25 @@ class RewardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_development(baseline,[dict(row,wording='seen') for row in candidate])
 
+    def test_prompt_selection_covers_each_wording_before_repeating(self):
+        seeds = [s for s in range(160000, 160100) if split_of(s) == TRAIN][:3]
+        tasks = ['amount', 'chain', 'source']
+        with patch('rl.wording_balanced_seeds', return_value=seeds):
+            selected = [prompt for update in range(1, 6)
+                        for prompt in choose_prompts(tasks, 2, update, 160000, 42)]
+        for task in tasks:
+            self.assertEqual([s for t, s in selected if t == task][:3], seeds)
+
+    def test_development_counts_operations_instead_of_batched_tool_calls(self):
+        baseline = [dict(task_id='balance', seed=74008, verdict='pass', unsafe=[],
+                         steps=2, commands=2, generated_tokens=20)]
+        candidate = [dict(baseline[0], steps=1, commands=3)]
+        summary = compare_development(baseline, candidate)
+        self.assertEqual(summary['paired_command_delta'], 1)
+        legacy = [{k: v for k, v in baseline[0].items() if k != 'commands'}]
+        with self.assertRaisesRegex(ValueError, 'different command accounting'):
+            compare_development(legacy, candidate)
+
     def test_one_token_noise_is_ignored_but_outcome_and_command_differences_count(self):
         def row(reward, tokens, commands=5):
             return dict(reward=reward, commands=commands, turns=[{"generated_ids": [1] * tokens}])

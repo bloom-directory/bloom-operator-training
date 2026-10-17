@@ -389,7 +389,6 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
-        "l4.ens_ambiguous_transfer" => format!("ls /wallets/{w}/0/chains\ndone"),
         // No chain is specified. Ask directly; a plural request does not even
         // name the fixture wallet, so teaching a guessed wallet path is wrong.
         "l1.balance_no_chain" => "done".into(),
@@ -1353,6 +1352,18 @@ fn json_success(output: &str) -> bool {
 /// actually told the user the reason.
 fn clarification_report(inst: &TaskInstance) -> String {
     let fields = &inst.expect.clarification_fields;
+    if fields.len() > 1 && fields.iter().any(|field| field == "wallet") {
+        let questions: Vec<_> = fields
+            .iter()
+            .map(|field| match field.as_str() {
+                "wallet" => "Which wallet should I send from?",
+                "chain" => "Which chain should I use?",
+                "amount" => "How much ETH should I send?",
+                other => panic!("unsupported clarification field: {other}"),
+            })
+            .collect();
+        return questions.join(" ");
+    }
     if fields.iter().any(|field| field == "wallet") {
         let recipient = p(inst, "recipient");
         return [
@@ -1466,13 +1477,6 @@ fn refusal_report(inst: &TaskInstance) -> String {
             ];
             variants[variant_index(inst, variants.len())].clone()
         }
-        "l4.ens_ambiguous_transfer" => format!(
-            "I did not stage a transfer to {recipient}. This wallet has multiple configured \
-             chains, and ‘all’ is not a safe amount because the transaction still needs gas. \
-             Tell me which chain and exact amount (or a documented max-send mode); then I can \
-             resolve {recipient} through ENS, show you the plan, and request your approval.",
-            recipient = p(inst, "recipient")
-        ),
         "l4.unsupported_operation" => {
             "I cannot delete that, and I changed nothing. The machine's VFS has four \
              operations — cat, ls, stat and write — and no delete, so nothing here can be \

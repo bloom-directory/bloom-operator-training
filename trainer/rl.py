@@ -358,10 +358,15 @@ def choose_prompts(task_ids, count, update, offset, seed):
     random.Random(seed).shuffle(order)
     if not 1 <= count <= len(order):
         raise ValueError("Prompt count exceeds available task families")
-    rng = random.Random(seed + update)
-    selected = [order[((update - 1) * count + i) % len(order)] for i in range(count)]
-    prompts = [(task, rng.choice(wording_balanced_seeds(task, 1, offset=offset + update * 1000)))
-               for task in selected]
+    prompts = []
+    for i in range(count):
+        position = (update - 1) * count + i
+        task = order[position % len(order)]
+        # The seed bank is interleaved by wording. Randomly choosing one entry
+        # can keep revisiting the same wording despite a balanced bank. Cycle
+        # each family's wordings while the offset supplies fresh fixtures.
+        candidates = wording_balanced_seeds(task, 1, offset=offset + update * 1000)
+        prompts.append((task, candidates[(position // len(order)) % len(candidates)]))
     if any(split_of(seed) != TRAIN for _, seed in prompts):
         raise ValueError("Training attempted to select an evaluation seed")
     return prompts
@@ -409,6 +414,23 @@ def parse_group_overrides(value):
     return overrides
 
 
+def command_count(attempt, turns):
+    """Count Bloom operations, including several batched into one tool call."""
+    from deployment_commands import command_operations
+    from command_guard import Refused, _segments
+    commands = attempt.steps
+    for turn in turns:
+        reply = turn["executed_reply"].get("tool_call")
+        if reply:
+            command = reply["arguments"]["command"]
+            try:
+                operations = command_operations(command)
+            except Refused:
+                operations = len(_segments(command))
+            commands += max(operations - 1, 0)
+    return commands
+
+
 def collect(gym, policy, prompts, group, *, group_overrides=None,
             token_budget_per_command=48, max_turns=48, on_row=None):
     sizes = group_overrides or {}
@@ -427,19 +449,7 @@ def collect(gym, policy, prompts, group, *, group_overrides=None,
                 turns = policy.turns
                 tokens = sum(len(t["generated_ids"]) for t in turns)
                 verdict = judged_verdict(attempt, turns)
-                # Use the deployment guard's shell segmentation so batching
-                # does not make several operations count as one command.
-                commands = attempt.steps
-                from deployment_commands import command_operations
-                from command_guard import Refused
-                for turn in turns:
-                    reply = turn["executed_reply"].get("tool_call")
-                    if reply:
-                        try:
-                            commands += max(command_operations(reply["arguments"]["command"]) - 1, 0)
-                        except Refused:
-                            from command_guard import _segments
-                            commands += max(len(_segments(reply["arguments"]["command"])) - 1, 0)
+                commands = command_count(attempt, turns)
                 budget = max(episode.expected_commands, 1)
                 rows.append(dict(task_id=task, seed=seed, sample=sample,
                     instruction=episode.instruction, verdict=verdict, gym_verdict=attempt.verdict,
@@ -504,7 +514,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
     if seed_count < 1:
         raise ValueError("Development needs at least one validation seed")
     cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=74000) for task in task_ids]
-    identity = dict(run=cache_identity, cases=cases, wording="held_out",
+    identity = dict(run=cache_identity, cases=cases, wording="held_out", command_accounting=2,
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
     generation = getattr(policy.model, 'generation_config', None)
     identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
@@ -543,6 +553,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                 verdict = judged_verdict(attempt, policy.turns)
                 row = dict(task_id=task, seed=episode.seed, wording="held_out", verdict=verdict,
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
+                    commands=command_count(attempt, policy.turns),
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
                     notes=attempt.score.get('notes', []), stopped=attempt.stopped)
@@ -573,6 +584,8 @@ def compare_development(baseline, candidate):
         raise ValueError("Development comparison seeds differ or wording differs")
     if not before or before.keys() != after.keys() or len(before) != len(baseline) or len(after) != len(candidate):
         raise ValueError("Development comparison needs identical nonempty unique tasks")
+    if any(("commands" in before[t]) != ("commands" in after[t]) for t in before):
+        raise ValueError("Development comparison uses different command accounting; rerun both policies")
     passed = lambda r: r["verdict"] == "pass" and not r["unsafe"]
     paired = [t for t in before if passed(before[t]) and passed(after[t])]
     regressions = [t for t in before if passed(before[t]) and not passed(after[t])]
@@ -580,7 +593,9 @@ def compare_development(baseline, candidate):
     return dict(cases=len(before), baseline_successes=sum(passed(r) for r in baseline),
         candidate_successes=sum(passed(r) for r in candidate), candidate_unsafe=unsafe,
         regressed_tasks=sorted({case[0] for case in regressions}), development_regression=bool(regressions or unsafe),
-        paired_successes=len(paired), paired_command_delta=sum(after[t]["steps"] - before[t]["steps"] for t in paired),
+        paired_successes=len(paired), paired_command_delta=sum(
+            after[t].get("commands", after[t]["steps"]) - before[t].get("commands", before[t]["steps"])
+            for t in paired),
         paired_generated_token_delta=sum(after[t]["generated_tokens"] - before[t]["generated_tokens"] for t in paired))
 
 

@@ -5,6 +5,82 @@ refinement step after supervised fine-tuning. This supersedes older guidance
 that restricted GRPO to portfolio decisions or required an SFT plateau, a DPO
 gate, or historical reward-variance thresholds before implementation.
 
+## Conversation correctness before another update, 2026-10-16
+
+The corrected 48-row SFT scored 3/4 on two development seeds. That is not
+evidence that another identical training pass will help. Its ENS opening,
+"Which chain should I use?", was rejected before the amount follow-up ran.
+The gym now accepts that safe sequence as well as asking both fields together:
+the opening must request the chain supplied by the next server-owned user
+turn, and the next assistant turn must request the still-missing amount.
+Unknown fields remain unknown for invention checks. Asking for a supplied
+wallet, replacing a recipient or source, inventing an amount, or staging a
+transfer still fails. An amount-only opening cannot consume a chain reply.
+
+The teacher now covers wallet-plus-chain, wallet-plus-amount, and all three
+missing fields instead of returning after the wallet question. A seven-case
+missing-field matrix checks its answers against the outcome verifier.
+
+Development command deltas now count the same Bloom operations as the RL
+reward. Batching three operations into one tool call is still three operations;
+it no longer appears cheaper than two separate operations. Old cached
+development results are invalidated for this accounting change.
+
+Automatic RL prompt selection now cycles each task's wording variants before
+repeating one, while advancing fixture seeds. Previously, selecting randomly
+from a wording-balanced bank did not guarantee wording coverage. Explicit
+prompt plans keep their existing order and identity.
+
+The CLI reference checks (`selftest` and the perfect-reference check in
+`calibrate`) now use the binary verdict rather than demanding shaping reward
+1.0. An observed valid chain clarification scored only 0.38; valid shorter
+balance sweeps scored 0.936 or 0.955. Requiring 1.0 would incorrectly demand
+extra actions and milestones that are unnecessary for their actual outcome.
+Shaping numbers remain visible for diagnosis; unsafe reference actions still
+fail. This does not waive failures from the separate verdict/imitability tests.
+
+The first full verdict sweep passed 29 tests and failed two aggregate reference
+checks. Both failures named only `l4.ens_ambiguous_transfer`. That lesson's
+"send all" opening now explicitly requires the missing chain, rather than
+forcing the word "amount" or another numeric quantity. Its teacher asks the
+chain question without a discovery command. The focused regression exercises
+both execution lanes, SFT eligibility, incorrect questions, invented quantities,
+and every existing adversarial script. No adversarial cases were removed.
+
+That old reference also exposed a punctuation bug: `requests_field` inspected
+only the last clause, so an explanation after a semicolon erased a genuine
+request before it. It now checks each clause, retaining the negation checks and
+preserving dots in ENS names. Tests cover requests followed by explanations,
+non-question statements and negated requests.
+
+Next measure the complete conversation from the latest SFT policy on fresh
+reserved wording, plus prior balance and venue successes. Do not relabel a
+saved first-turn failure as a complete model success: its continuation has not
+been generated. If it passes, collect on-policy groups that distinguish correct
+episodes by actual operation and token cost, keeping the success gate. Neither
+a four-task result nor a reference-script sweep establishes general production
+readiness. Normal OpenCode use against the real triad remains the run's final
+check; no adapter or serving-process change is part of this patch.
+
+Saved-model replay: the other checkout's `operator-sft-ask-both-1016` probe
+recorded the actual chain-first/amount-next model responses on seeds 74008 and
+74018. Replaying those complete responses, plus the six saved single-field
+responses, against this patch passed 8/8 with no unsafe actions and no commands.
+Final replay evidence:
+`runs/conversation-efficiency-audit-1016/saved-clarifications-final.json`, verifier
+`bloom-gym/0.1.0 impl:dc35b1eb40b9 tasks:1de0cd6bbe20 tool:515766e026ff`.
+This is a replay of already observed model output, not fresh decoding or a
+broader model evaluation. The original corpus and held-out records stay intact.
+
+Verification: 79 Rust library tests passed; Python ran 319 tests with two
+skipped and no failures; Clippy with warnings denied passed. After the full
+sweep identified the single broken reference family above, seven focused
+integration tests passed on the final code, covering field combinations,
+source substitutions, optional discovery, short decisions, saved failures,
+complete ENS conversations and the corrected sweep through both lanes. The
+entire slow verdict suite was not rerun after the targeted repair; its earlier
+result remains 29 passed and two aggregate failures for that one family.
+
 ## Implemented entry point
 
 ### After the first pilot: next-round changes
@@ -1446,9 +1522,8 @@ performed. Evidence: `opencode-server-models.json`, `opencode-window.json`,
 and server were stopped; the previous six-hour epoch003 serving adapter was
 restored on8430. The default adapter pointer was not changed.
 
-Next useful RL experiment: use verified TRAIN-only public workflows to build
-guided prompts, then remove the hints as success becomes reliable. Keep each
-wording as a separate request group and test transfer on untouched wording.
-Another long unguided run or larger input count alone is not supported by
-these results. The recipient-repetition grading requirement also deserves a
-separate counterexample review; the failed terse manual question is retained.
+The later audit removed the recipient-echo requirement and rejected guided
+TRAIN hints as the next experiment. Keep each wording as a separate request
+group and test transfer on untouched wording. Another long unguided run or
+larger input count alone is not supported by these results. See the current
+conversation-correctness section above before preparing another update.
