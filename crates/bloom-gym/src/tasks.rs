@@ -1153,6 +1153,32 @@ mod tests {
     }
 
     #[test]
+    fn prestaged_execution_requests_always_supply_the_chain() {
+        let registry = TaskRegistry::load().unwrap();
+        for id in ["l2.confirm_prestaged", "l3.complete_after_approval"] {
+            let definition = registry.get(id).unwrap();
+            for template in definition
+                .instructions
+                .iter()
+                .chain(&definition.eval_instructions)
+            {
+                assert!(template.contains("{chain}"), "{id}: {template}");
+            }
+            for seed in 0..100 {
+                for wording in [Wording::Seen, Wording::HeldOut] {
+                    let instance = registry.generate_with_wording(id, seed, wording).unwrap();
+                    assert!(
+                        instance.instruction.contains(&instance.chain),
+                        "{id}: {}",
+                        instance.instruction
+                    );
+                    assert!(!instance.instruction.contains('{'));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_task_definition_loads_and_is_normalised() {
         let reg = TaskRegistry::load().expect("task registry loads");
         assert_eq!(reg.all().len(), TASK_FILES.len());
