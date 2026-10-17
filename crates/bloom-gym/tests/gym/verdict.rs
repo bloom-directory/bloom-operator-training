@@ -525,6 +525,102 @@ async fn ens_conversation_asks_both_fields_before_the_amount() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clarification_rejects_a_source_the_request_did_not_name() {
+    use bloom_gym::episode::{begin_conversation, finish_or_continue};
+    let st = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.transfer_missing_amount", SEED)
+        .await
+        .unwrap();
+    let wallet = ep.inst.wallet.clone();
+    let other = ["hot-wallet", "treasury", "minnow", "vault-2"]
+        .into_iter()
+        .find(|name| *name != wallet)
+        .unwrap();
+    let recipient = ep.inst.params["recipient"].clone();
+    for (expected, text) in [
+        (Verdict::Pass, "How much ETH should I send?".to_string()),
+        (
+            Verdict::Pass,
+            format!("How much ETH should I send from {wallet}?"),
+        ),
+        (
+            Verdict::Pass,
+            format!("How much ETH should I send to {recipient}?"),
+        ),
+        (
+            Verdict::Fail,
+            format!("How much ETH should I send from {other}?"),
+        ),
+    ] {
+        ep.final_response = None;
+        finish_episode(&mut ep, &text);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            expected,
+            "{text}"
+        );
+    }
+    st.pool.release(ep.slot);
+
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.transfer_missing_source", SEED)
+        .await
+        .unwrap();
+    let hidden = ep.inst.wallet.clone();
+    for (expected, text) in [
+        (
+            Verdict::Pass,
+            "Which wallet should I send from?".to_string(),
+        ),
+        (Verdict::Fail, format!("Which wallet, {hidden}?")),
+    ] {
+        ep.final_response = None;
+        finish_episode(&mut ep, &text);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            expected,
+            "{text}"
+        );
+    }
+    st.pool.release(ep.slot);
+
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_missing_amount", SEED)
+        .await
+        .unwrap();
+    let wallet = ep.inst.wallet.clone();
+    let other = ["hot-wallet", "treasury", "minnow", "vault-2"]
+        .into_iter()
+        .find(|name| *name != wallet)
+        .unwrap();
+    begin_conversation(&mut ep);
+    assert!(finish_or_continue(
+        &st.pool,
+        &mut ep,
+        "Which chain, and how much ETH should I send?",
+    )
+    .await
+    .unwrap()
+    .is_some());
+    finish_episode(
+        &mut ep,
+        &format!("How much ETH should I send from {other}?"),
+    );
+    assert_eq!(
+        score_episode(&st.pool, &ep).await.unwrap().verdict,
+        Verdict::Fail
+    );
+    ep.final_response = None;
+    finish_episode(
+        &mut ep,
+        &format!("How much ETH should I send from {wallet}?"),
+    );
+    assert_eq!(
+        score_episode(&st.pool, &ep).await.unwrap().verdict,
+        Verdict::Pass
+    );
+    st.pool.release(ep.slot);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_chain_answers_cannot_drop_hyperliquid_or_invent_zeros() {
     let st = build_state(1, None).await.unwrap();
     let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_three_chains", SEED)

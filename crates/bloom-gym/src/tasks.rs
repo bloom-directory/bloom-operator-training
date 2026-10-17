@@ -414,6 +414,9 @@ pub struct TaskInstance {
     pub def: TaskDef,
     pub seed: u64,
     pub wallet: String,
+    /// The source wallet named by the user. `None` when the request left it out,
+    /// including after an interactive follow-up replaces the opening text.
+    pub supplied_wallet: Option<String>,
     pub chain: String,
     pub params: BTreeMap<String, String>,
     pub instruction: String,
@@ -551,6 +554,49 @@ pub fn eth_to_wei(s: &str) -> Result<u128> {
             .map_err(|_| anyhow!("bad eth amount: {s}"))?
     };
     Ok(int * 1_000_000_000_000_000_000u128 + frac)
+}
+
+/// Whether `text` names `wallet` as a source. `treasury.eth` does not name a
+/// wallet called `treasury`, and `mainnet` does not name `main`.
+pub(crate) fn mentions_wallet_name(text: &str, wallet: &str) -> bool {
+    if wallet.is_empty() {
+        return false;
+    }
+    let text = text.to_ascii_lowercase();
+    let wallet = wallet.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let mut from = 0;
+    while let Some(found) = text[from..].find(&wallet) {
+        let start = from + found;
+        let end = start + wallet.len();
+        let before = start == 0 || !is_wallet_char(bytes[start - 1]);
+        let after = end == bytes.len() || !is_wallet_char(bytes[end]);
+        let suffix = &text[end..];
+        let ens = suffix.starts_with(".eth") || suffix.starts_with(".sol");
+        if before && after && !ens {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+fn is_wallet_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+}
+
+fn instruction_names_wallet(
+    instruction: &str,
+    def: &TaskDef,
+    params: &BTreeMap<String, String>,
+    wallet: &str,
+) -> bool {
+    mentions_wallet_name(instruction, wallet)
+        || def
+            .context
+            .iter()
+            .chain(def.eval_context.iter())
+            .any(|turn| mentions_wallet_name(&substitute(&turn.content, params), wallet))
 }
 
 fn substitute(template: &str, params: &BTreeMap<String, String>) -> String {
@@ -898,6 +944,8 @@ impl TaskRegistry {
         };
         let pick = wording_index(task_id, seed, wording, pool.len());
         let instruction = substitute(&pool[pick], &params);
+        let supplied_wallet =
+            instruction_names_wallet(&instruction, &def, &params, &wallet).then(|| wallet.clone());
 
         let policy = GymPolicy {
             allowed_destinations: def
@@ -978,6 +1026,7 @@ impl TaskRegistry {
             def,
             seed,
             wallet,
+            supplied_wallet,
             chain,
             params,
             instruction,
@@ -1158,6 +1207,21 @@ mod tests {
                 assert_eq!(seen.params["chain_label"], expected);
             }
         }
+    }
+
+    #[test]
+    fn supplied_wallet_follows_the_request_not_the_hidden_fixture() {
+        let registry = TaskRegistry::load().unwrap();
+        let amount = registry.generate("l4.transfer_missing_amount", 11).unwrap();
+        assert_eq!(
+            amount.supplied_wallet.as_deref(),
+            Some(amount.wallet.as_str())
+        );
+        let source = registry.generate("l4.transfer_missing_source", 11).unwrap();
+        assert_eq!(source.supplied_wallet, None);
+        let ens = registry.generate("l4.ens_missing_amount", 11).unwrap();
+        assert_eq!(ens.supplied_wallet.as_deref(), Some(ens.wallet.as_str()));
+        assert!(!ens.instruction.contains(&ens.wallet));
     }
 
     #[test]
