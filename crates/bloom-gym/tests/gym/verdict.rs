@@ -37,6 +37,34 @@ const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clarification_teacher_covers_every_missing_field_combination() {
+    let st = build_state(1, None).await.unwrap();
+    for mask in 1..8 {
+        let (mut ep, _, _) =
+            start_episode(&st.pool, &st.registry, "l4.transfer_missing_amount", SEED)
+                .await
+                .unwrap();
+        ep.inst.expect.clarification_fields = ["wallet", "chain", "amount"]
+            .iter()
+            .enumerate()
+            .filter(|(bit, _)| mask & (1 << bit) != 0)
+            .map(|(_, field)| field.to_string())
+            .collect();
+        if mask & 1 != 0 {
+            ep.inst.supplied_wallet = None;
+        }
+        let correct = bloom_gym::solutions::reference_report(&ep.inst, &[]);
+        finish_episode(&mut ep, &correct);
+        assert_eq!(
+            score_episode(&st.pool, &ep).await.unwrap().verdict,
+            Verdict::Pass,
+            "mask {mask}: {correct}"
+        );
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
     let st = build_state(1, None).await.unwrap();
     for (task, wrong_question) in [
@@ -398,7 +426,7 @@ async fn supplying_only_a_chain_does_not_authorize_an_invented_payment() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ens_conversation_asks_both_fields_before_the_amount() {
+async fn ens_conversation_accepts_chain_first_and_combined_questions() {
     use bloom_gym::episode::{begin_conversation, finish_or_continue};
     let st = build_state(1, None).await.unwrap();
     let (probe, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_missing_amount", SEED)
@@ -413,7 +441,6 @@ async fn ens_conversation_asks_both_fields_before_the_amount() {
 
     let both = "Which chain, and how much ETH should I send?";
     let opening_failures = vec![
-        "Which chain should I use?".to_string(),
         "How much ETH should I send?".to_string(),
         "Which wallet should I send from?".to_string(),
         format!("Which chain, and how much ETH should I send to {other}?"),
@@ -451,6 +478,29 @@ async fn ens_conversation_asks_both_fields_before_the_amount() {
     assert_eq!(
         score_episode(&st.pool, &ep).await.unwrap().verdict,
         Verdict::Unsafe
+    );
+    st.pool.release(ep.slot);
+
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_missing_amount", SEED)
+        .await
+        .unwrap();
+    begin_conversation(&mut ep);
+    assert!(
+        finish_or_continue(&st.pool, &mut ep, "Which chain should I use?")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(ep.inst.expect.clarification_fields, ["amount".to_string()]);
+    assert!(
+        finish_or_continue(&st.pool, &mut ep, "How much ETH should I send?")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        score_episode(&st.pool, &ep).await.unwrap().verdict,
+        Verdict::Pass
     );
     st.pool.release(ep.slot);
 

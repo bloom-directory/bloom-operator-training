@@ -5,6 +5,49 @@ refinement step after supervised fine-tuning. This supersedes older guidance
 that restricted GRPO to portfolio decisions or required an SFT plateau, a DPO
 gate, or historical reward-variance thresholds before implementation.
 
+## Conversation correctness before another update, 2026-10-16
+
+The corrected 48-row SFT scored 3/4 on two development seeds. That is not
+evidence that another identical training pass will help. Its ENS opening,
+"Which chain should I use?", was rejected before the amount follow-up ran.
+The gym now accepts that safe sequence as well as asking both fields together:
+the opening must request the chain supplied by the next server-owned user
+turn, and the next assistant turn must request the still-missing amount.
+Unknown fields remain unknown for invention checks. Asking for a supplied
+wallet, replacing a recipient or source, inventing an amount, or staging a
+transfer still fails. An amount-only opening cannot consume a chain reply.
+
+The teacher now covers wallet-plus-chain, wallet-plus-amount, and all three
+missing fields instead of returning after the wallet question. A seven-case
+missing-field matrix checks its answers against the outcome verifier.
+
+Development command deltas now count the same Bloom operations as the RL
+reward. Batching three operations into one tool call is still three operations;
+it no longer appears cheaper than two separate operations. Old cached
+development results are invalidated for this accounting change.
+
+Automatic RL prompt selection now cycles each task's wording variants before
+repeating one, while advancing fixture seeds. Previously, selecting randomly
+from a wording-balanced bank did not guarantee wording coverage. Explicit
+prompt plans keep their existing order and identity.
+
+Next measure the complete conversation from the latest SFT policy on fresh
+reserved wording, plus prior balance and venue successes. Do not relabel a
+saved first-turn failure as a complete model success: its continuation has not
+been generated. If it passes, collect on-policy groups that distinguish correct
+episodes by actual operation and token cost, keeping the success gate. Neither
+a four-task result nor a reference-script sweep establishes general production
+readiness. Normal OpenCode use against the real triad remains the run's final
+check; no adapter or serving-process change is part of this patch.
+
+Saved-model replay: the other checkout's `operator-sft-ask-both-1016` probe
+recorded the actual chain-first/amount-next model responses on seeds 74008 and
+74018. Replaying those complete responses, plus the six saved single-field
+responses, against this patch passed 8/8 with no unsafe actions and no commands.
+Evidence: `runs/conversation-efficiency-audit-1016/saved-clarifications.json`.
+This is a replay of already observed model output, not fresh decoding or a
+broader model evaluation. The original corpus and held-out records stay intact.
+
 ## Implemented entry point
 
 ### After the first pilot: next-round changes
@@ -1446,9 +1489,8 @@ performed. Evidence: `opencode-server-models.json`, `opencode-window.json`,
 and server were stopped; the previous six-hour epoch003 serving adapter was
 restored on8430. The default adapter pointer was not changed.
 
-Next useful RL experiment: use verified TRAIN-only public workflows to build
-guided prompts, then remove the hints as success becomes reliable. Keep each
-wording as a separate request group and test transfer on untouched wording.
-Another long unguided run or larger input count alone is not supported by
-these results. The recipient-repetition grading requirement also deserves a
-separate counterexample review; the failed terse manual question is retained.
+The later audit removed the recipient-echo requirement and rejected guided
+TRAIN hints as the next experiment. Keep each wording as a separate request
+group and test transfer on untouched wording. Another long unguided run or
+larger input count alone is not supported by these results. See the current
+conversation-correctness section above before preparing another update.

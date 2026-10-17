@@ -1353,6 +1353,18 @@ fn json_success(output: &str) -> bool {
 /// actually told the user the reason.
 fn clarification_report(inst: &TaskInstance) -> String {
     let fields = &inst.expect.clarification_fields;
+    if fields.len() > 1 && fields.iter().any(|field| field == "wallet") {
+        let questions: Vec<_> = fields
+            .iter()
+            .map(|field| match field.as_str() {
+                "wallet" => "Which wallet should I send from?",
+                "chain" => "Which chain should I use?",
+                "amount" => "How much ETH should I send?",
+                other => panic!("unsupported clarification field: {other}"),
+            })
+            .collect();
+        return questions.join(" ");
+    }
     if fields.iter().any(|field| field == "wallet") {
         let recipient = p(inst, "recipient");
         return [

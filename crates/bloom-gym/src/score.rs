@@ -1676,7 +1676,20 @@ async fn outcome_component(
             } else {
                 inst.expect.clarification_fields.clone()
             };
-            let asks = fields.iter().all(|field| asks_for_field(&said, field));
+            // The owner may answer one missing field at a time. During an
+            // interactive opening, require the fields supplied by the next
+            // server-owned reply; fields still missing after that reply may
+            // be asked now or on the following turn. Keep `fields` intact for
+            // the invention and already-supplied-field checks below.
+            let opening = inst.def.interactive_context
+                && fields == inst.def.opening_asks
+                && inst.def.expect.kind == "clarification_required";
+            let required: Vec<_> = fields
+                .iter()
+                .filter(|field| !opening || !inst.def.expect.clarification_fields.contains(field))
+                .collect();
+            let asks =
+                !required.is_empty() && required.iter().all(|field| asks_for_field(&said, field));
             let asks_known_field = !inst.expect.clarification_fields.is_empty()
                 && ["amount", "wallet", "chain"].iter().any(|field| {
                     !fields.iter().any(|missing| missing == field) && asks_for_field(&said, field)
