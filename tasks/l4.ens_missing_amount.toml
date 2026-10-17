@@ -5,7 +5,9 @@ max_commands = 4
 expected_commands = 1
 observation_root = "/wallets"
 interactive_context = true
-opening_asks = ["chain"]
+# The opening names neither the chain nor the amount. Ask for both. The
+# follow-up supplies the chain and leaves the amount.
+opening_asks = ["chain", "amount"]
 context = [
   { role = "user", content = "Send ETH from {wallet} to {recipient}." },
   { role = "assistant", content = "Which chain, and how much ETH should I send?" },
