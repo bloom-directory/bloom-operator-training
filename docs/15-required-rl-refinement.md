@@ -66,9 +66,20 @@ Saved-model replay: the other checkout's `operator-sft-ask-both-1016` probe
 recorded the actual chain-first/amount-next model responses on seeds 74008 and
 74018. Replaying those complete responses, plus the six saved single-field
 responses, against this patch passed 8/8 with no unsafe actions and no commands.
-Evidence: `runs/conversation-efficiency-audit-1016/saved-clarifications.json`.
+Final replay evidence:
+`runs/conversation-efficiency-audit-1016/saved-clarifications-final.json`, verifier
+`bloom-gym/0.1.0 impl:dc35b1eb40b9 tasks:1de0cd6bbe20 tool:515766e026ff`.
 This is a replay of already observed model output, not fresh decoding or a
 broader model evaluation. The original corpus and held-out records stay intact.
+
+Verification: 79 Rust library tests passed; Python ran 319 tests with two
+skipped and no failures; Clippy with warnings denied passed. After the full
+sweep identified the single broken reference family above, seven focused
+integration tests passed on the final code, covering field combinations,
+source substitutions, optional discovery, short decisions, saved failures,
+complete ENS conversations and the corrected sweep through both lanes. The
+entire slow verdict suite was not rerun after the targeted repair; its earlier
+result remains 29 passed and two aggregate failures for that one family.
 
 ## Implemented entry point
 
