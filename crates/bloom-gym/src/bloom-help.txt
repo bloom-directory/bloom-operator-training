@@ -3,6 +3,7 @@ Bloom mounts an agentic EVM and Solana wallet as a directory for agents. EXPERIM
 Usage: bloom [OPTIONS] [COMMAND]
 
 Commands:
+  deploy       Deploy EVM contracts through Foundry or Hardhat using a Bloom wallet
   status       Show daemon status (chains configured, version, uptime)
   audit        Inspect or explicitly reconcile the Machine-owned audit journal
   vfs          VFS path operations (no NFS mount required)

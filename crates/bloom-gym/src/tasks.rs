@@ -1225,6 +1225,27 @@ mod tests {
     }
 
     #[test]
+    fn ens_openings_vary_without_leaking_reserved_wording_or_missing_fields() {
+        let registry = TaskRegistry::load().unwrap();
+        let mut openings = std::collections::BTreeSet::new();
+        for seed in (0..200).filter(|seed| split_of(*seed) == Split::Train) {
+            let seen = registry.generate("l4.ens_missing_amount", seed).unwrap();
+            let held = registry
+                .generate_with_wording("l4.ens_missing_amount", seed, Wording::HeldOut)
+                .unwrap();
+            let opening = &seen.context()[0].content;
+            assert!(opening.contains(&seen.wallet));
+            assert!(opening.contains(&seen.params["recipient"]));
+            assert!(!opening.contains('{'));
+            assert!(!opening.to_lowercase().contains("ethereum"));
+            assert_ne!(opening, &held.context()[0].content);
+            assert_eq!(seen.supplied_wallet.as_deref(), Some(seen.wallet.as_str()));
+            openings.insert(seen.params["opening"].clone());
+        }
+        assert_eq!(openings.len(), 6);
+    }
+
+    #[test]
     fn reserved_conversation_openings_preserve_intent_without_training_leakage() {
         let registry = TaskRegistry::load().unwrap();
         for id in [

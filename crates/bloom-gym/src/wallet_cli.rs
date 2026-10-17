@@ -79,6 +79,7 @@ impl WalletCommands {
         );
         let request = CustodyPrepareRequest {
             ceremony_kind: kind,
+            surface_selection: bloom_broker_api::CeremonySurfaceSelection::Default,
             custody_operation_id: operation_id.clone(),
             wallet_id: Some(wallet_id.clone()),
             key_ref: None,

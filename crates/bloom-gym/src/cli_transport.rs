@@ -51,10 +51,12 @@ impl MachineCommandService for Commands {
                 MachineCommand::WalletCustody {
                     name,
                     kind: MachineCustodyKind::New,
+                    local: _, // This offline fixture has only a local ceremony surface.
                 } => vec!["new".into(), name],
                 MachineCommand::WalletCustody {
                     name,
                     kind: MachineCustodyKind::Import,
+                    local: _,
                 } => vec!["import".into(), name],
                 _ => {
                     return Err(MachineError::new(
