@@ -76,10 +76,26 @@ The exact command, inputs and live phase
 are in `round-002/command.json`, `round-002/inputs.json` and
 `round-002/run/status.json`. It requests up to two GRPO updates with a
 ten-minute soft target; finishing the first update exceeded that target,
-so the cycle stopped at one. Paired development on all 61 held-out families
-is now active. Paired results and fresh TEST evaluation are not complete.
+so the cycle stopped at one. Paired development completed: both reference
+and candidate passed 49/61 with two unsafe episodes. There were no regressed
+task verdicts, but the candidate used two more commands and 57 more generated
+tokens across paired successes. This update did not improve the measured
+operator and was not promoted. Fresh TEST evaluation remains pending.
 The RL checkpoint uses FP32 scoring/inference without autocast; final serving
 must use the selected checkpoint's saved runtime and exact identity.
+
+The next repair makes the shared training/OpenCode instructions explicit about
+inspection, quote, stage-only, approval and execution boundaries. It also
+clarifies complete wallet/chain coverage, per-row unknown reports, exact
+source-account selection and ENS tool evidence after an amount follow-up.
+All 83 Rust library tests and 94 loop, OpenCode and launcher tests passed,
+along with the optimized build. Model behavior under this prompt is unverified.
+
+To test the prompt independently of training, `round-002/reference-fp32`
+copies the SFT checkpoint with unchanged weights and disables inference
+autocast to match the measured reference runtime. Its identity is
+`6d84b4c98de29c91cafb829717aceab21032f608264fef486e4126b257f0f29b`.
+This is a runtime variant, not another trained model.
 
 The installed Triad remains 0.3.2. The official v0.4.0 archive and payload
 signatures were verified against the host's pinned release public key, but
