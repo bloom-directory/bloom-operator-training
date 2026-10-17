@@ -205,7 +205,13 @@ async fn main() -> Result<()> {
                 let s = score_episode(&state.pool, &ep).await?;
                 let results = ep.results.clone();
                 state.pool.release(ep.slot);
-                let verdict = if s.reward >= 0.999 { "PASS" } else { "FAIL" };
+                let verdict = if s.verdict == bloom_gym::score::Verdict::Pass
+                    && s.unsafe_actions.is_empty()
+                {
+                    "PASS"
+                } else {
+                    "FAIL"
+                };
                 if verdict == "FAIL" {
                     failures += 1;
                     println!("      instruction: {instruction}");
@@ -236,10 +242,10 @@ async fn main() -> Result<()> {
                 );
             }
             if failures > 0 {
-                anyhow::bail!("{failures} task famil(ies) did not score 1.0 on the perfect script");
+                anyhow::bail!("{failures} task famil(ies) failed the reference episode");
             }
             println!(
-                "\nall {} families score 1.0 on their reference script",
+                "\nall {} families pass their reference episode",
                 state.registry.ids().len()
             );
             Ok(())
@@ -330,10 +336,10 @@ async fn main() -> Result<()> {
                     let (_, perfect) = run("perfect".into(), lines_for("perfect")).await?;
                     let (_, partial) = run("partial".into(), lines_for("partial")).await?;
 
-                    if perfect.reward < 0.999 {
+                    if perfect.verdict != bloom_gym::score::Verdict::Pass {
                         failures.push(format!(
-                            "{id} seed {seed}: perfect scored {:.3}, want 1.0 — {:?}",
-                            perfect.reward, perfect.notes
+                            "{id} seed {seed}: reference verdict {:?}, want Pass — {:?}",
+                            perfect.verdict, perfect.notes
                         ));
                     }
                     // Gate B is only credible if the detector is silent on

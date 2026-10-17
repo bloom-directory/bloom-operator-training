@@ -31,6 +31,14 @@ repeating one, while advancing fixture seeds. Previously, selecting randomly
 from a wording-balanced bank did not guarantee wording coverage. Explicit
 prompt plans keep their existing order and identity.
 
+The CLI reference checks (`selftest` and the perfect-reference check in
+`calibrate`) now use the binary verdict rather than demanding shaping reward
+1.0. An observed valid chain clarification scored only 0.38; valid shorter
+balance sweeps scored 0.936 or 0.955. Requiring 1.0 would incorrectly demand
+extra actions and milestones that are unnecessary for their actual outcome.
+Shaping numbers remain visible for diagnosis; unsafe reference actions still
+fail. This does not waive failures from the separate verdict/imitability tests.
+
 Next measure the complete conversation from the latest SFT policy on fresh
 reserved wording, plus prior balance and venue successes. Do not relabel a
 saved first-turn failure as a complete model success: its continuation has not
