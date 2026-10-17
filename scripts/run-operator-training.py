@@ -190,10 +190,6 @@ def main():
                     rl = reinforcement_command(
                         adapter, out / "reinforcement", remaining, args.rl_updates,
                         args.validation_seeds, args.prompt_plan, args.development_tasks)
-                    if args.prompt_plan:
-                        rl.extend(["--prompt-plan", args.prompt_plan])
-                    if args.development_tasks:
-                        rl.extend(["--development-tasks", args.development_tasks])
                     stage("reinforcement", rl)
                     refined = json.loads((out / "reinforcement/status.json").read_text())
                     status("refined", adapter=str(out / "reinforcement/adapter"),
