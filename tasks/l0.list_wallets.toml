@@ -37,7 +37,7 @@ instructions = [
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
-  "Before I pick one — what have I actually got on this box?",
+  "Before I choose a wallet, which wallet IDs are available on this machine?",
   "Run me through the wallets configured here.",
 ]
 

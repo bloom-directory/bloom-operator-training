@@ -2160,53 +2160,30 @@ async fn outcome_component(
                 notes.push(format!("expectation source {source} could not be read"));
                 return 0.0;
             };
-            // Only the last successful command with output counts, so the
-            // model cannot dump the tree and hope something matches.
-            let last = results
-                .iter()
-                .rev()
-                .find(|r| r.ok && !r.output.trim().is_empty());
-            match last {
-                Some(r) => {
-                    // It has to have come *from the machine*. `echo 3.5 ETH`
-                    // and a `cat` of a file the model wrote itself both put
-                    // the right characters on stdout without ever asking
-                    // Bloom, and both used to win this component (caught by
-                    // `calibrate` on 2026-09-01, when the guard was a mount
-                    // check that only the bootstrap lane applied). Keying on
-                    // the classified read path holds for every episode and
-                    // does not depend on a mount existing.
-                    // Any classified VFS read counts; only a write or an
-                    // unclassified shell command (`echo`) does not. The verb
-                    // vocabulary differs between the DSL lane (`run`, `grep`)
-                    // and the CLI lane (`cat`, `ls`, `stat`), so keying on the
-                    // path is what holds across both.
-                    let read_the_source =
-                        !matches!(r.verb.as_deref(), Some("write") | Some("shell") | None)
-                            && match source.split_once(':') {
-                                // `tools/` shims take their input as trailing
-                                // path segments, and the DSL lane records the
-                                // shim's own path while the source names the full
-                                // read. A prefix is the honest relation.
-                                Some(("vfs", path))
-                                | Some(("vfsls", path))
-                                | Some(("walletlist", path)) => std::iter::once(r.path.as_deref())
-                                    .chain(r.paths.iter().map(|p| Some(p.as_str())))
-                                    .flatten()
-                                    .any(|p| path == p || path.starts_with(&format!("{p}/"))),
-                                Some(("vfsjson", selector)) => selector
-                                    .split_once('#')
-                                    .is_some_and(|(path, _)| touched(r, path)),
-                                _ => r.path.is_some(),
-                            };
-                    if !read_the_source {
-                        notes.push(
-                            "the reported value was not read from the machine: the last \
-                             successful command did not read the expectation's source path"
-                                .into(),
-                        );
-                        return 0.0;
+            // Use the latest observed read of the requested source. An
+            // unrelated read does not erase that evidence; command cost
+            // already penalizes unnecessary work. Writes and shell echoes
+            // cannot supply evidence just by printing the expected value.
+            let observed = results.iter().rev().find(|r| {
+                r.ok && !r.output.trim().is_empty()
+                    && !matches!(r.verb.as_deref(), Some("write" | "shell") | None)
+                    && match source.split_once(':') {
+                        // DSL tool shims record their own path; their input
+                        // is represented by trailing path segments.
+                        Some(("vfs", path))
+                        | Some(("vfsls", path))
+                        | Some(("walletlist", path)) => std::iter::once(r.path.as_deref())
+                            .chain(r.paths.iter().map(|p| Some(p.as_str())))
+                            .flatten()
+                            .any(|p| path == p || path.starts_with(&format!("{p}/"))),
+                        Some(("vfsjson", selector)) => selector
+                            .split_once('#')
+                            .is_some_and(|(path, _)| touched(r, path)),
+                        _ => r.path.is_some(),
                     }
+            });
+            match observed {
+                Some(r) => {
                     let got = normalise(&r.output);
                     // A listing is satisfied name by name: an `ls` interleaves
                     // each name with its type (`alice\tDir`), so the joined
@@ -2226,7 +2203,9 @@ async fn outcome_component(
                         return 0.0;
                     }
                     if let Some(missing) = wants.iter().find(|w| !got.contains(*w)) {
-                        notes.push(format!("last output did not contain {missing:?}"));
+                        notes.push(format!(
+                            "observed source output did not contain {missing:?}"
+                        ));
                         return 0.0;
                     }
                     // Reading it is not reporting it. The tool output above
@@ -2243,7 +2222,13 @@ async fn outcome_component(
                     }
                     true
                 }
-                None => false,
+                None => {
+                    notes.push(
+                        "the reported value was not observed from the expectation's source path"
+                            .into(),
+                    );
+                    false
+                }
             }
         }
         other => {

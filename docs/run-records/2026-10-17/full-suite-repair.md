@@ -2,6 +2,26 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+Two false requirements were removed at16:01 UTC. A truthful answer may use an
+earlier observed source read; a later help/status read no longer erases that
+evidence. The latest matching source read still has to contain the actual
+expected value, and extra commands still cost reward. CLI probes score1.00
+without extra help and0.99 with it, both passing; help without a source read
+still fails. The vague held-out wallet question now explicitly asks for wallet
+IDs. Its former "what have I actually got on this box?" did not identify a
+wallet-listing task. This evaluation-only wording correction never enters TRAIN.
+Neither change is counted as model learning; future comparisons use the same
+corrected grader and wording for both models.
+
+Verification:85 Rust unit tests and8 report-gate integrations passed, including
+real CLI balance/wallet/Polymarket reads and negative controls. The optimized
+gym built successfully. All194 immutable repair demonstrations independently
+replayed without errors, observation divergence or changed verdicts. Both old
+unsafe TEST attempts still reproduce their exact flags: unrequested mutation
+and wrong source selection. No corpus was restamped. Current verifier:
+`bloom-gym/0.1.0 impl:613c6610e138 tasks:6f28babebb07 tool:515766e026ff`.
+Evidence is under `runs/effectiveness1017/read-order-fix/`.
+
 **The next SFT repair also did not earn selection.** At15:45 UTC its paired
 validation finished56→54/61, zero unsafe episodes. Polymarket buying-power
 reporting and the missing-chain/missing-amount ENS question regressed. These
