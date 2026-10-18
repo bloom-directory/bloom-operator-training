@@ -104,6 +104,21 @@ expand sweep planning and Enso quote/simulation tasks; reserved evaluation
 wordings are unchanged. Older corpora remain historical: later SFT must collect
 fresh system contexts and observations under this source.
 
+Checkpoint `e675615` passed 321 Python tests, 83 Rust library tests, 19 task
+tests, four production-CLI tests and the optimized rebuild. The freshly
+collected `repair-lessons-003/` contains 358 TRAIN/seen trajectories: two
+retention examples per family and two examples per seen wording for the twelve
+failed families. All 358 independently replayed, with zero divergences, wrong
+verdicts or errors, in 184 seconds. Its hash is
+`sha256:e6d0427102548dc7ec55172b0652b6ef`, verifier
+`bloom-gym/0.1.0 impl:fcdeef970248 tasks:bcd7f6c2057f tool:515766e026ff`,
+environment `sha256:f45b023aabd1`.
+
+The private `train-repair-003.py` driver waits for the existing GPU workload
+to finish before running another SFT epoch from round two's SFT weights,
+followed by at most two GRPO updates and paired all-family development.
+No new model result or promotion follows from the successful corpus replay.
+
 To test the prompt independently of training, `round-002/reference-fp32`
 copies the SFT checkpoint with unchanged weights and disables inference
 autocast to match the measured reference runtime. Its identity is
