@@ -2,6 +2,17 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The longer session started at 07:04 UTC from source `335250b`. Its fresh bank
+contains all 781 seen training wordings across 61 families, at TRAIN offset
+1380000. All 781 independently replayed with zero divergences, wrong verdicts
+or errors; every tool call matches the deployed command representation.
+Corpus hash: `sha256:f50687201a9827bfd438a864861eb485`. The memory probe passed
+with a 7,797-token maximum context and 5,597 MiB peak allocation. The SFT epoch
+started at 07:10 UTC: 3,333 teacher turns, 295 optimizer updates, LR 1e-5 and
+head LR 5e-5. Its result, further GRPO and real OpenCode verification are still
+pending. Evidence: `runs/effectiveness1017/aligned-lessons/{demonstrate,verify,status}.json`
+and `aligned-sft/` in the same run directory.
+
 The two-update GRPO trial finished with 52/61 successes versus its fresh
 FP32 reference's 51/61, zero unsafe episodes, and one regression
 (`l2.enso_swap_plan`). It improved approval continuation and full transfer
