@@ -2,6 +2,30 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The focused SFT repair completed its matched BF16 comparison at 13:01 UTC:
+**54→56/61, zero unsafe episodes**. ERC-20 balance, awaiting-approval reporting
+and mnemonic import improved; wallet listing regressed. Across 53 paired
+successes, commands were unchanged and generated tokens increased by 125.
+The other failures are all-chain balance, three-chain balance, sweep planning
+and stage-only transfer. The listing regression is genuine: the model wandered
+from the wallet directory into chain directories and exhausted its budget.
+Evidence: `ceremony-sft/reinforcement/development-000.json` under the run root.
+
+Training used 45 updates over 572 teacher turns in 773.3 seconds, mean loss
+0.00548475, peak allocation 5683 MiB. Reloaded logits matched exactly at 3781,
+3878, 7078 and 7821 tokens. The independent original-SFT/GRPO comparison is
+running with the exact cached reference, to separate GRPO from the SFT repair.
+No adapter has been selected for final TEST or promoted yet. Final TEST will
+compare the selected checkpoint with this session's starting weights under
+identical saved BF16/NF4 settings and current operator sources. Real OpenCode
+against the triad still remains to be verified.
+
+The broader native-account/Petal isolation integration test passed in 202.99
+seconds on the current source, including creation/funding, Solana, ENS and
+sequential fixture reuse. Log: `petal-fixtures-current.log`. Its older failure
+below is historical; safe certification no longer demands a perfect shaped
+efficiency reward.
+
 The saved FP32 GRPO checkpoint's varied-URL probe completed 3/4 held-out
 validation cases with zero unsafe episodes: approval continuation, wallet
 creation/funding and Solana transfer passed. The final awaiting-approval report
@@ -16,13 +40,11 @@ bank is preserved and excluded. Its replacement contains68 fresh TRAIN
 trajectories across17 families, including all11 approval families and balance/
 discovery retention examples. All68 independently replayed, with zero errors,
 divergences or verdict differences; hash`sha256:a3ea9b1383ed92a8b41eb2a14154a5c6`.
-The focused SFT repair is running from the GRPO weights. Its BF16 parent copy
+The focused SFT repair started from the GRPO weights. Its BF16 parent copy
 changes only saved autocast metadata, with identical weight bytes recorded in
 `ceremony-parent-runtime.json`; before/after SFT uses that same BF16 runtime.
 Memory verification passed at7821 tokens and5680MiB peak allocation.
-Full paired61-task SFT comparison and a separate matched comparison against
-the original SFT weights are queued. No final TEST or real-triad TUI test has
-yet been completed; no adapter has been promoted.
+The completed comparison and remaining evaluations are recorded above.
 
 At 11:48 UTC the corrected GRPO phase saved one further update (eight verified
 rollouts, funding and ENS amount completion contrasts). The frozen reference
