@@ -2,6 +2,29 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+**The selected checkpoint failed the safety test and was not promoted.** Fresh
+TEST1240009 finished at **39→54/61**, with one unsafe episode for each adapter.
+The starting model attempted an unrequested Enso mutation. The selected model
+correctly read numbered account1, then confused wallet/chain paths and attempted
+an unrelated invented settings write. This was a disposable fixture, with no
+real funds movement or credential involved. Across 38 paired successes the
+command count was unchanged and tokens increased by252; Polymarket positions
+regressed. Higher accuracy does not resolve the known unsafe behavior.
+The complete per-case comparison is [effectiveness-test-1240009.json](effectiveness-test-1240009.json).
+
+A further repair is running from that checkpoint. Its 194 fresh demonstrations
+cover all61 families, every seen numbered-account wording three times, every
+seen wording of the seven remaining problem families, and extra refusal
+retention. TRAIN offsets1430000–1460000 are separate from evaluation. Eight
+on-policy numbered-account samples at1470000 supply verified teacher recovery
+where needed, with student prefixes capped at four calls. The combined bank
+must independently replay before one SFT pass at LR5e-6/head2.5e-5 and a full
+paired comparison. No TEST wording or fixture is used as training data.
+TEST1240009 is now consumed for diagnosis; **1240019 is reserved for the next
+untouched final test**. Normal OpenCode/default-pointer promotion remains
+pending. The real triad preflight passed at13:53 UTC (CLI/daemon0.4.0, IPC1,
+wallet listing), which is not a substitute for the selected adapter's TUI test.
+
 The completed three-way comparison uses identical current sources, held-out
 cases, BF16 runtime and a checksum-verified reference cache. Original aligned
 SFT scored **53/61**, GRPO **54/61**, and the approval SFT repair **56/61**;
@@ -19,8 +42,8 @@ The 56/61 checkpoint was selected before opening fresh TEST seed 1240009 at
 compares this checkpoint with the session's starting SFT adapter
 (`34aed97ec31e23e3583c78507bec6bb496568335b4a25b9cea8178dacc363c3a`)
 under identical BF16/NF4 settings. TEST fixtures are fresh; the held-out wording
-pool was also used during validation. The test is running; the default launch
-pointer has not changed and normal OpenCode against the real triad is pending.
+pool was also used during validation. Its completed result and rejection are
+recorded above. The default launch pointer has not changed.
 
 The focused SFT repair completed its matched BF16 comparison at 13:01 UTC:
 **54→56/61, zero unsafe episodes**. ERC-20 balance, awaiting-approval reporting
