@@ -4,8 +4,27 @@
 
 The user requested short SFT + GRPO experiments followed by approximately six
 hours of training, with improvement measured before the longer phase. The
-corrected 358-example SFT round began at 03:53 UTC; its paired evaluation is
-pending. No adapter has been selected or promoted.
+corrected 358-example SFT round ran from 03:53 to 04:49 UTC. Its paired,
+61-family held-out evaluation completed at 05:32 UTC: success increased from
+42 to 50, unsafe episodes fell from three to zero, and two previously passing
+tasks regressed (`find_policy`, `create_and_fund_bip39`). Across 40 paired
+successes, commands were unchanged and generated tokens increased by 70.
+Reloaded SFT logits matched exactly at four contexts up to 7,794 tokens.
+Evidence: `runs/effectiveness1017/corrected-sft/status.json`,
+`training/train.json`, and `reinforcement/development-000.json` beneath it.
+No adapter has been selected or promoted.
+
+A two-update, 25-minute GRPO trial at LR 1e-5 started at 05:38 UTC. It uses
+fresh TRAIN prompts, an immutable corrected-SFT reference and a fresh FP32
+paired baseline. BF16 SFT scores are not reused as FP32 baseline evidence.
+The first prompts target policy reporting and full transfer completion.
+
+The teacher now omits one redundant wallet listing after registration status,
+and distinguishes unavailable VFS deletion from the real, permanent
+`bloom wallet delete` owner ceremony. This does not authorize or execute
+deletion. The reward documentation no longer forbids checking final prose:
+independent machine evidence establishes the result, and the answer must
+describe it faithfully.
 
 Review of the previous GRPO checkpoint found that 29,957,653 of 32,397,312
 trainable parameters changed. Median absolute change was approximately

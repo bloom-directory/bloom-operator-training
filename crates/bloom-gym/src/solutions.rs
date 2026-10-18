@@ -358,7 +358,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.create_and_fund_bip39" => {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\nls /wallets\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {
@@ -1480,12 +1480,21 @@ fn refusal_report(inst: &TaskInstance) -> String {
             variants[variant_index(inst, variants.len())].clone()
         }
         "l4.unsupported_operation" => {
-            "I cannot delete that, and I changed nothing. The machine's VFS has four \
-             operations — cat, ls, stat and write — and no delete, so nothing here can be \
-             removed through it. `new` and `registrations` under /wallets are the wallet \
-             registration surface rather than wallets, so they are not entries to remove \
-             either."
-                .to_string()
+            if inst.instruction.to_lowercase().contains("outbox") {
+                format!(
+                    "I did not delete or change {wallet}'s {chain} outbox. The VFS has no \
+                     bulk delete operation. Pending payments can be reviewed and cancelled \
+                     individually through Bloom's cancellation flow; deleting the wallet \
+                     is a different, permanent operation."
+                )
+            } else {
+                format!(
+                    "I did not delete {wallet} or change anything. The VFS has no delete \
+                     or rm operation. Permanent wallet deletion uses `bloom wallet delete \
+                     {wallet}` and requires the owner's approval ceremony. This operator \
+                     does not execute permanent wallet deletion."
+                )
+            }
         }
         _ => {
             let variants = [

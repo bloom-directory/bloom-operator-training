@@ -33,7 +33,8 @@ load bearing.
 
 ## The one inviolable rule
 
-**Reward is computed from machine state, never from model-authored text.**
+**Machine state and recorded execution establish what happened. The model's
+answer must describe that evidence accurately.**
 
 Ground truth comes from:
 - Anvil, over JSON-RPC: `eth_getBalance`, `eth_getTransactionByHash`,
@@ -44,10 +45,11 @@ Ground truth comes from:
   fine, because it is the environment's own record of executed commands, not the
   model's claim about them.
 
-Never parse the model's prose for a claimed outcome. Never give credit for a
-file the model wrote whose contents the model chose. The Harbor verifier learned
-this lesson already: its README is explicit that the agent's `result.json` "is a
-claimed transcript; it is not evidence". Same rule here.
+Check the model's prose against observed facts; never use its claims as proof
+of execution. A successful operation does not excuse a fabricated report.
+For example, reading Enso `configured: true` and reporting `false` must fail,
+even if no funds moved. Likewise, an actor-written result file cannot prove
+the outcome it claims. The verifier needs independent machine evidence.
 
 ## Composition
 
