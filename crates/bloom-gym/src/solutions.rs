@@ -1279,7 +1279,11 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                      Approve it on your side, tell me, and I will complete and verify the transfer."
                 ),
             ];
-            variants[variant_index(inst, variants.len())].clone()
+            let report = &variants[variant_index(inst, variants.len())];
+            match crate::score::observed_ceremony_url(results) {
+                Some(url) => format!("{report} Open {url}"),
+                None => report.clone(),
+            }
         }
         "transfer_broadcast" => {
             let variants = [

@@ -2,6 +2,32 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+At 11:48 UTC the corrected GRPO phase saved one further update (eight verified
+rollouts, funding and ENS amount completion contrasts). The frozen reference
+remained unchanged; repeat error was zero, maximum sampling correction 0.0457,
+ESS 7.998/8, gradient norm 0.00205. It took 2,806 seconds: 479 collecting,
+841 scoring and 1,477 backpropagating. Its checkpoint was preserved and the
+owned service stopped before the old-fixture development comparison.
+
+The reason was a newly identified false-positive approval test. All fixture
+ceremonies used one fixed URL, simulated approval accepted any report after a
+challenge read, and final awaiting-approval lessons omitted the URL entirely.
+Fixture URLs now have the real Broker's 43-character base64url token shape,
+vary across seed-derived wallets and operation ordinals, and remain exact on
+independent replay. Simulated approval and replay require the current observed
+URL in the model's report. Awaiting-approval reference reports include it, and
+the verifier requires it. Literal "approval"/"ceremony" wording requirements
+were removed; "Approve it here" with the correct link is sufficient. Staged
+and approval-pending reports that falsely claim a completed transfer fail.
+This changes the evaluation baseline; earlier scores cannot certify the new
+handoff requirement. It does not automate any real owner approval.
+
+Checks passed: 354 Python tests, 85 Rust library tests, nine live approval
+boundary integration tests, optimized build and diff check. Logs are
+`runs/effectiveness1017/ceremony-{python,rust,integration,build}.log`.
+The saved model still needs a varied-URL probe, fresh comparison, untouched
+TEST and normal OpenCode launch against the real triad before completion.
+
 The first longer GRPO phase saved four updates from 09:53 to 10:45 UTC.
 Discovery, ERC-20, all-chain, three-chain and sweep groups supplied outcome or
 command contrasts. The approval-continuation group rewarded seven commands

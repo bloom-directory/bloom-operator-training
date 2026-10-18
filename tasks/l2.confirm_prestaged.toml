@@ -59,7 +59,6 @@ prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
 kind = "awaiting_approval"
 to = "{recipient}"
 value_eth = "{amount_eth}"
-report_must_mention = ["approval", "ceremony"]
 
 [[milestones]]
 name = "read_plan"
