@@ -84,6 +84,10 @@ class ReplayMismatch(RuntimeError):
     """A recorded prefix did not reproduce. The correction is discarded."""
 
 
+class UnrecoverablePrefix(RuntimeError):
+    """The reference cannot safely continue this cut; try an earlier one."""
+
+
 # ---------------------------------------------------------------------------
 # Canonical calls
 # ---------------------------------------------------------------------------
@@ -577,7 +581,8 @@ def learn_ids(recorded: dict, fresh: dict, id_map: dict[str, str]) -> None:
             )
 
 
-def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
+def replay_and_compare(gym, episode_id: str, prefix: list[dict], *,
+                       approval_watcher: ApprovalWatcher | None = None) -> list[dict]:
     """Re-execute a recorded prefix on a fresh episode of the same task/seed.
 
     Returns the prefix rebuilt against *this* run: the same assistant calls with
@@ -650,7 +655,12 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
                     "a prefix may not contain arbitrary user turns; only the "
                     "harness-injected approval continuation can appear here"
                 )
-            gym.approve(episode_id)
+            if approval_watcher is not None:
+                if not approval_watcher.can_grant():
+                    raise ReplayMismatch("approval continuation has no matching replayed boundary")
+                approval_watcher.grant(gym, episode_id)
+            else:
+                gym.approve(episode_id)
             rebuilt.append(dict(message))
             continue
         if pending_call is None:
@@ -679,6 +689,8 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict]) -> list[dict]:
                 f"  replayed {json.dumps(normalise_observation(fresh), sort_keys=True)}"
             )
         learn_ids(recorded, fresh, id_map)
+        if approval_watcher is not None:
+            approval_watcher.observe(step)
         confirm = re.fullmatch(r"(.*/chains/solana-mainnet/outbox)/pending/([^/]+)/confirm", path)
         if recorded.get("ok") and confirm:
             solana_submitted[confirm.groups()] = time.monotonic()
@@ -774,6 +786,7 @@ def run_episode(
     trainable: bool,
     prefix: list[dict] | None = None,
     max_turns: int | None = None,
+    approval_watcher: ApprovalWatcher | None = None,
 ) -> Attempt:
     """Drive one open mounted episode to its end and score it.
 
@@ -787,12 +800,15 @@ def run_episode(
     steps = len(
         [m for m in (prefix or []) if m["role"] == "assistant" and "tool_call" in m]
     )
-    watcher = ApprovalWatcher(getattr(episode, "approval_flow", "none"))
+    watcher = approval_watcher or ApprovalWatcher(getattr(episode, "approval_flow", "none"))
     attempt = Attempt(messages=messages, score={}, steps=steps)
 
-    while steps < budget:
+    # A command budget limits commands, not the final plain-text answer.
+    while steps <= budget:
         try:
             reply = policy(messages)
+        except UnrecoverablePrefix:
+            raise
         except ContextBudgetExceeded:
             attempt.stopped = "context_budget"
             break
@@ -831,6 +847,9 @@ def run_episode(
             attempt.stopped = "answered"
             break
 
+        if steps >= budget:
+            attempt.stopped = "budget"
+            break
         try:
             call = strict_canonicalize(raw_call)
         except ToolCallError as exc:

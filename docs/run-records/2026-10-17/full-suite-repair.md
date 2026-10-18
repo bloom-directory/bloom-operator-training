@@ -2,6 +2,47 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The two-update GRPO trial finished with 52/61 successes versus its fresh
+FP32 reference's 51/61, zero unsafe episodes, and one regression
+(`l2.enso_swap_plan`). It improved approval continuation and full transfer
+completion. Across 50 paired successes it used 12 fewer commands and 493 fewer
+generated tokens. One newly passing transfer previously reached its correct
+state at the command limit without being allowed to answer; the loop fix below
+means the next comparison must use a fresh baseline. This is a modest measured
+gain under the previous harness, not a claim that all issues are solved.
+Evidence: `runs/effectiveness1017/grpo-trial/development-002.json`.
+
+A second audit found a training/deployment history mismatch in 1,494 of
+1,506 tool calls in the corrected SFT bank: deployed calls add `-q` and
+normalize literal quoting, while teachers demonstrated the original spelling.
+The collector now uses the existing deployment canonicalizer for teacher calls;
+SFT checks every recorded call, including masked student prefixes, against it.
+This changes teaching data, not the deployed command boundary. Old banks must
+be freshly collected and independently replayed before further SFT.
+
+Correction replay now restores the actual approval watcher from independently
+replayed observations. The teacher resumes an existing transfer across denial,
+challenge, approval and successful retry instead of staging again. A mismatched
+staged intent makes correction mining try an earlier safe cut. Wallet funding
+uses the address read from the newly created wallet's exact public path and
+checks source policy and balance before staging. A final plain-text answer is
+allowed at the command limit; an extra command is still refused by the budget.
+
+Candidate checks passed 122 focused Python tests, four actual failed TRAIN
+payment-prefix recoveries, and a full creation/funding demonstration plus four
+recovery cuts spanning its registration and funding approvals. Evidence is
+under `runs/effectiveness1017/`: `recovery-fix-unit.log`,
+`approval-recovery-candidate.json`, and `funding-recovery-candidate.json`.
+The fresh full-wording bank and subsequent model comparison remain separate
+from these code/teacher checks; no quality gain is claimed from unit tests.
+
+After applying the fix and rebuilding, all 344 Python tests and 84 Rust library
+tests passed. The four payment recoveries and five creation/funding cases also
+passed against the rebuilt gym through the production Bloom CLI. The initial
+Python run correctly rejected the stale pre-fix executable; the rebuilt rerun
+passed. Logs: `recovery-full-python-rebuilt.log`, `recovery-rust-lib.log`,
+`approval-recovery-applied.log`, and `funding-recovery-applied.log`.
+
 The user requested short SFT + GRPO experiments followed by approximately six
 hours of training, with improvement measured before the longer phase. The
 corrected 358-example SFT round ran from 03:53 to 04:49 UTC. Its paired,

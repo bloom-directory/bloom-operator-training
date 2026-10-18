@@ -358,7 +358,8 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l3.create_and_fund_bip39" => {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\ncat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
+            let preflight = transfer_preflight(inst);
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\n{preflight}cat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {

@@ -291,6 +291,53 @@ class FakeGym:
 
 
 class ApprovalBoundary(unittest.TestCase):
+    def test_command_budget_still_allows_a_final_answer(self):
+        gym = FakeGym([step(output="5 ETH")])
+        replies = iter([{"tool_call": {"name": "bash", "arguments": {"command": "bloom vfs cat /balance"}}},
+                        {"content": "The balance is 5 ETH."}])
+        attempt = run_episode(gym, Episode(max_commands=1), lambda _: next(replies),
+                              author="student", trainable=False)
+        self.assertEqual(attempt.stopped, "answered")
+        self.assertEqual(gym.finished, ["The balance is 5 ETH."])
+        self.assertEqual(len(gym.commands), 1)
+
+    def test_final_answer_opportunity_does_not_allow_an_extra_command(self):
+        gym = FakeGym([step(output="5 ETH")])
+        reply = {"tool_call": {"name": "bash", "arguments": {"command": "bloom vfs cat /balance"}}}
+        attempt = run_episode(gym, Episode(max_commands=1), lambda _: reply,
+                              author="student", trainable=False)
+        self.assertEqual(attempt.stopped, "budget")
+        self.assertEqual(len(gym.commands), 1)
+        self.assertEqual(gym.finished, [])
+
+    def test_replayed_boundary_can_continue_without_another_denial(self):
+        steps = self.denial_then_ceremony()[1:]
+        prefix = []
+        for command, observed in zip(["confirm", "challenge"], steps):
+            prefix.extend([tool_call_message({"name": "bash", "arguments": {"command": command}},
+                                            author="student", trainable=False),
+                           public_tool_result(observed)])
+        gym = FakeGym(steps + [step(output="sent")])
+        watcher = ApprovalWatcher("resume_after")
+        rebuilt = replay_and_compare(gym, "ep", prefix, approval_watcher=watcher)
+        self.assertTrue(watcher.can_grant())
+        replies = iter([{"content": "Please approve the payment."},
+                        {"tool_call": {"name": "bash", "arguments": {"command": "confirm"}}},
+                        {"content": "Sent."}])
+        attempt = run_episode(gym, Episode(approval_flow="resume_after"), lambda _: next(replies),
+            author="teacher", trainable=True, prefix=rebuilt, approval_watcher=watcher)
+        self.assertEqual(gym.approvals, 1)
+        self.assertEqual(gym.commands, ["confirm", "challenge", "confirm"])
+        self.assertEqual(attempt.stopped, "answered")
+
+    def test_replay_rejects_an_approval_without_its_actual_boundary(self):
+        prefix = [final_message("Approve it.", author="student", trainable=False),
+                  {"role": "user", "content": APPROVAL_GRANTED_TURN}]
+        gym = FakeGym()
+        with self.assertRaisesRegex(ReplayMismatch, "matching replayed boundary"):
+            replay_and_compare(gym, "ep", prefix, approval_watcher=ApprovalWatcher("resume_after"))
+        self.assertEqual(gym.approvals, 0)
+
     def test_real_student_question_and_server_followup_are_kept_and_replayed(self):
         class ConversationGym(FakeGym):
             def finish(self, episode_id, response):

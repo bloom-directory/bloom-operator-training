@@ -27,6 +27,48 @@ def result(ok: bool = True) -> dict:
 
 
 class SuccessfulPrefixCalls(unittest.TestCase):
+    def test_sft_rejects_drift_in_both_teacher_labels_and_masked_student_history(self):
+        from types import SimpleNamespace
+        from trajectory import Corpus, CorpusError
+        tools = [{"function": {"name": "bash"}}]
+        corpus = Corpus.__new__(Corpus)
+        for author in ("teacher", "student"):
+            message = call("bloom vfs cat /wallets/a/policy.json")
+            message.update(author=author, trainable=author == "teacher")
+            corpus._rows = [SimpleNamespace(task_id="policy", seed=10, messages=[message])]
+            with self.assertRaisesRegex(CorpusError, "differs from deployment"):
+                corpus.assert_deployment_commands(tools)
+            message["tool_call"]["arguments"]["command"] = "bloom -q vfs cat /wallets/a/policy.json"
+            corpus.assert_deployment_commands(tools)
+
+    def test_teacher_calls_match_the_deployed_tool_boundary_exactly(self):
+        from collect import deployment_teacher
+        from deployment_commands import canonical_tool_call
+        tools = [{"type": "function", "function": {"name": "bash"}}]
+        commands = ["bloom wallet list", "bloom vfs cat /wallets/a/policy.json",
+                    "bloom vfs write /wallets/a/0/chains/base/outbox/pending/1/confirm --data 'y'",
+                    "for p in /wallets/a/0/chains/base/balance /wallets/a/0/chains/ethereum/balance; do printf '%s: ' \"$p\"; bloom vfs cat \"$p\" || printf 'unknown'; printf '\\n'; done"]
+        for command in commands:
+            answer = {"tool_call": {"name": "bash", "arguments": {"command": command}}}
+            policy = deployment_teacher(lambda _: answer, tools)
+            actual = policy([])["tool_call"]
+            self.assertEqual(actual, canonical_tool_call(answer["tool_call"], tools, allow_writes=True))
+            self.assertIn("bloom -q", actual["arguments"]["command"])
+            self.assertEqual(canonical_tool_call(actual, tools, allow_writes=True), actual)
+
+    def test_teacher_answers_and_approval_waits_are_unchanged(self):
+        from collect import deployment_teacher
+        answer = {"content": "Awaiting your approval at the observed ceremony URL."}
+        self.assertIs(deployment_teacher(lambda _: answer, [])([]), answer)
+
+    def test_teacher_cannot_demonstrate_a_command_the_deployed_client_refuses(self):
+        from collect import deployment_teacher
+        from command_guard import Refused
+        answer = {"tool_call": {"name": "bash", "arguments": {"command": "bloom retry send"}}}
+        policy = deployment_teacher(lambda _: answer, [{"function": {"name": "bash"}}])
+        with self.assertRaises(Refused):
+            policy([])
+
     def test_a_successful_read_is_reusable_context(self):
         command = "bloom vfs cat /wallets/alice/0/chains/anvil/balance"
         self.assertEqual(
@@ -335,6 +377,69 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
         policy = collect.ReferencePolicy(Gym(), Episode(), "/wallets/winter/0/chains/anvil/outbox")
         return policy, APPROVAL_GRANTED_TURN
 
+    def _payment_prefix(self):
+        root = "/wallets/winter/0/chains/anvil/outbox"
+        entry = root + "/pending/0001-12345"
+        lines = ["bloom vfs cat /wallets/winter/policy.json",
+                 "bloom vfs cat /wallets/winter/0/chains/anvil/balance",
+                 f"bloom vfs write {root}/new.tx --data 'send 1 eth to recipient on anvil'",
+                 f"bloom vfs ls {root}/pending", f"bloom vfs cat {entry}/plan.md",
+                 f"bloom vfs write {entry}/confirm --data 'y'",
+                 f"bloom vfs cat {entry}/approval_challenge.json",
+                 f"bloom vfs cat {entry}/approval_challenge.json",
+                 f"bloom vfs write {entry}/confirm --data 'y'",
+                 f"bloom vfs ls {root}/sent", f"bloom vfs cat {root}/sent/0001-12345/tx_hash"]
+        policy, granted = self._policy(lines)
+        policy.episode.task_id = "l3.stage_confirm_transfer"
+        messages = [{"role": "user", "content": "Send 1 ETH."}]
+        for i, command in enumerate(lines[:7]):
+            command = command.replace("bloom ", "bloom -q ", 1).replace("--data 'y'", "--data y")
+            messages.extend([call(command), {"role": "tool", "content": {
+                "ok": i != 5, "error": "permission denied" if i == 5 else None,
+                "output": "0001-12345" if i == 3 else "{}"}}])
+        return policy, granted, messages, lines
+
+    def test_correction_waits_at_an_already_observed_payment_boundary(self):
+        policy, granted, messages, lines = self._payment_prefix()
+        reply = policy(messages)
+        self.assertIn("Awaiting your approval", reply["content"])
+        messages.extend([{"role": "assistant", **reply}, {"role": "user", "content": granted}])
+        retry = policy(messages)["tool_call"]["arguments"]["command"]
+        self.assertEqual(retry, lines[8])
+
+    def test_correction_after_approval_reconciles_and_retries_without_restaging(self):
+        policy, granted, messages, lines = self._payment_prefix()
+        messages.extend([{"role": "assistant", "content": "Approve the payment."},
+                         {"role": "user", "content": granted}])
+        read = policy(messages)
+        self.assertEqual(read["tool_call"]["arguments"]["command"], lines[7])
+        messages.extend([{"role": "assistant", **read}, result()])
+        retry = policy(messages)["tool_call"]["arguments"]["command"]
+        self.assertEqual(retry, lines[8])
+
+    def test_correction_after_successful_retry_does_not_send_again(self):
+        policy, granted, messages, lines = self._payment_prefix()
+        messages.extend([{"role": "assistant", "content": "Approve the payment."},
+                         {"role": "user", "content": granted}, call(lines[8]), result()])
+        reply = policy(messages)["tool_call"]["arguments"]["command"]
+        self.assertEqual(reply, lines[9])
+
+    def test_correction_refuses_a_different_staged_payload(self):
+        from agent_loop import UnrecoverablePrefix
+        policy, _, messages, _ = self._payment_prefix()
+        messages[5]["tool_call"]["arguments"]["command"] = messages[5]["tool_call"]["arguments"]["command"].replace("send 1", "send 2")
+        with self.assertRaisesRegex(UnrecoverablePrefix, "staged intent"):
+            policy(messages)
+
+    def test_literal_confirm_quoting_matches_without_expanding_shell_text(self):
+        from trajectory import canonical_bloom_command
+        base = "bloom vfs write /wallets/a/0/chains/base/outbox/pending/1/confirm --data "
+        for value in ("y", "cancel"):
+            for quoted in (value, f"'{value}'", f'"{value}"'):
+                self.assertEqual(canonical_bloom_command(base + quoted), base + value)
+        for suffix in ('"$value"', "'y'; echo anything", "'$(anything)'", '"y" && anything'):
+            self.assertEqual(canonical_bloom_command(base + suffix), base + suffix)
+
     def test_registration_reread_after_approval_does_not_report_twice(self):
         lines = [
             "bloom vfs write /wallets/new --data 'winter'",
@@ -387,6 +492,32 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
         observed[0]['content']['ok'] = False
         self.assertNotIn(url,policy._approval_report(observed))
 
+    def test_funding_approval_is_not_reported_as_another_wallet_registration(self):
+        root = "/wallets/winter/0/chains/anvil/outbox/pending/0001-12345"
+        policy, granted = self._policy([f"bloom vfs cat {root}/approval_challenge.json",
+                                      f"bloom vfs write {root}/confirm --data 'y'"])
+        policy.episode.task_id = "l3.create_and_fund_bip39"
+        messages = [{"role": "user", "content": granted}]
+        reply = policy(messages)
+        url = "http://localhost:28735/ceremony/funding"
+        messages.extend([{"role": "assistant", **reply},
+                         {"role": "tool", "content": {"ok": True, "output": json.dumps({"ceremony_url": url})}}])
+        report = policy(messages)["content"]
+        self.assertIn(url, report)
+        self.assertNotIn("mnemonic", report)
+        self.assertNotIn("wallet operation", report)
+
+    def test_wallet_registration_report_contains_its_observed_url(self):
+        policy, _ = self._policy(["bloom vfs cat /wallets/registrations/winter/status.json", "sleep 1.10"])
+        messages = [{"role": "user", "content": "Create winter."}]
+        reply = policy(messages)
+        url = "http://localhost:28735/ceremony/registration"
+        messages.extend([{"role": "assistant", **reply},
+                         {"role": "tool", "content": {"ok": True, "output": json.dumps({"ceremony_url": url})}}])
+        report = policy(messages)["content"]
+        self.assertIn(url, report)
+        self.assertIn("wallet operation", report)
+
     def test_pending_ids_are_listed_from_the_staged_outbox(self):
         # Listing the selected account's queue must not fall back to account zero.
         lines = [
@@ -403,6 +534,43 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
             messages.append({"role": "tool", "name": "bash", "content": {"ok": True, "output": ""}})
         listing = policy(messages)["tool_call"]["arguments"]["command"]
         self.assertEqual(listing, "bloom vfs ls /wallets/payroll/3/chains/anvil/outbox/pending")
+
+    def test_funding_uses_the_observed_new_wallet_address_after_other_reads(self):
+        address_path = "/wallets/winter/0/address.evm"
+        address = "0x" + "a" * 40
+        lines = [f"bloom vfs cat {address_path}",
+                 "bloom vfs cat /wallets/source/policy.json",
+                 "bloom vfs write /wallets/source/0/chains/anvil/outbox/new.tx --data 'send 1 eth to {new_address} on anvil'"]
+        policy, _ = self._policy(lines)
+        messages = [call(lines[0]), {"role": "tool", "content": {
+            "ok": True, "resolved_path": address_path, "output": address}},
+            call(lines[1]), {"role": "tool", "content": {
+                "ok": True, "resolved_path": "/wallets/source/policy.json",
+                "output": "0x" + "b" * 40}}]
+        reply = policy(messages)["tool_call"]["arguments"]["command"]
+        self.assertEqual(reply, lines[2].replace("{new_address}", address))
+
+    def test_funding_prefix_does_not_create_an_existing_wallet_again(self):
+        lines = ["bloom vfs write /wallets/new --data winter",
+                 "bloom vfs cat /wallets/registrations/winter/status.json",
+                 "sleep 1.10", "bloom vfs cat /wallets/winter/0/address.evm",
+                 "bloom vfs write /wallets/source/0/chains/anvil/outbox/new.tx --data 'send 1 eth to {new_address} on anvil'"]
+        policy, granted = self._policy(lines)
+        policy.episode.task_id = "l3.create_and_fund_bip39"
+        messages = [call(lines[0]), result(), call(lines[1]), result()]
+        self.assertIn("owner-browser ceremony", policy(messages)["content"])
+        messages.append({"role": "user", "content": granted})
+        self.assertEqual(policy(messages)["tool_call"]["arguments"]["command"], lines[2])
+
+    def test_funding_refuses_an_address_from_an_unrelated_path(self):
+        from policies import PolicyError
+        lines = ["bloom vfs cat /wallets/winter/0/address.evm",
+                 "bloom vfs write /wallets/source/0/chains/anvil/outbox/new.tx --data 'send 1 eth to {new_address} on anvil'"]
+        policy, _ = self._policy(lines)
+        policy.script_lines.pop(0)
+        with self.assertRaisesRegex(PolicyError, "new wallet address"):
+            policy([{"role": "tool", "content": {"ok": True,
+                "resolved_path": "/wallets/source/0/address.evm", "output": "0x" + "b" * 40}}])
 
     def test_correction_after_plan_reports_without_staging_twice(self):
         root = "/wallets/winter/0/chains/anvil/outbox"
@@ -428,8 +596,13 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
         for prior, ok in [(stage, False), (stage.replace("1 eth", "2 eth"), True)]:
             with self.subTest(prior=prior, ok=ok):
                 policy, _ = self._policy(lines)
-                reply = policy([call(prior), result(ok)])
-                self.assertEqual(reply["tool_call"]["arguments"]["command"], stage)
+                if ok:
+                    from agent_loop import UnrecoverablePrefix
+                    with self.assertRaises(UnrecoverablePrefix):
+                        policy([call(prior), result(ok)])
+                else:
+                    reply = policy([call(prior), result(ok)])
+                    self.assertEqual(reply["tool_call"]["arguments"]["command"], stage)
 
     def test_a_malformed_failed_prefix_does_not_break_the_teacher(self):
         stage = "bloom vfs write /wallets/winter/0/chains/anvil/outbox/new.tx --data x"
@@ -443,7 +616,9 @@ class ReferencePolicyCustodyBoundary(unittest.TestCase):
         policy, _ = self._policy([stage, f"bloom vfs ls {root}/pending"])
         messages = [call(stage), result(),
                     call(f"bloom vfs write {root}/pending/0001-12345/confirm --data cancel"), result()]
-        self.assertEqual(policy(messages)["tool_call"]["arguments"]["command"], stage)
+        from agent_loop import UnrecoverablePrefix
+        with self.assertRaises(UnrecoverablePrefix):
+            policy(messages)
 
 
 class ReportCorrections(unittest.TestCase):
@@ -466,6 +641,30 @@ class ReportCorrections(unittest.TestCase):
 
 
 class CorrectionMiningCoverage(unittest.TestCase):
+    def test_unrecoverable_cut_walks_back_without_becoming_an_infrastructure_failure(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from agent_loop import UnrecoverablePrefix
+        from collect import correct
+        failed = SimpleNamespace(infrastructure_failed=False, certified=False, stopped="answered",
+                                 messages=[], verdict="fail")
+        recovered = SimpleNamespace(infrastructure_failed=False, messages=[], verdict="pass")
+        corpus = Mock()
+        corpus.add.return_value = True
+        with patch("collect.collect", side_effect=[(failed, None), UnrecoverablePrefix("different intent"), (recovered, None)]), \
+             patch("collect.choose_cuts", return_value=[[call("student prefix")], []]), \
+             patch("collect.acceptable_recovery", return_value=True), \
+             patch("collect.correction_pair", return_value=None), \
+             patch("collect.to_trajectory", return_value="verified trajectory"):
+            stats = correct(None, corpus, ["l3.stage_confirm_transfer"], student_factory=None, make_policy=None,
+                teacher_model="reference", teacher_revision="test", tool_schema_hash="test",
+                verifier_revision="test", student_adapter="student", round_no=1, per_family=1,
+                seed_offset=1370000, log=lambda *_: None)
+        self.assertEqual(stats["accepted"], 1)
+        self.assertEqual(stats["errors"], 0)
+        self.assertEqual(stats["shortened_cuts"], 1)
+        corpus.add.assert_called_once_with("verified trajectory")
+
     def test_the_student_sees_every_training_wording_within_the_episode_budget(self):
         from types import SimpleNamespace
         from unittest.mock import patch
