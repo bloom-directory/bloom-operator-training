@@ -2,6 +2,31 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The first longer GRPO phase saved four updates from 09:53 to 10:45 UTC.
+Discovery, ERC-20, all-chain, three-chain and sweep groups supplied outcome or
+command contrasts. The approval-continuation group rewarded seven commands
+over eleven; flat stage-only and full-transfer groups were excluded. Frozen
+reference hashes stayed unchanged and repeated training likelihoods matched
+exactly. No held-out comparison from this phase had yet run.
+
+Auditing the fifth batch exposed another false penalty: a completed ENS
+transfer reported its correct resolved address and exact amount in wei, but
+the grader required the ENS name and decimal ETH spelling. The batch was
+stopped before any fifth checkpoint was saved. Transfer reports now accept
+these equivalent forms while retaining actual transfer/evidence checks.
+A real transaction test accepts the equivalent report and rejects incorrect
+amounts, units, recipients and an empty completion claim. The next phase starts
+from immutable epoch-004, with a fresh optimizer and fresh TRAIN prompts;
+the original SFT reference remains fixed. Its comparison must use a fresh
+baseline under the corrected grader. This grader fix is not a learning gain.
+
+The final serving parity correction normalizes only the known Bash tool's
+machine-specific temporary-directory sentence, and only when the remaining
+schema matches exactly. Real OpenCode 1.18.16's rendered system prompt and
+tool contract then match training. Unknown schemas/instructions pass through
+unchanged; execution directories and permissions are untouched. The protocol
+fixture does not substitute for the selected adapter's real-triad TUI test.
+
 The longer session started at 07:04 UTC from source `335250b`. Its fresh bank
 contains all 781 seen training wordings across 61 families, at TRAIN offset
 1380000. All 781 independently replayed with zero divergences, wrong verdicts

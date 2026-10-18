@@ -322,6 +322,29 @@ def normalize_bloom_system(content: str) -> str:
     return content
 
 
+def normalize_bloom_tools(tools: list | None) -> list | None:
+    """Keep the known Bash schema stable across OpenCode's temporary homes.
+
+    Only an otherwise exact copy of the trained contract is normalized. This
+    scratch-directory hint is outside Bloom's literal command surface; client
+    execution settings and permissions are not changed.
+    """
+    if not tools or len(tools) != 1 or not isinstance(tools[0], dict):
+        return tools
+    tool = tools[0]
+    function = tool.get("function")
+    if not isinstance(function, dict) or not isinstance(function.get("description"), str):
+        return tools
+    description = re.sub(
+        r"(?m)^Use `/[^`\n]+/opencode` for temporary work outside the workspace\.",
+        "Use `/tmp/opencode` for temporary work outside the workspace.",
+        function["description"],
+    )
+    normalized = {**tool, "function": {**function, "description": description}}
+    trained = json.loads((ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
+    return [trained] if normalized == trained else tools
+
+
 def wire_to_template(messages: list[Message]) -> list[dict]:
     """OpenAI-shaped messages to what a chat template expects."""
     out = []
@@ -401,7 +424,7 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None, dict]:
     tok, model = state["tok"], state["model"]
     text = tok.apply_chat_template(
         wire_to_template(req.messages),
-        tools=req.tools or None,
+        tools=normalize_bloom_tools(req.tools) or None,
         tokenize=False,
         add_generation_prompt=True,
         enable_thinking=False,

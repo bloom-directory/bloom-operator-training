@@ -109,6 +109,37 @@ class ContextAndUsage(unittest.TestCase):
         self.assertEqual(SERVER.models()["data"][0]["context_length"], limit["context"])
 
 
+class ToolDescriptionParity(unittest.TestCase):
+    def contract(self):
+        import json
+        return json.loads((SERVER.ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
+
+    def test_machine_specific_scratch_hint_does_not_change_the_model_contract(self):
+        import copy
+        expected = self.contract()
+        actual = copy.deepcopy(expected)
+        actual["function"]["description"] = actual["function"]["description"].replace(
+            "`/tmp/opencode`", "`/a/training/checkout/runs/opencode-tmp/opencode`")
+        untouched = copy.deepcopy(actual)
+        self.assertEqual(SERVER.normalize_bloom_tools([actual]), [expected])
+        self.assertEqual(actual, untouched)
+
+    def test_unknown_tool_instructions_or_argument_schemas_are_not_rewritten(self):
+        import copy
+        for change in ("description", "parameters"):
+            tool = copy.deepcopy(self.contract())
+            tool["function"]["description"] = tool["function"]["description"].replace(
+                "`/tmp/opencode`", "`/other/temp/opencode`")
+            if change == "description":
+                tool["function"]["description"] += "\nA different client's additional instruction."
+            else:
+                tool["function"]["parameters"]["properties"]["extra"] = {"type": "string"}
+            tools = [tool]
+            self.assertIs(SERVER.normalize_bloom_tools(tools), tools)
+        for tools in (None, [], [self.contract(), self.contract()]):
+            self.assertIs(SERVER.normalize_bloom_tools(tools), tools)
+
+
 class DeploymentEvaluationParity(unittest.TestCase):
     def test_evaluation_and_serving_send_or_refuse_the_same_generated_call(self):
         import json

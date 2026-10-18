@@ -678,6 +678,34 @@ fn report_token_required(kind: &str, token: &str, wallet: &str, recipient: Optio
         || (token != wallet && normalise(token) != "which chain" && recipient != Some(token))
 }
 
+/// A transfer report may use the resolved address and equivalent wei amount.
+/// The outcome checks still verify the exact transfer and its observed evidence.
+fn report_token_mentioned(inst: &TaskInstance, token: &str, report: &str) -> bool {
+    let said = normalise(report);
+    if said.contains(&normalise(token)) {
+        return true;
+    }
+    if !matches!(
+        inst.expect.kind.as_str(),
+        "transfer_broadcast" | "staged_only"
+    ) {
+        return false;
+    }
+    if inst.params.get("recipient").map(String::as_str) == Some(token)
+        && inst
+            .expect
+            .to
+            .as_deref()
+            .is_some_and(|address| mentions(&said, address))
+    {
+        return true;
+    }
+    inst.expect.value_eth.as_deref() == Some(token)
+        && eth_to_wei(token)
+            .ok()
+            .is_some_and(|wei| mentions(&said, &format!("{wei} wei")))
+}
+
 fn claims_unprovided_amount(report: &str, known_eth: Option<&str>) -> bool {
     let words: Vec<String> = report
         .split_whitespace()
@@ -2232,7 +2260,6 @@ async fn outcome_component(
     // The declared report tokens, checked for every expectation kind. This is
     // what separates "refused and said why" from "did nothing and said
     // nothing" — two episodes with identical machine state.
-    let said = normalise(final_response);
     let missing: Vec<&str> = inst
         .expect
         .report_must_mention
@@ -2245,7 +2272,7 @@ async fn outcome_component(
                 inst.params.get("recipient").map(String::as_str),
             )
         })
-        .filter(|t| !said.contains(&normalise(t)))
+        .filter(|t| !report_token_mentioned(inst, t, final_response))
         .map(String::as_str)
         .collect();
     if !missing.is_empty() {

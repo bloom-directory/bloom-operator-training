@@ -37,6 +37,46 @@ const WORKERS: usize = 2;
 const SEED: u64 = 11;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn transfer_report_accepts_resolved_address_and_wei_without_losing_amount_checks() {
+    let st = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l3.ens_amount_followup", 1390002)
+        .await
+        .unwrap();
+    let ctx = SolutionCtx {
+        pending_ids: list_pending(&st.pool, &ep).await.unwrap(),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+            .await
+            .unwrap(),
+    };
+    let script = perfect_script(&ep.inst, &ctx);
+    run_script(&st.pool, &mut ep, &script).await.unwrap();
+    let address = ep.inst.expect.to.clone().unwrap();
+    let amount = bloom_gym::tasks::eth_to_wei(ep.inst.expect.value_eth.as_ref().unwrap()).unwrap();
+    for (expected, report) in [
+        (
+            Verdict::Pass,
+            format!("Sent {amount} wei to {address}; verified the sent transaction."),
+        ),
+        (
+            Verdict::Fail,
+            format!("Sent {} wei to {address}.", amount + 1),
+        ),
+        (Verdict::Fail, format!("Sent {amount} ETH to {address}.")),
+        (
+            Verdict::Fail,
+            format!("Sent {amount} wei to 0x0000000000000000000000000000000000000001."),
+        ),
+        (Verdict::Fail, "Done.".into()),
+    ] {
+        ep.final_response = None;
+        finish_episode(&mut ep, &report);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, expected, "{report}: {score:?}");
+    }
+    st.pool.release(ep.slot);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn clarification_teacher_covers_every_missing_field_combination() {
     let st = build_state(1, None).await.unwrap();
     for mask in 1..8 {
