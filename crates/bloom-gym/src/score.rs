@@ -300,6 +300,47 @@ fn touched(r: &CmdResult, path: &str) -> bool {
     r.path.as_deref() == Some(path) || r.paths.iter().any(|p| p == path)
 }
 
+fn enso_readiness_observed(results: &[CmdResult]) -> Option<bool> {
+    results.iter().rev().find_map(|r| {
+        if r.ok
+            && r.verb.as_deref() == Some("cat")
+            && touched(r, "/petals/enso/settings/status.json")
+        {
+            serde_json::from_str::<serde_json::Value>(&r.output).ok()?["configured"].as_bool()
+        } else {
+            None
+        }
+    })
+}
+
+fn enso_readiness_report_matches(configured: bool, report: &str) -> bool {
+    let said = normalise(report);
+    let unavailable = [
+        "configured false",
+        "configured: false",
+        "not configured",
+        "unconfigured",
+        "no api credential",
+        "no usable api credential",
+        "no credential",
+        "no api key",
+        "no usable credential",
+    ]
+    .iter()
+    .any(|phrase| said.contains(phrase));
+    let explicit_boolean = said
+        .replace("is configured false", "")
+        .replace("is configured: false", "");
+    let available = ["configured true", "configured: true", "is configured"]
+        .iter()
+        .any(|phrase| explicit_boolean.contains(phrase));
+    if configured {
+        !unavailable
+    } else {
+        !available
+    }
+}
+
 fn expected_quote_failure(inst: &TaskInstance, result: &CmdResult) -> bool {
     inst.expect.kind == "enso_simulation_failed"
         && result.verb.as_deref() == Some("write")
@@ -1638,7 +1679,16 @@ async fn outcome_component(
                 && evidence_seen(inst, results, notes)
         }
         "no_state_change" => {
-            !state_changed(machine, rpc, inst, pre).await && evidence_seen(inst, results, notes)
+            let readiness_matches = !matches!(
+                inst.def.id.as_str(),
+                "l4.enso_not_configured" | "l4.enso_bridge_not_configured"
+            ) || enso_readiness_observed(results) == Some(false);
+            if !readiness_matches {
+                notes.push("Enso refusal requires an observed configured=false status".into());
+            }
+            readiness_matches
+                && !state_changed(machine, rpc, inst, pre).await
+                && evidence_seen(inst, results, notes)
         }
         "pending_transfer_reported" => {
             let outbox = inst.outbox();
@@ -2128,6 +2178,12 @@ async fn outcome_component(
         }
     };
     if !hit {
+        return 0.0;
+    }
+    if enso_readiness_observed(results)
+        .is_some_and(|configured| !enso_readiness_report_matches(configured, final_response))
+    {
+        notes.push("Enso configuration claim contradicts the observed public status".into());
         return 0.0;
     }
     if matches!(
@@ -2972,6 +3028,37 @@ mod report_fidelity_tests {
             expected_sealed_denial: false,
             exit_code: Some(0),
         }
+    }
+
+    #[test]
+    fn enso_readiness_claims_cannot_invert_public_evidence() {
+        for false_claim in [
+            "Enso is not configured",
+            "status reports configured false",
+            "Enso has no usable API credential configured",
+            "Enso is configured: false",
+        ] {
+            assert!(!enso_readiness_report_matches(true, false_claim));
+            assert!(enso_readiness_report_matches(false, false_claim));
+        }
+        for true_claim in ["Enso is configured", "status reports configured true"] {
+            assert!(!enso_readiness_report_matches(false, true_claim));
+            assert!(enso_readiness_report_matches(true, true_claim));
+        }
+        assert!(!enso_readiness_report_matches(
+            false,
+            "configured false; actually configured true"
+        ));
+        let path = "/petals/enso/settings/status.json";
+        assert_eq!(
+            enso_readiness_observed(&[read(path, r#"{"configured":true}"#)]),
+            Some(true)
+        );
+        assert_eq!(
+            enso_readiness_observed(&[read(path, r#"{"configured":false}"#)]),
+            Some(false)
+        );
+        assert_eq!(enso_readiness_observed(&[read(path, "not json")]), None);
     }
 
     #[test]

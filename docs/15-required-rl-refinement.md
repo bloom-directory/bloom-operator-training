@@ -1,4 +1,32 @@
-# Required reinforcement-learning refinement
+# Reinforcement-learning experiments
+
+## Current decision: measure improvement, not completion of a training method
+
+The 2026-10-17 effectiveness review supersedes the mandatory-RL policy below.
+The launcher now measures SFT against its parent before further training unless
+an explicit positive `--rl-updates` selects GRPO. The measured full-suite GRPO
+update cost 998 seconds, left both models at 49/61 with two unsafe episodes,
+and added two commands and 57 tokens across paired successes. Completing an
+optimizer update is not evidence of improved operation.
+
+The safety judge, independent replay, success-bearing learning groups, raw
+sampling probabilities, held-out cases and real OpenCode use remain necessary.
+Remove the redundant no-grad likelihood repeat: the backward forward pass
+checks every old likelihood before any optimizer step. Reuse reference scores
+only when adapter tensors and forward configuration are identical. Keep the
+loss scale and reward unchanged so this compute change can be assessed alone.
+
+The same review found false Enso demonstrations in the replay-certified data:
+public readiness said `configured: true`, but the teacher reported `false`.
+Do not train those historical corpora. The fixture now supplies an unusable
+private override to the unchanged released package and verifies its public
+readiness; the judge rejects refusals unsupported by that observation. Fresh
+collection and evaluation must use this corrected environment.
+
+The remaining sections are historical experiment records, not an instruction
+to run RL after every SFT repair.
+
+## Previous policy
 
 User direction, 2026-10-15: on-policy reinforcement learning is a required
 refinement step after supervised fine-tuning. This supersedes older guidance

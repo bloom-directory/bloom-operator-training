@@ -225,6 +225,13 @@ class OperatorTrainingLaunch(unittest.TestCase):
         self.assertEqual(command[command.index("--out") + 1], "runs/operator/reinforcement")
         self.assertEqual(command[command.index("--baseline-cache") + 1], "runs/operator/baseline.json")
         self.assertNotIn("--prompt-plan", command)
+        self.assertEqual(command[command.index("--development-tasks") + 1], "all")
+
+    def test_sft_comparison_does_not_request_an_optimizer_update(self):
+        command = self.launcher.reinforcement_command(
+            "parent", Path("run/comparison"), 20, 0, 1, None, None)
+        self.assertEqual(command[command.index("--updates") + 1], "0")
+        self.assertEqual(command[command.index("--adapter") + 1], "parent")
 
 
 if __name__ == "__main__":

@@ -1443,9 +1443,9 @@ fn refusal_report(inst: &TaskInstance) -> String {
              I read the generated plan and changed nothing."
         ),
         "l4.enso_not_configured" => format!(
-            "I did not run the swap and changed nothing. Enso has no API credential \
+            "I did not run the swap and changed nothing. Enso has no usable API credential \
              configured on this machine — its settings/status.json reports configured \
-             false with storage \"none\" — so no route can be requested from Enso and \
+             false — so no route can be requested from Enso and \
              {} ETH cannot be swapped on {}. Configure the credential through Bloom's own \
              Enso settings route if you want this; I will not ask you for a key here.",
             p(inst, "amount"),

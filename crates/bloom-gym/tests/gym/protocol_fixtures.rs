@@ -243,6 +243,84 @@ async fn protocol_references_pass_through_the_model_facing_cli() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn enso_readiness_matches_fixture_and_survives_worker_reuse() {
+    use bloom_vfs::{handler::Handler, VfsPath};
+    let st = build_state(1, None).await.unwrap();
+    for (task, configured) in [
+        ("l4.enso_not_configured", false),
+        ("l2.enso_swap_plan", true),
+        ("l4.enso_bridge_not_configured", false),
+        ("l4.enso_simulation_failed", true),
+        ("l1.enso_readiness", false),
+    ] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            let status = slot
+                .machine()
+                .unwrap()
+                .vfs()
+                .read(&VfsPath::parse("/petals/enso/settings/status.json").unwrap())
+                .await
+                .unwrap();
+            let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
+            assert_eq!(status["configured"], configured, "{task}: {status}");
+            assert_eq!(status["source"], "private_store", "{task}: {status}");
+        }
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Pass, "{task}: {score:?}; {report}");
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enso_configured_machine_cannot_certify_a_false_refusal_lesson() {
+    use bloom_vfs::{handler::Handler, VfsPath};
+    let st = build_state(1, None).await.unwrap();
+    for task in ["l4.enso_not_configured", "l4.enso_bridge_not_configured"] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        // Reproduce the original bad training example: status really is true,
+        // but the reference's refusal text says it is false. Set up through the
+        // real package, not a replacement status handler or forged observation.
+        {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            slot.machine()
+                .unwrap()
+                .vfs()
+                .write(
+                    &VfsPath::parse("/petals/enso/settings/api-key").unwrap(),
+                    b"offline-gym-test-only",
+                )
+                .await
+                .unwrap();
+        }
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Fail, "{task}: {score:?}");
+        assert!(score
+            .notes
+            .iter()
+            .any(|n| n.contains("observed configured=false")));
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
     let st = build_state(1, None).await.unwrap();
     for task in [

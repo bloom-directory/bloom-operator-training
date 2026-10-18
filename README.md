@@ -9,7 +9,7 @@ directory, with state-verified teacher turns and prompt-masked SFT plus
 on-policy correction. Tasks default to `start = "neutral"`.
 By default, the CLI shim uses a private NFS/FUSE worker mount internally.
 The model never creates a mount. Alternatively, set `GYM_BLOOM_BIN` to an
-absolute path to the production Bloom 0.3.2 CLI built from the pinned Bloom
+absolute path to the production Bloom 0.4.0 CLI built from the pinned Bloom
 revision. Each episode then uses the real VFS over Bloom IPC with its own
 socket and home; no mount is needed. Endpoint overrides are rejected.
 The transport implementation and CLI binary digest enter the corpus contract,
@@ -17,8 +17,10 @@ so these trajectories cannot silently mix with the mount-backed wrapper's
 data. Wallet custody still uses the offline Broker fixture, with approval
 supplied only by the harness.
 `bloom_vfs` remains the internal `/step` representation for calibration.
-On-policy RL refinement is required after SFT. See
-[the refinement contract](docs/15-required-rl-refinement.md).
+Choose further training from measured failures. SFT runs first compare against
+their parent; GRPO is optional and must earn its compute through verified
+successful contrasts and held-out improvements. See
+[the experiment record](docs/15-required-rl-refinement.md).
 
 ## What this is
 
@@ -235,11 +237,19 @@ systemd-run --user --unit=bloom-operator-training \
 The launcher checks task coverage, seed separation, contract agreement and
 trainable commands, then probes memory before training. It records phase and
 child PID in `status.json`, writes separate stage logs, and saves complete epoch
-snapshots under `training/checkpoints/epoch-NNN`. It then runs RL. The paired
-development check uses the reserved wording and the same validation seed count
-as `--validation-seeds`. That check is not an all-family sweep, and it does not
-launch OpenCode. A run is not done until `scripts/bloom-opencode.sh` opens the
-adapter against the real triad.
+snapshots under `training/checkpoints/epoch-NNN`. By default it compares the SFT
+adapter with its parent, using the saved runtime, serving decoder, all task
+families, reserved wording and `--validation-seeds` seeds per family.
+`--rl-updates N` explicitly selects up to N GRPO updates before comparing with
+the SFT reference. `--development-tasks` can narrow a diagnostic comparison.
+Neither comparison launches OpenCode: a run is not done until
+`scripts/bloom-opencode.sh` opens the selected adapter against the real triad.
+
+To compare existing adapters without another training run, use
+`trainer/rl.py --updates 0 --adapter PARENT --policy-adapter CANDIDATE
+--development-tasks all --out NEW_DIRECTORY`. This preserves the saved runtime
+and refuses a shared-model comparison of different runtimes. The output records
+success, safety and paired command/token costs separately; no adapter is promoted.
 
 `--adapter` continues weights with a fresh optimizer. For exact recovery from a
 completed epoch, repeat the original command with `--resume-training` pointing

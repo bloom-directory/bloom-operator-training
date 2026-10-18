@@ -116,9 +116,9 @@ the accepted trajectories; `corpus.rejected.jsonl` holds summaries of what did
 not qualify, which is the only way to notice a family the teacher cannot solve
 rather than merely one it was unlucky on.
 
-## Required RL and legacy single-turn commands
+## Optional RL and legacy single-turn commands
 
-On-policy RL must refine the SFT adapter. See `15-required-rl-refinement.md`.
+Choose on-policy RL from measured training contrasts. See `15-required-rl-refinement.md`.
 The commands below target the legacy single-turn trainer and do not complete
 multi-turn operator RL.
 

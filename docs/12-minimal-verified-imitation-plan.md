@@ -521,7 +521,8 @@ the full aggregate corpus. The present SFT run is short; fresh retraining is
 simpler and more reproducible than restoring optimizers or repeatedly tuning a
 drifting adapter.
 
-Keep the legacy trainer until agent-lane RL replaces it. RL refinement is required.
+Agent-lane RL is available when measured successful contrasts justify it.
+It is not required after every SFT run; compare SFT with its parent first.
 
 ## Build order
 

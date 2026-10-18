@@ -413,6 +413,19 @@ async fn arrange(
         }
     }
 
+    if inst.def.fixture.petal.as_deref() == Some("enso") {
+        let status: serde_json::Value = serde_json::from_slice(
+            &machine
+                .vfs()
+                .read(&VfsPath::parse("/petals/enso/settings/status.json")?)
+                .await?,
+        )?;
+        anyhow::ensure!(
+            status["configured"].as_bool() == Some(inst.def.fixture.enso_configured),
+            "Enso public readiness disagrees with the requested fixture"
+        );
+    }
+
     if inst.def.fixture.erc20 {
         let code = crate::fixtures::erc20_read_code(
             inst.params["token_raw"].parse()?,

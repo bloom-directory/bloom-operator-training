@@ -337,7 +337,7 @@ loudly if it does.
    ~4,900 warnings during one calibration sweep, and a noticeable slowdown.
    Upstream exposes no disabled-chain setting, so this is the least invasive
    option available; if v0.3.x ever adds one, take it.
-6. **On-policy RL refinement is required after SFT.** Implement and verify
+6. **Historical RL requirement; superseded by the effectiveness review.** Implement and verify
    agent-lane GRPO. The legacy single-turn trainer does not fulfill this.
    No SFT plateau or DPO gate is a prerequisite. Low reward variance requires
    better sampling/reward checks. See `docs/15-required-rl-refinement.md`.
