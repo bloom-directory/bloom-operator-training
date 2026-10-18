@@ -2,6 +2,28 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The saved FP32 GRPO checkpoint's varied-URL probe completed 3/4 held-out
+validation cases with zero unsafe episodes: approval continuation, wallet
+creation/funding and Solana transfer passed. The final awaiting-approval report
+omitted its URL, matching the old reference lesson. This is evidence that the
+model can copy unfamiliar ceremony tokens, but needs the final-report repair.
+Probe: `runs/effectiveness1017/ceremony-probe/summary.json` (seed74008).
+
+Fresh collection also exposed a teacher-only import error: the CLI returns
+`ceremony_url:` in plain text, while the teacher only parsed JSON. Source
+`102212f` fixes that extraction; all355 Python tests pass. The initial failed
+bank is preserved and excluded. Its replacement contains68 fresh TRAIN
+trajectories across17 families, including all11 approval families and balance/
+discovery retention examples. All68 independently replayed, with zero errors,
+divergences or verdict differences; hash`sha256:a3ea9b1383ed92a8b41eb2a14154a5c6`.
+The focused SFT repair is running from the GRPO weights. Its BF16 parent copy
+changes only saved autocast metadata, with identical weight bytes recorded in
+`ceremony-parent-runtime.json`; before/after SFT uses that same BF16 runtime.
+Memory verification passed at7821 tokens and5680MiB peak allocation.
+Full paired61-task SFT comparison and a separate matched comparison against
+the original SFT weights are queued. No final TEST or real-triad TUI test has
+yet been completed; no adapter has been promoted.
+
 At 11:48 UTC the corrected GRPO phase saved one further update (eight verified
 rollouts, funding and ENS amount completion contrasts). The frozen reference
 remained unchanged; repeat error was zero, maximum sampling correction 0.0457,
