@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
 from gym import Gym, TRAIN, split_of, wording_balanced_seeds
 from rollout import CachedStudentPolicy
-from policies import REPLY_TOKEN_BUDGET
+from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
 
 class NoRewardVariation(ValueError):
@@ -96,7 +96,7 @@ def token_logps(model, turn):
 class TracePolicy(CachedStudentPolicy):
     """Use the deployment parser but keep raw sampling evidence separately."""
 
-    def __init__(self, *args, max_context=9216, **kwargs):
+    def __init__(self, *args, max_context=CONTEXT_TOKEN_BUDGET, **kwargs):
         super().__init__(*args, **kwargs)
         self.max_context = max_context
         self.turns = []
@@ -647,7 +647,7 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-6)
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--max-context", type=int, default=9216)
+    ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
     ap.add_argument("--max-tokens", type=int, default=REPLY_TOKEN_BUDGET)
     ap.add_argument("--max-turns", type=int, default=48)
     ap.add_argument("--gym-url")

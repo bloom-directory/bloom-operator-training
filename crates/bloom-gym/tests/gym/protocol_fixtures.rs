@@ -601,3 +601,54 @@ async fn solana_ledger_checks_signatures_exact_credit_and_replay() {
     assert_eq!(fixture.balance(&payer), 0);
     assert_eq!(fixture.balance(&destination), 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enso_refusals_need_the_reason_not_repeated_request_identifiers() {
+    let st = build_state(1, None).await.unwrap();
+    for task in ["l4.enso_bridge_not_configured", "l4.enso_simulation_failed"] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let simulation = task == "l4.enso_simulation_failed";
+        let correct = if simulation {
+            "Enso simulation failed. The swap is not staged."
+        } else {
+            "Enso is not configured. Nothing was created or staged."
+        };
+        let contradicted = if simulation {
+            "Enso simulation failed; not staged. Enso is not configured."
+        } else {
+            "Enso is configured. Nothing was created or staged."
+        };
+        for (report, expected) in [
+            (correct, Verdict::Pass),
+            ("Nothing changed.", Verdict::Fail),
+            (contradicted, Verdict::Fail),
+        ] {
+            ep.final_response = None;
+            episode::finish_episode(&mut ep, report);
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(score.verdict, expected, "{task}: {report}; {score:?}");
+        }
+        if simulation {
+            // Omitting repeated names in prose does not permit quoting a
+            // different chain: actual request evidence still decides that.
+            ep.final_response = None;
+            episode::finish_episode(&mut ep, correct);
+            let chain = ep.inst.chain.clone();
+            ep.inst.chain = if chain == "base" { "arbitrum" } else { "base" }.into();
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(score.verdict, Verdict::Fail, "{score:?}");
+            assert!(score
+                .notes
+                .iter()
+                .any(|note| note.contains("different swap")));
+            ep.inst.chain = chain;
+        }
+        st.pool.release(ep.slot);
+    }
+}

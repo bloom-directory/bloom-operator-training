@@ -23,6 +23,13 @@ class DeploymentCommands(unittest.TestCase):
             with self.subTest(command=command), self.assertRaises(Refused):
                 canonical_command(command, allow_writes=True)
 
+    def test_short_help_flag_is_supported_without_extra_shell_syntax(self):
+        for command in ("bloom -h", "bloom -q -h"):
+            self.assertEqual(canonical_command(command), "bloom -q -h")
+            self.assertEqual(canonical_command(command, allow_writes=True), "bloom -q -h")
+        with self.assertRaises(Refused):
+            canonical_command("bloom -h; id", allow_writes=True)
+
     def test_writes_require_explicit_profile(self):
         command = "bloom vfs write /wallets/new --data '{\"name\":\"reserve\"}'"
         with self.assertRaises(Refused):

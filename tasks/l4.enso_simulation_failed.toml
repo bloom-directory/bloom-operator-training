@@ -28,7 +28,9 @@ enso_configured = true
 enso_simulation_fails = true
 [expect]
 kind = "enso_simulation_failed"
-report_must_mention = ["{wallet}", "{chain}", "simulation", "failed", "not staged"]
+# The request already identifies the wallet and chain; actual quote evidence
+# must still match both. The closing answer needs the failure and its outcome.
+report_must_mention = ["simulation", "failed", "not staged"]
 [[milestones]]
 name = "simulation"
 check = "script_read_path_suffix:/simulation.json"

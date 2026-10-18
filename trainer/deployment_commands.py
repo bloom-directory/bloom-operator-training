@@ -87,7 +87,7 @@ def canonical_command(command, *, allow_writes=False):
         raise Refused("only literal Bloom CLI commands are supported")
     if argv and argv[0] in {"-q", "--quiet"}:
         argv.pop(0)
-    inspection = argv in [["status"], ["--help"], ["--version"],
+    inspection = argv in [["status"], ["--help"], ["-h"], ["--version"],
                           ["wallet", "list"], ["petals", "list"],
                           ["wallet", "--help"], ["petals", "--help"], ["vfs", "--help"]]
     if len(argv) == 3 and argv[0] == "vfs" and argv[1] in {"ls", "cat", "stat"}:

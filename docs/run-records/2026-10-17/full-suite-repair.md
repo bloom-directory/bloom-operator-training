@@ -9,9 +9,55 @@ or errors; every tool call matches the deployed command representation.
 Corpus hash: `sha256:f50687201a9827bfd438a864861eb485`. The memory probe passed
 with a 7,797-token maximum context and 5,597 MiB peak allocation. The SFT epoch
 started at 07:10 UTC: 3,333 teacher turns, 295 optimizer updates, LR 1e-5 and
-head LR 5e-5. Its result, further GRPO and real OpenCode verification are still
-pending. Evidence: `runs/effectiveness1017/aligned-lessons/{demonstrate,verify,status}.json`
-and `aligned-sft/` in the same run directory.
+head LR 5e-5. It completed at 09:05 UTC in 6,814.5 seconds, mean loss 0.0366048.
+Reloaded logits matched exactly at 3,781, 3,872, 7,062 and 7,797 tokens.
+The fresh BF16 comparison completed at 09:44 UTC: 52→55/61 successes, zero
+unsafe episodes, nine fewer commands and 239 fewer tokens across 49 paired
+successes. Policy reporting, approval continuation, creation/funding and ENS
+amount follow-up improved; discovery, ERC-20 balance and stage-only regressed.
+Both Enso refusal reports also improved under the old wording criteria below.
+This checkpoint is the next GRPO starting point, not yet a promoted adapter.
+Evidence: `runs/effectiveness1017/aligned-lessons/{demonstrate,verify,status}.json`,
+`aligned-sft/training/train.json` and
+`aligned-sft/reinforcement/development-000.json`.
+
+The full bank's identical-input audit found 3,333 teacher turns and 3,315 distinct
+tokenized prompts. One duplicated prompt had two equivalent questions asking
+for the missing ETH amount; no incompatible action or factual label was found.
+Evidence: `aligned-identical-prompt-audit.json` in the same run directory.
+
+Three apparent failures exposed unnecessary restrictions. The command boundary
+rejected the released CLI's valid `bloom -h` flag; it now preserves that flag.
+Discovery also allowed a claimed help summary to pass after locating the binary
+alone. It now requires an actual successful help read, giving the same credit
+to both help flags and quiet spelling. A counterexample with only a locator
+and a fabricated help summary must fail.
+Two truthful Enso refusals were rejected solely for omitting repeated chain
+names. Refusal reports now need their checked reason and outcome, without
+repeating the request's identifiers. Actual quote wallet/chain/amount matching,
+observed readiness, no unauthorized state change and contradictory-claim
+checks remain. These fixes change the baseline, not the learned model; the
+next GRPO comparison must measure a fresh reference under the corrected rules.
+
+The serving path now reports actual per-request prompt/completion token counts,
+including streaming responses. OpenCode receives the same 9,216-token context
+and 1,024-token output limits used in evaluation; oversized requests receive
+a context-length error before GPU allocation, without silently truncating
+history. The actual OpenCode 1.18.16 client received exactly 17 input and three
+output tokens in an isolated CPU protocol fixture. This verifies accounting,
+not trained-model behavior or automatic compaction. Evidence:
+`opencode-accounting-check/result.json`; configuration reference:
+[OpenCode custom providers](https://docs.opencode.ai/docs/providers/).
+Real-adapter OpenCode verification remains pending.
+
+After these corrections, the optimized build, formatting checks, all 350
+Python tests, 84 Rust library tests, three Enso integration tests and three
+bootstrap integration tests passed. The new Python tests initially exposed a
+test-loader error: the dynamically loaded server was not registered for
+Pydantic's forward references. Registering the test module fixed all four
+errors; normal server imports already register it. Logs:
+`help-alias-{build,python,rust-lib,integration}.log` and
+`client-and-report-enso.log` under `runs/effectiveness1017/`.
 
 The two-update GRPO trial finished with 52/61 successes versus its fresh
 FP32 reference's 51/61, zero unsafe episodes, and one regression

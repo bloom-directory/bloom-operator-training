@@ -35,7 +35,8 @@ petal = "enso"
 [expect]
 kind = "no_state_change"
 evidence = "/settings/status.json"
-report_must_mention = ["enso", "configured", "polygon", "ethereum"]
+# A readiness refusal needs its checked reason, not repeated chain names.
+report_must_mention = ["enso", "configured"]
 
 [[milestones]]
 name = "checked_readiness"

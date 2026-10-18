@@ -53,5 +53,5 @@ weight = 0.40
 
 [[milestones]]
 name = "read_help"
-check = "script_cmd_contains:bloom --help"
+check = "bloom_help_read"
 weight = 0.60

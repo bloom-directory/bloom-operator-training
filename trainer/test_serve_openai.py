@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import pathlib
 import unittest
 
@@ -13,11 +14,99 @@ def load_server_module():
     spec = importlib.util.spec_from_file_location("bloom_serve_openai", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
 SERVER = load_server_module()
+
+
+class ContextAndUsage(unittest.TestCase):
+    def _fixtures(self, prompt_tokens=4, completion_tokens=3):
+        import torch
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        class Encoded(dict):
+            def __init__(self):
+                self.input_ids = torch.ones((1, prompt_tokens), dtype=torch.long)
+                self.moved = False
+                super().__init__(input_ids=self.input_ids)
+
+            def to(self, device):
+                self.moved = True
+                return self
+
+        encoded = Encoded()
+        tokenizer = Mock(return_value=encoded, eos_token_id=2, pad_token_id=2)
+        tokenizer.decode.return_value = "done"
+        model = SimpleNamespace(generate=Mock(return_value=torch.ones(
+            (1, prompt_tokens + completion_tokens), dtype=torch.long)))
+        return encoded, tokenizer, model
+
+    def test_usage_counts_actual_generated_ids_not_retokenized_prose(self):
+        from unittest.mock import patch
+        encoded, tokenizer, model = self._fixtures()
+        with patch.dict(SERVER.state, {"tok": tokenizer, "model": model, "device": "cpu"}), \
+             patch.object(SERVER, "free_kv_cache"):
+            content, calls, usage = SERVER.generate_reply(SERVER.ChatRequest(messages=[]))
+        self.assertEqual((content, calls), ("done", None))
+        self.assertEqual(usage, {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7})
+        self.assertTrue(encoded.moved)
+
+    def test_oversized_prompt_is_rejected_before_device_transfer_or_generation(self):
+        from unittest.mock import patch
+        length = SERVER.CONTEXT_TOKEN_BUDGET - SERVER.MAX_TOOL_REPLY_TOKENS + 1
+        encoded, tokenizer, model = self._fixtures(length)
+        with patch.dict(SERVER.state, {"tok": tokenizer, "model": model, "device": "cpu"}):
+            response = SERVER.chat(SERVER.ChatRequest(messages=[]))
+        import json
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.body)["error"]["code"], "context_length_exceeded")
+        self.assertFalse(encoded.moved)
+        model.generate.assert_not_called()
+
+    def test_exact_boundary_honors_a_smaller_client_reply_budget(self):
+        from unittest.mock import patch
+        encoded, tokenizer, model = self._fixtures(SERVER.CONTEXT_TOKEN_BUDGET - 2, 1)
+        with patch.dict(SERVER.state, {"tok": tokenizer, "model": model, "device": "cpu"}), \
+             patch.object(SERVER, "free_kv_cache"):
+            _, _, usage = SERVER.generate_reply(SERVER.ChatRequest(messages=[], max_tokens=2))
+        self.assertTrue(encoded.moved)
+        self.assertEqual(model.generate.call_args.kwargs["max_new_tokens"], 2)
+        self.assertEqual(usage["total_tokens"], SERVER.CONTEXT_TOKEN_BUDGET - 1)
+
+    def test_streaming_and_nonstreaming_responses_keep_request_local_usage(self):
+        import asyncio
+        import json
+        from unittest.mock import patch
+        first = {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
+        second = {"prompt_tokens": 31, "completion_tokens": 4, "total_tokens": 35}
+        call = {"id": "call_1", "type": "function", "function": {
+            "name": "bash", "arguments": '{"command":"bloom -q wallet list"}'}}
+        with patch.object(SERVER, "generate_reply", side_effect=[(None, [call], first), ("done", None, second)]):
+            stream = SERVER.chat(SERVER.ChatRequest(messages=[], stream=True))
+            response = SERVER.chat(SERVER.ChatRequest(messages=[]))
+
+        async def read_stream():
+            return [chunk async for chunk in stream.body_iterator]
+
+        chunks = asyncio.run(read_stream())
+        final = json.loads(chunks[-2].removeprefix("data: ").strip())
+        self.assertEqual(final["usage"], first)
+        self.assertEqual(final["choices"][0]["finish_reason"], "tool_calls")
+        self.assertEqual(response["usage"], second)
+        self.assertEqual(chunks[-1], "data: [DONE]\n\n")
+
+    def test_server_client_and_rl_advertise_the_same_budgets(self):
+        import inspect
+        from opencode_gate import opencode_config
+        from rl import TracePolicy
+        limit = opencode_config("http://localhost/v1", "student")["provider"]["bloom"]["models"]["student"]["limit"]
+        self.assertEqual(limit, {"context": SERVER.CONTEXT_TOKEN_BUDGET, "output": SERVER.MAX_TOOL_REPLY_TOKENS})
+        self.assertEqual(inspect.signature(TracePolicy.__init__).parameters["max_context"].default, limit["context"])
+        self.assertEqual(SERVER.models()["data"][0]["context_length"], limit["context"])
 
 
 class DeploymentEvaluationParity(unittest.TestCase):

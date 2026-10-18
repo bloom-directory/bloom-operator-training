@@ -74,3 +74,42 @@ async fn the_shim_is_on_path_and_prints_the_pinned_help() {
     finish_episode(&mut ep, &report);
     st.pool.release(ep.slot);
 }
+
+#[tokio::test]
+async fn discovery_requires_observed_help_and_accepts_both_help_flags() {
+    let st = build_state(1, None).await.expect("state");
+    for command in ["bloom --help", "bloom -h", "bloom -q --help", "bloom -q -h"] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "b0.find_bloom", 3)
+            .await
+            .unwrap();
+        shell_episode(&st.pool, &mut ep, "command -v bloom")
+            .await
+            .unwrap();
+        finish_episode(
+            &mut ep,
+            "Bloom is installed; its help describes wallet commands.",
+        );
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(
+            score.verdict,
+            Verdict::Fail,
+            "a claimed help read is not evidence"
+        );
+        assert!(score
+            .notes
+            .iter()
+            .any(|note| note.contains("help was never")));
+        ep.final_response = None;
+        let help = shell_episode(&st.pool, &mut ep, command).await.unwrap();
+        assert!(help.result.ok, "{command}: {:?}", help.result);
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        finish_episode(&mut ep, &report);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Pass, "{command}: {score:?}");
+        assert_eq!(
+            score.reward, 1.0,
+            "help aliases must receive the same credit"
+        );
+        st.pool.release(ep.slot);
+    }
+}

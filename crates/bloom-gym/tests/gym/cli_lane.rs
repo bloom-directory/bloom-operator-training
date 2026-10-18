@@ -142,8 +142,7 @@ async fn shell_reads_and_writes_match_the_vfs() {
     assert!(
         plan.result.ok,
         "pending listing: {:?}; plan read: {:?}",
-        listing.result.output,
-        plan.result
+        listing.result.output, plan.result
     );
     assert!(
         plan.result.output.contains(&amount),

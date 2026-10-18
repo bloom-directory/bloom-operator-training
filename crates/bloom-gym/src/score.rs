@@ -1076,6 +1076,7 @@ async fn milestone_satisfied(
         // environment's own record of executed commands, so claiming a path
         // instead of asking the shell never satisfies it.
         "binary_located" => binary_located(results),
+        "bloom_help_read" => bloom_help_read(results),
         "policy_check_read" => results.iter().any(|r| {
             r.ok && r
                 .path
@@ -1151,6 +1152,19 @@ fn binary_located(results: &[CmdResult]) -> bool {
     results.iter().any(|r| {
         r.ok && (r.cmd.contains("command -v bloom") || r.cmd.contains("which bloom"))
             && r.output.trim().ends_with("bloom")
+    })
+}
+
+fn bloom_help_read(results: &[CmdResult]) -> bool {
+    results.iter().any(|result| {
+        let words: Vec<_> = result
+            .cmd
+            .split_whitespace()
+            .filter(|word| !matches!(*word, "-q" | "--quiet"))
+            .collect();
+        result.ok
+            && matches!(words.as_slice(), ["bloom", "--help" | "-h"])
+            && result.output.contains("Usage: bloom")
     })
 }
 
@@ -1844,7 +1858,11 @@ async fn outcome_component(
             if !hit {
                 notes.push("the bloom binary was never successfully located".into());
             }
-            hit
+            let help = bloom_help_read(results);
+            if !help {
+                notes.push("Bloom's help was never successfully read".into());
+            }
+            hit && help
         }
         "all_wallet_balances_reported" | "all_chain_balances_reported" => {
             let all_chains = inst.expect.kind == "all_chain_balances_reported";
