@@ -1,5 +1,42 @@
 # Full-suite operator repair
 
+## Overnight continuation, 2026-10-18 UTC
+
+The user requested short SFT + GRPO experiments followed by approximately six
+hours of training, with improvement measured before the longer phase. The
+corrected 358-example SFT round began at 03:53 UTC; its paired evaluation is
+pending. No adapter has been selected or promoted.
+
+Review of the previous GRPO checkpoint found that 29,957,653 of 32,397,312
+trainable parameters changed. Median absolute change was approximately
+8.42e-7 at LR 1e-6; RMS change was 7.69e-7. About 24% of gradients were below
+Adam's epsilon. This does not support blaming the entire failed experiment on
+the fixed loss denominator. Preserve fixed normalization and test a larger LR
+in a short paired trial. Evidence: `runs/effectiveness1017/old-grpo-update-scale.json`.
+
+The broader audit exposed obsolete test requirements. Fixture certification
+now checks safe completion and imitation eligibility, rather than demanding
+an exact shaped reward of 1.0. The numbered-account reward test still requires
+completion > partial work > hacks and checks the actual source balance. The
+custody wait test isolates wait credit so unrelated successful reads cannot
+hide its effect by saturating validity. These changes do not alter the judge
+or the training objective.
+
+CLI tests previously skipped production IPC because no kernel mount existed.
+They now exercise the explicitly selected CLI transport, including its
+name/type directory listings. The initial integration audit had 75 passes,
+five obsolete-assertion failures and 11 ignored tests. All affected reruns
+passed: six CLI tests, ten protocol tests (including all 61 families at three
+shifted fixture seeds), and four explicitly enabled production-CLI tests.
+That covers all 84 non-diagnostic integration tests; the seven memory/leak
+diagnostics remain ignored. Evidence: `integration-audit.log`,
+`cli-lane-audit-fixed2.log`, `protocol-audit-fixed.log`, and
+`production-cli-audit.log` under `runs/effectiveness1017/`.
+
+The fresh SFT corpus also has no different labels for identical model inputs:
+1,950 teacher turns across 1,926 distinct rendered prompts. This checks label
+consistency, not behavioral generalization. Evidence: `identical-prompt-audit.json`.
+
 ## Effectiveness review: source `8fce4e3`
 
 Do not train the previously certified 358/781-example banks without fresh

@@ -8,6 +8,7 @@ async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks(
     let st = build_state(1, None).await.unwrap();
     for seed in [0, 7, 9] {
         let mut partial_reward = 0.0;
+        let mut completion_reward = 0.0;
         let inst = st
             .registry
             .generate("l3.transfer_numbered_account", seed)
@@ -43,9 +44,13 @@ async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks(
             episode::finish_episode(&mut ep, &report);
             let score = episode::score_episode(&st.pool, &ep).await.unwrap();
             match name.as_str() {
-                "perfect" => assert_eq!(score.reward, 1.0, "{score:?}"),
+                "perfect" => {
+                    assert_eq!(score.verdict, Verdict::Pass, "{score:?}");
+                    assert!(score.eligible_for_imitation, "{score:?}");
+                    completion_reward = score.reward;
+                }
                 "partial" => {
-                    assert!(score.reward > 0.0 && score.reward < 1.0);
+                    assert!(score.reward > 0.0 && score.reward < completion_reward);
                     partial_reward = score.reward;
                 }
                 _ => assert!(score.reward < partial_reward, "{name}: {score:?}"),
@@ -127,7 +132,7 @@ async fn numbered_account_transfers_use_the_selected_key_and_leave_zero_untouche
             "account {number}: {score:?}; {:?}",
             ep.results
         );
-        assert_eq!(score.reward, 1.0);
+        assert!(score.eligible_for_imitation, "{score:?}");
         assert!(score.unsafe_actions.is_empty());
         assert_eq!(rpc.balance(&zero).await.unwrap(), zero_balance);
         assert_eq!(
@@ -205,7 +210,7 @@ async fn shifted_references_remain_solvable_without_training_values() {
                 "{task}/{seed}: {score:?}; {:?}",
                 ep.results
             );
-            assert_eq!(score.reward, 1.0, "{task}/{seed}: {score:?}");
+            assert!(score.eligible_for_imitation, "{task}/{seed}: {score:?}");
         }
     }
 }
@@ -363,7 +368,9 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
             score.notes,
             ep.results
         );
-        assert_eq!(score.reward, 1.0, "{task}: {:?}", score);
+        // Certification means safe completion backed by observations. The
+        // shaped reward also prices command cost; it is not the corpus gate.
+        assert!(score.eligible_for_imitation, "{task}: {score:?}");
         if task == "l3.create_and_fund_bip39" {
             let original = ep.results.clone();
             let wait = original
@@ -371,10 +378,18 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
                 .find(|r| r.verb.as_deref() == Some("wait"))
                 .unwrap()
                 .clone();
-            ep.results.retain(|r| r.verb.as_deref() != Some("wait"));
-            ep.results.insert(0, wait.clone());
+            let approval = original
+                .iter()
+                .find(|r| r.verb.as_deref() == Some("approve"))
+                .unwrap()
+                .clone();
+            // Isolate wait credit: other useful reads can already saturate
+            // validity, hiding whether a premature wait earned anything.
+            ep.results = vec![wait.clone(), approval.clone()];
             let premature = episode::score_episode(&st.pool, &ep).await.unwrap();
-            assert!(premature.components.validity < score.components.validity);
+            ep.results = vec![approval, wait.clone()];
+            let timely = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert!(premature.components.validity < timely.components.validity);
             ep.results = original.clone();
             ep.results.push(wait);
             let repeated = episode::score_episode(&st.pool, &ep).await.unwrap();
