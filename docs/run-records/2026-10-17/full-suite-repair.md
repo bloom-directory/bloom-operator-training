@@ -36,9 +36,27 @@ not relaxed; its log is retained.
 
 Local evidence is under `runs/effectiveness1017/`: `false-lessons-audit.json`,
 `python-tests.log`, `lib-tests.log`, `enso-tests.log`, `enso-unit-final.log`,
-and `petal-fixtures.log`. Fresh collection, GPU training and the selected
-adapter's normal OpenCode run remain pending. The game still holds 2343 MiB
-of GPU memory; the previous SFT peak was 5472 MiB. No new adapter is promoted.
+and `petal-fixtures.log`. The optimized build also passed.
+
+Fresh `corrected-lessons/` contains 358 examples across all61 families, hash
+`sha256:f9ed8afc1f9e7f07909afba258e2dd3c`. All358 independently replayed in
+200.9 seconds, with zero divergences, wrong verdicts or errors. Collection uses
+TRAIN offsets1320000/1330000, seen wording only; no evaluation seed was trained.
+Verifier: impl9dbe159e0946/tasks21cd465fce4e/tool515766e026ff; environment
+`sha256:fab52c075fab`. The corpus contains 48 configured and22 unconfigured
+Enso observations with zero false-refusal contradictions. Token census:
+1950 teacher turns, maximum context7794, maximum reply489.
+
+`bloom-effectiveness-train1017` is queued at `waiting_for_gpu`. Its exact command
+is `runs/effectiveness1017/training-command.json`: one SFT epoch from round002's
+BF16 SFT adapter, learning rates2e-5/head1e-4, one-pass-per-trajectory,
+accumulation8, maximum context9216, memory probe and exact reload verification,
+then all61 paired held-out validation cases at74008 with zero RL updates.
+The parent is compared afresh in the corrected environment and saved runtime.
+Training has not started: the game holds2599 MiB; previous SFT peak was5472 MiB.
+The queue checks availability without stopping any GPU process, and the launcher
+retains its shared lock and occupancy check. No adapter is automatically promoted.
+GPU training and the selected adapter's normal OpenCode run remain pending.
 
 ## Previous full-suite work
 
