@@ -566,8 +566,12 @@ class ReferencePolicy:
             public = message.get('content')
             if message.get('role') != 'tool' or not isinstance(public,dict) or not public.get('ok'):
                 continue
+            output = public.get('output') or ''
+            cli_url = re.search(r'(?m)^ceremony_url:\s*(https?://\S+)', output)
+            if cli_url:
+                return f'{report} Open {cli_url[1]}'
             try:
-                pending = [json.loads(public.get('output') or '')]
+                pending = [json.loads(output)]
             except (ValueError, TypeError):
                 continue
             while pending:

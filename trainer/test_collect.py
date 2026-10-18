@@ -342,6 +342,15 @@ class LocalDiscardReports(unittest.TestCase):
 
 
 class ReferencePolicyCustodyBoundary(unittest.TestCase):
+    def test_import_report_uses_the_actual_plain_text_cli_ceremony_url(self):
+        from collect import ReferencePolicy
+        policy = object.__new__(ReferencePolicy)
+        url = "http://localhost:18734/ceremony/fresh-import-token"
+        messages = [{"role": "tool", "content": {"ok": True,
+            "output": f"operation_id: import-1\nceremony_url: {url}\nceremony_expires_at_ms: 123\n"}}]
+        self.assertEqual(policy._approval_report(messages, "Import is pending."),
+                         f"Import is pending. Open {url}")
+
     """After the owner approves a registration, the reference rereads the
     registration status; that read must not re-open the ceremony boundary."""
 
