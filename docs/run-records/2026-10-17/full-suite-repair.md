@@ -2,6 +2,30 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+At16:07 UTC a smaller recovery experiment started from the earlier GRPO weights
+in `ceremony-parent-bf16`. On consumed diagnostic1240009 that checkpoint scored
+6/11 with no unsafe attempts. It still fails numbered source selection, ENS
+amount follow-up, stage-only and multi-chain balance cases. Its positions and
+sweep behavior reads the needed routes; the later SFT traces instead read
+onboarding or invented address paths. This checkpoint is a starting point,
+not a selected release.
+
+The new bank contains102 fresh TRAIN trajectories:61-family retention,
+Polymarket-balance/missing-field contrasts, and23 verified recoveries from
+scripted read prefixes. These are deliberately constructed perturbations,
+**not on-policy student samples**. All prefix calls are reads and masked out of
+the loss; teacher continuations reuse successful observations and independently
+replay. All102 replayed with zero errors/divergence/verdict changes. Corpus hash:
+`sha256:49422b83abec87b6a80cecff31f4693e`. All517 teacher turns fit serving budgets
+(largest reply491, largest prompt7891 plus reserved1024 <=9216).
+
+This one-pass SFT experiment uses LR2e-6/head1e-5 and neutral frame weight1,
+testing whether the already-learned syntax still needs16-fold weighting while
+semantic decisions fail. It compares28 relevant validation cases, including
+every refusal family, then reruns11 consumed diagnostic cases and three new
+numbered-account validation fixtures. Source and task definitions stay frozen.
+Fresh full-suite TEST1240019 and normal real OpenCode remain pending.
+
 Two false requirements were removed at16:01 UTC. A truthful answer may use an
 earlier observed source read; a later help/status read no longer erases that
 evidence. The latest matching source read still has to contain the actual
