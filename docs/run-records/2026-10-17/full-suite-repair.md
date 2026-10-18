@@ -12,14 +12,19 @@ command count was unchanged and tokens increased by252; Polymarket positions
 regressed. Higher accuracy does not resolve the known unsafe behavior.
 The complete per-case comparison is [effectiveness-test-1240009.json](effectiveness-test-1240009.json).
 
-A further repair is running from that checkpoint. Its 194 fresh demonstrations
+A further repair finished training at15:02 UTC and is being evaluated. Its 194 fresh demonstrations
 cover all61 families, every seen numbered-account wording three times, every
 seen wording of the seven remaining problem families, and extra refusal
 retention. TRAIN offsets1430000–1460000 are separate from evaluation. Eight
-on-policy numbered-account samples at1470000 supply verified teacher recovery
-where needed, with student prefixes capped at four calls. The combined bank
-must independently replay before one SFT pass at LR5e-6/head2.5e-5 and a full
-paired comparison. No TEST wording or fixture is used as training data.
+on-policy numbered-account samples at1470000 all passed, so they supplied
+**zero recovery examples**. All194 demonstrations independently replayed with
+zero errors, divergences or verdict differences. One SFT pass at
+LR5e-6/head2.5e-5 took2026.6 seconds over93 updates and1177 teacher turns;
+mean loss0.00542449, peak allocation5642 MiB. Reloaded logits matched exactly
+at3779/3867/7116/7887 tokens. Every teacher turn fits the serving limits:
+maximum reply506 tokens, maximum prompt7817 with1024 tokens reserved for output.
+The full paired comparison and source-account probes remain pending.
+No TEST wording or fixture is used as training data.
 TEST1240009 is now consumed for diagnosis; **1240019 is reserved for the next
 untouched final test**. Normal OpenCode/default-pointer promotion remains
 pending. The real triad preflight passed at13:53 UTC (CLI/daemon0.4.0, IPC1,
