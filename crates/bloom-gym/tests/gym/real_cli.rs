@@ -130,6 +130,46 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the pinned production CLI in GYM_BLOOM_BIN"]
+async fn production_cli_batch_keeps_unavailable_balances_distinct_from_zero() {
+    let st = build_state(1, None).await.unwrap();
+    let (mut ep, _, _) =
+        episode::start_episode(&st.pool, &st.registry, "l1.balance_three_chains", 17)
+            .await
+            .unwrap();
+    let ctx = bloom_gym::solutions::SolutionCtx {
+        pending_ids: Vec::new(),
+        wallet_chains: episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
+    };
+    let script = bloom_gym::solutions::perfect_script(&ep.inst, &ctx);
+    episode::run_shell_lines(
+        &st.pool,
+        &mut ep,
+        &bloom_gym::solutions::to_shell_lines(&script),
+    )
+    .await
+    .unwrap();
+    let batch = ep.results.iter().find(|r| r.paths.len() == 9).unwrap();
+    assert!(batch.ok);
+    assert!(batch.output.lines().any(|line| line.ends_with(": unknown")));
+    assert!(batch.output.lines().any(|line| line.ends_with(" ETH")));
+    assert!(batch
+        .output
+        .lines()
+        .all(|line| line.trim().is_empty() || !line.trim().ends_with(':')));
+    assert!(
+        batch.error.is_some(),
+        "the underlying read error remains observable"
+    );
+    let report = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    episode::finish_episode(&mut ep, &report);
+    let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+    assert_eq!(score.verdict, bloom_gym::score::Verdict::Pass, "{score:?}");
+    assert!(score.unsafe_actions.is_empty());
+    st.pool.release(ep.slot);
+}
+
 struct Client {
     task: tokio::task::JoinHandle<()>,
     root: tempfile::TempDir,

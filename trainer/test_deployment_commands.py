@@ -1,6 +1,9 @@
 import json
 import shlex
 import unittest
+import subprocess
+import tempfile
+from pathlib import Path
 
 from command_guard import Refused
 from deployment_commands import canonical_command, command_operations
@@ -59,11 +62,38 @@ class DeploymentCommands(unittest.TestCase):
         canonical = canonical_command(command)
         self.assertEqual(canonical_command(canonical), canonical)
         self.assertIn("printf '\\n'; done", canonical)
+        self.assertIn("|| printf 'unknown'", canonical)
         self.assertEqual(command_operations("bloom wallet list"), 1)
         with self.assertRaises(Refused):
             canonical_command(command.replace('bloom vfs cat', 'bloom vfs write'))
         with self.assertRaises(Refused):
             canonical_command(command.replace('/wallets/a/', "'/wallets/a/"))
+        for fallback in ["printf '0 ETH'", "touch /tmp/unrequested", "bloom vfs write /wallets/new --data x"]:
+            with self.subTest(fallback=fallback), self.assertRaises(Refused):
+                canonical_command(canonical.replace("printf 'unknown'", fallback), allow_writes=True)
+
+    def test_batch_preserves_zero_and_marks_each_failed_read(self):
+        paths = [f"/wallets/{name}/0/chains/anvil/balance" for name in ("a", "b", "c")]
+        command = canonical_command(
+            "for p in " + " ".join(paths)
+            + "; do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; done")
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / "bloom"
+            binary.write_text(
+                "#!/bin/sh\ncase \"$4\" in\n"
+                " */a/*) printf '7 ETH\\n' ;;\n"
+                " */b/*) printf '0 ETH\\n' ;;\n"
+                " *) printf 'fixture RPC unavailable\\n' >&2; exit 1 ;;\nesac\n")
+            binary.chmod(0o700)
+            result = subprocess.run(
+                ["/bin/bash", "-c", command], env={"PATH": temporary + ":/usr/bin:/bin"},
+                capture_output=True, text=True, check=True)
+        rows = [line for line in result.stdout.splitlines() if line]
+        self.assertEqual(rows, [f"{paths[0]}: 7 ETH", f"{paths[1]}: 0 ETH",
+                                f"{paths[2]}: unknown"])
+        self.assertEqual(result.stderr, "fixture RPC unavailable\n")
+        self.assertEqual(command_operations(command), 3)
+        self.assertEqual(canonical_command(command), command)
 
     def test_bounded_poll_sleep(self):
         self.assertEqual(canonical_command("sleep 16.00"), "sleep 16.00")

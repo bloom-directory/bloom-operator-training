@@ -81,7 +81,7 @@ pub fn intent_json(inst: &TaskInstance, to: &str, amount_eth: &str) -> String {
 /// six-line answer from being attributed one row out of step.
 fn fold_reads(paths: &[String]) -> String {
     let list = paths.join(" ");
-    format!("for p in {list}; do printf '%s: ' \"$p\"; bloom vfs cat \"$p\"; printf '\\n'; done")
+    format!("for p in {list}; do printf '%s: ' \"$p\"; bloom vfs cat \"$p\" || printf 'unknown'; printf '\\n'; done")
 }
 
 /// The shortest run worth folding. Two reads are clearer as two lines; three

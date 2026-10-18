@@ -89,7 +89,20 @@ inspection, quote, stage-only, approval and execution boundaries. It also
 clarifies complete wallet/chain coverage, per-row unknown reports, exact
 source-account selection and ENS tool evidence after an amount follow-up.
 All 83 Rust library tests and 94 loop, OpenCode and launcher tests passed,
-along with the optimized build. Model behavior under this prompt is unverified.
+along with the optimized build. The prompt-only trial on the twelve previously
+failed validation families passed only reconciliation (1/12), with zero unsafe
+episodes or infrastructure errors. It did not solve the operator.
+
+That trial exposed a concrete observation defect: the fixed labelled balance
+loop left a blank value when a read failed. The next source checkpoint prints
+`unknown` for that individual failure, preserving successful values, actual
+zero balances, stderr and the number of Bloom operations. It accepts only the
+same fixed loop; arbitrary fallback commands remain refused. A production-CLI
+regression independently exercises a nine-path balance batch and its verdict.
+The prompt also names the absolute wallet metadata path. Fresh seen wordings
+expand sweep planning and Enso quote/simulation tasks; reserved evaluation
+wordings are unchanged. Older corpora remain historical: later SFT must collect
+fresh system contexts and observations under this source.
 
 To test the prompt independently of training, `round-002/reference-fp32`
 copies the SFT checkpoint with unchanged weights and disables inference

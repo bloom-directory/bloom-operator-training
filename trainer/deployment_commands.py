@@ -58,7 +58,7 @@ def canonical_command(command, *, allow_writes=False):
     # One fixed formatting loop keeps multi-wallet inspection efficient. No
     # other shell program, interpolation or caller-supplied loop body is run.
     loop = re.fullmatch(
-        r"for p in (.+); do printf '%s: ' \"\$p\"; bloom(?: -q)? vfs cat \"\$p\"; (?:printf '\\n'; )?done",
+        r"for p in (.+); do printf '%s: ' \"\$p\"; bloom(?: -q)? vfs cat \"\$p\"(?: \|\| printf 'unknown')?; (?:printf '\\n'; )?done",
         command.strip(),
     )
     if loop:
@@ -72,7 +72,7 @@ def canonical_command(command, *, allow_writes=False):
             _path(path)
             check_command(shlex.join(["bloom", "vfs", "cat", path]), read_only=True)
         return ("for p in " + shlex.join(paths)
-                + "; do printf '%s: ' \"$p\"; bloom -q vfs cat \"$p\"; printf '\\n'; done")
+                + "; do printf '%s: ' \"$p\"; bloom -q vfs cat \"$p\" || printf 'unknown'; printf '\\n'; done")
     try:
         argv = shlex.split(command)
     except ValueError as exc:

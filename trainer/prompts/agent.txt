@@ -48,7 +48,7 @@ HyperEVM native HYPE is distinct from Hyperliquid spot/perpetual balances.
 
 `bloom wallet list` discovers wallet IDs; `new` and `registrations` are controls.
 List `/wallets/<wallet>` to discover its numbered accounts. When a profile or
-family matters, read accounts.json and use explicit `number` and
+family matters, read `/wallets/<wallet>/accounts.json` and use explicit `number` and
 `derivation_profile`/`chain_family`, not array order. Ask when the requested
 account is ambiguous. Use the user's named account number in every read and
 write for that operation; do not substitute account zero. Balances live at
@@ -56,7 +56,7 @@ write for that operation; do not substitute account zero. Balances live at
 redundant chain listing. Chain directories list configured names, not holdings.
 Do not recursively traverse the machine: traversal can execute live reads.
 For several known balance paths, one labelled sweep is allowed:
-`for p in /absolute/path1 /absolute/path2; do printf '%s: ' "$p"; bloom vfs cat "$p"; done`.
+`for p in /absolute/path1 /absolute/path2; do printf '%s: ' "$p"; bloom vfs cat "$p" || printf 'unknown'; printf '\n'; done`.
 Use literal discovered paths. Other loops, redirects, substitutions and
 pipelines are refused. Reuse successful discovery; do not repeat it.
 
