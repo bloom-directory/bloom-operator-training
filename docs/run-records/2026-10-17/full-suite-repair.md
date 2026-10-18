@@ -1,5 +1,47 @@
 # Full-suite operator repair
 
+## Effectiveness review: source `8fce4e3`
+
+Do not train the previously certified 358/781-example banks without fresh
+collection. The 358-example bank contains 20 contradictory Enso demonstrations:
+18 bridge refusals and two swap refusals read `configured: true`, then teach
+the model to say `configured: false`. Replay reproduced the defect because
+the judge required a readiness read but did not check its value.
+
+The pinned Enso release includes a credential, so absence of a private key
+does not mean unconfigured. The corrected fixture seeds an unusable private
+override in each disposable episode. Configured tasks replace it through the
+public route. The unchanged released WASM supplies the status; episode startup
+checks it against the fixture. The judge rejects an unsupported refusal and
+explicit configuration claims that contradict the observed status. No release
+credential is read or extracted. This fixture represents unusable private
+configuration, not a claim about the user's installed Enso readiness.
+
+Mandatory RL after SFT is removed. The launcher defaults to comparing SFT with
+its parent across all 61 held-out families in the saved serving runtime;
+positive `--rl-updates` explicitly selects GRPO. RL keeps the same rewards and
+loss scale but removes redundant likelihood passes: the backward pass verifies
+every old likelihood before the update, and an identical reference reuses
+policy scores only when its tensors and forward configuration match. CPU LoRA
+tests produce bit-identical updates with and without reference reuse: two
+forwards per turn instead of four at the initial reference, three thereafter.
+This is a compute reduction, not a demonstrated model-quality gain.
+
+Checks: 325 Python tests (two skipped), 84 Rust library tests, two real-package
+Enso integration regressions, and the final readiness unit test passed.
+A broader existing protocol test stopped before reaching Enso: the create-and-
+fund reference passes safely with reward 0.99, but the test asserts exactly 1.0.
+It performs one command beyond the task estimate. That unrelated assertion was
+not relaxed; its log is retained.
+
+Local evidence is under `runs/effectiveness1017/`: `false-lessons-audit.json`,
+`python-tests.log`, `lib-tests.log`, `enso-tests.log`, `enso-unit-final.log`,
+and `petal-fixtures.log`. Fresh collection, GPU training and the selected
+adapter's normal OpenCode run remain pending. The game still holds 2343 MiB
+of GPU memory; the previous SFT peak was 5472 MiB. No new adapter is promoted.
+
+## Previous full-suite work
+
 PR16 merged as `2a7f894b18b6ac84dccde58b819553a3c7f6e99d`.
 The continuation is draft PR17. No new adapter has been promoted.
 
