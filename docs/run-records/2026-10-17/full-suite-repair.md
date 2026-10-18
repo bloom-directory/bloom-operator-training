@@ -119,6 +119,14 @@ to finish before running another SFT epoch from round two's SFT weights,
 followed by at most two GRPO updates and paired all-family development.
 No new model result or promotion follows from the successful corpus replay.
 
+While waiting for GPU availability, `retention-bank-003/` freshly collected one
+reference for each of all 781 seen wordings, across all 61 families, at TRAIN
+offset 1310000. All 781 independently replayed in 606 seconds, with zero
+divergences, wrong verdicts or errors. Its hash is
+`sha256:9b7d8618ae9577c7253831f77caf7b87`; verifier, tools and environment match
+the 358-lesson bank. This bank is available for retention in later short repairs;
+the queued 358-lesson round remains unchanged.
+
 To test the prompt independently of training, `round-002/reference-fp32`
 copies the SFT checkpoint with unchanged weights and disables inference
 autocast to match the measured reference runtime. Its identity is
