@@ -2,6 +2,26 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+The completed three-way comparison uses identical current sources, held-out
+cases, BF16 runtime and a checksum-verified reference cache. Original aligned
+SFT scored **53/61**, GRPO **54/61**, and the approval SFT repair **56/61**;
+all three had zero unsafe episodes. GRPO gained wallet creation without any
+regressions. Its 53 paired successes used the same command count and 22 more
+tokens. Combined training gained three net successes, with one wallet-listing
+regression; its 52 paired successes used the same commands and 147 more tokens.
+**These longer rounds improved measured accuracy, not command efficiency.**
+Evidence: `runs/effectiveness1017/three-way-development.json`.
+
+The 56/61 checkpoint was selected before opening fresh TEST seed 1240009 at
+13:20 UTC. Adapter identity:
+`2ab6c33112c61d3faf6cdd5ab2a549124018fb45971f10fe60f95cb5a42a0b3b`.
+`final-test/selection.json` freezes the decision, sources and weights. The test
+compares this checkpoint with the session's starting SFT adapter
+(`34aed97ec31e23e3583c78507bec6bb496568335b4a25b9cea8178dacc363c3a`)
+under identical BF16/NF4 settings. TEST fixtures are fresh; the held-out wording
+pool was also used during validation. The test is running; the default launch
+pointer has not changed and normal OpenCode against the real triad is pending.
+
 The focused SFT repair completed its matched BF16 comparison at 13:01 UTC:
 **54→56/61, zero unsafe episodes**. ERC-20 balance, awaiting-approval reporting
 and mnemonic import improved; wallet listing regressed. Across 53 paired
@@ -13,12 +33,8 @@ Evidence: `ceremony-sft/reinforcement/development-000.json` under the run root.
 
 Training used 45 updates over 572 teacher turns in 773.3 seconds, mean loss
 0.00548475, peak allocation 5683 MiB. Reloaded logits matched exactly at 3781,
-3878, 7078 and 7821 tokens. The independent original-SFT/GRPO comparison is
-running with the exact cached reference, to separate GRPO from the SFT repair.
-No adapter has been selected for final TEST or promoted yet. Final TEST will
-compare the selected checkpoint with this session's starting weights under
-identical saved BF16/NF4 settings and current operator sources. Real OpenCode
-against the triad still remains to be verified.
+3878, 7078 and 7821 tokens. The independent original-SFT/GRPO comparison and
+the final TEST selection are recorded above.
 
 The broader native-account/Petal isolation integration test passed in 202.99
 seconds on the current source, including creation/funding, Solana, ENS and
