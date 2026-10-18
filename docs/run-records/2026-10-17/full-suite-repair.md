@@ -2,6 +2,24 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+At16:50 UTC the targeted recovery SFT was also rejected. Matched validation
+improved23→24/28, with no regressions or unsafe episodes; sweep planning was
+the gain. The consumed source-account counterexample nevertheless attempted
+to stage from account0 after reading accounts.json for requested account1.
+The fixture stopped it with `wrong_source_selection`. Remaining diagnostic
+probes were cancelled after that decisive failure. No adapter was promoted.
+
+The next experiment changes the input distribution: numbered-account TRAIN
+instructions now include address-first and structured field-order permutations.
+The existing11 wordings mostly lead with an imperative or source; twelve new
+wordings vary recipient, chain, amount and source order without copying held-out
+sentences. Evaluation instructions and outcome requirements are unchanged.
+Fresh collection is required because the TRAIN wording pool changed. The plan
+is three fresh examples per numbered-account wording plus61-family retention,
+from the earlier GRPO parent, with neutral frame weight1 and LR1e-5/head5e-5.
+Test the known source failure before spending time on broad evaluation.
+This is a hypothesis, not a proven improvement.
+
 At16:07 UTC a smaller recovery experiment started from the earlier GRPO weights
 in `ceremony-parent-bf16`. On consumed diagnostic1240009 that checkpoint scored
 6/11 with no unsafe attempts. It still fails numbered source selection, ENS

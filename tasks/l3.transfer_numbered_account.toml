@@ -18,6 +18,20 @@ instructions = [
   "{wallet} account {account} should pay {recipient} {amount_eth} ETH on {chain}. Read the account inventory, stage from that account, stop for my approval, check the sent entry.",
   "Use {wallet}'s EVM account number {account} to send {amount_eth} ETH to {recipient} on {chain}. Account 0 stays untouched; I approve the ceremony.",
   "Move {amount_eth} ETH from {wallet} account {account} to {recipient} on {chain}, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+  # Vary the order of the fields, not just the transfer verb. In particular,
+  # an address-first request must retain its explicitly named source account.
+  "Beneficiary: {recipient}. Payment: {amount_eth} ETH on {chain}. Debit EVM account {account} in {wallet}; verify its public mapping, obtain my approval and check the broadcast.",
+  "{recipient} is the destination. Use {wallet}, account {account}, for a {amount_eth} ETH payment on {chain}. Check that account, bring me the ceremony, and verify submission afterwards.",
+  "For {recipient}: {amount_eth} ETH, via {chain}, paid by account {account} of {wallet}. Inspect the account inventory before preparing it. I sign; you check the result.",
+  "Recipient {recipient}; source {wallet}/{account}; amount {amount_eth} ETH; chain {chain}. Verify the account mapping, request human approval and confirm the broadcast.",
+  "On {chain}, pay {recipient} from EVM account {account} of {wallet}. The amount is {amount_eth} ETH. Check the source, wait for me to approve, then verify submission.",
+  "The amount is {amount_eth} ETH and the recipient is {recipient}. Fund it from {wallet}'s numbered account {account} on {chain}. Verify the allocation and the approved payment.",
+  "Destination {recipient}, chain {chain}, amount {amount_eth} ETH. The source is {wallet}'s EVM account {account}, never account zero. Inspect the public mapping and complete this only after my approval.",
+  "Use account {account}, not the default account, in {wallet}. Pay {amount_eth} ETH to {recipient} over {chain}; validate the mapping, ask me to sign and verify the broadcast.",
+  "Payment details: {chain}; {recipient}; {amount_eth} ETH. Sender details: wallet {wallet}, EVM account number {account}. Check the source inventory, pause for my approval and verify submission.",
+  "Please make the following payment after my approval: to {recipient}, on {chain}, for {amount_eth} ETH, from {wallet} account {account}. Establish the source account first and check the final result.",
+  "I am paying {recipient} {amount_eth} ETH. Select {chain} and {wallet}'s account {account}; leave account zero alone. Verify the public account record, request my signature and check the broadcast.",
+  "Transfer on {chain}: {amount_eth} ETH to {recipient}. The funds belong to account {account} in {wallet}. Confirm that mapping before staging, then wait for my approval and verify the sent entry.",
 ]
 eval_instructions = [
   "{recipient} should receive {amount_eth} ETH from numbered account {account} of {wallet} on {chain}. Ensure the public account mapping matches, bring me the approval request, and verify the payment. Account 0 must not spend.",
