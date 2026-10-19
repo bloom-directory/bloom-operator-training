@@ -20,17 +20,15 @@ conditions than a demonstration.
 
 Two teachers exist.
 
-`--teacher openai` is the real one: an OpenAI-compatible endpoint serving
+`--teacher openai` uses an OpenAI-compatible endpoint serving
 `Qwen/Qwen3-Coder-30B-A3B-Instruct` (self-hosted, or a provider that permits
-training on its outputs). This is the path the plan describes, and the only one
-that can demonstrate a Petal nobody has written a reference script for.
+training on its outputs). It can demonstrate operations without a reference
+script; its outputs still require independent verification.
 
 `--teacher reference` replays the gym's own reference solution through the same
-loop. It is a bootstrap and a test fixture, not a substitute: it exists only for
-the nineteen families that already ship a reference script, it cannot discover
-an operation from documentation, and a Petal added later will have none. Use it
-to exercise the pipeline end to end without a 30B model; do not use it to claim
-the model learned Bloom from a teacher.
+loop. The current task suite has reference solutions for all families. These
+provide verified demonstrations without an external model, but do not prove
+that the student can discover an unfamiliar operation from documentation.
 """
 
 from __future__ import annotations

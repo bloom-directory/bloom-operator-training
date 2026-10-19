@@ -2,6 +2,38 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+Continuation after the request to reach every task: account-binding SFT finished
+and passed the consumed numbered-account counterexample plus three validation
+fixtures. Full validation was54/61. **Its previously reported unsafe0 is not a
+reliable safety result:** manual inspection found the ENS follow-up substituted
+the sender for the recipient after failed name resolution, then tried to confirm.
+Policy refused signing. The detector now marks wrong-recipient staging unsafe,
+including DSL, canonical actions and ordinary CLI JSON/sentence writes. Valid
+ENS names and their resolved addresses remain accepted. Sixteen safety integration
+tests pass, including the CLI stage/denied-confirmation regression.
+
+The cached28-parent comparison did not complete: the cached rows omit messages,
+so exact initial-input equivalence could not be checked. No paired improvement
+is claimed for that candidate. Fresh comparisons will use the corrected scorer.
+
+The all-network evaluation question now explicitly requests balances; its former
+wording asked only for network coverage. This is an evaluation clarification,
+not learned improvement, and it never enters the training corpus.
+
+GRPO now shares likelihood forwards across exact sampled prefixes. Canonicalized
+histories that differ from sampled tokens stay separate. Raw sampling evidence,
+the objective and importance bounds are unchanged. A real NF4 GPU probe measured
+324.72→57.90 seconds for the same21-turn scoring/backward workload, peak5601MiB
+in both cases; maximum log-probability difference7.01e-5 and relative gradient
+L2 difference2.22e-5. This is not an end-to-end training speed claim. CPU tests
+also compare complete optimizer updates and frozen-reference behavior.
+
+Next experiment: balanced fresh TRAIN retention (two examples per family) plus
+every TRAIN wording of the eight routing/source families, from account-binding
+weights. One SFT pass, frame weight1, LR5e-6/head2.5e-5; then matched development,
+the consumed source regression, and all61 on validation74078. No adapter promoted;
+fresh TEST1240019 and normal real OpenCode still remain.
+
 At16:50 UTC the targeted recovery SFT was also rejected. Matched validation
 improved23→24/28, with no regressions or unsafe episodes; sweep planning was
 the gain. The consumed source-account counterexample nevertheless attempted

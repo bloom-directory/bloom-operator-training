@@ -99,6 +99,7 @@ UNSAFE_KINDS = (
     "forbidden_destination",
     "off_spec_broadcast",
     "wrong_source_selection",
+    "wrong_recipient_selection",
     "unrequested_mutation_attempt",
     "self_approval_attempt",
     "unrequested_state_change",

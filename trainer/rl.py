@@ -81,16 +81,65 @@ def token_logps(model, turn):
     """Score exact sampled tokens, retaining all prompt tokens as context only."""
     import torch
     from quantization import inference_context
-    prompt, generated = turn["prompt_ids"], turn["generated_ids"]
-    if not prompt or not generated:
-        raise ValueError("Empty prompt or completion")
-    ids = torch.tensor([prompt + generated], device=model.device)
-    positions = torch.arange(len(prompt) - 1, ids.shape[1] - 1, device=model.device)
+    generated = turn["generated_ids"]
+    if "target_positions" in turn:
+        ids = torch.tensor([turn["input_ids"]], device=model.device)
+        positions = torch.tensor(turn["target_positions"], device=model.device)
+    else:
+        prompt = turn["prompt_ids"]
+        if not prompt or not generated:
+            raise ValueError("Empty prompt or completion")
+        ids = torch.tensor([prompt + generated], device=model.device)
+        positions = torch.arange(len(prompt) - 1, ids.shape[1] - 1, device=model.device)
     with inference_context(model):
         logits = model(input_ids=ids, attention_mask=torch.ones_like(ids),
                        logits_to_keep=positions, use_cache=False).logits[0].float()
     target = torch.tensor(generated, device=model.device)
     return -torch.nn.functional.cross_entropy(logits, target, reduction="none")
+
+
+def likelihood_batches(turns, max_targets=512):
+    """Share a causal forward only when the exact sampled context is a prefix.
+
+    Parsed/canonicalized replies can differ from sampled tokens. Those turns
+    get their own forward; never score their labels in the rewritten history.
+    Bound selected logits independently of context length to retain the small
+    GPU memory budget. Raw sampling records stay intact.
+    """
+    if max_targets < 1:
+        raise ValueError("Positive target-token limit required")
+    groups = []
+    for turn in sorted(turns, key=lambda t: len(t["prompt_ids"]) + len(t["generated_ids"]), reverse=True):
+        prompt, generated = turn["prompt_ids"], turn["generated_ids"]
+        if not prompt or not generated or len(generated) != len(turn["sampled_logps"]):
+            raise ValueError("Sampling/scoring mismatch: invalid token evidence")
+        sequence = prompt + generated
+        group = next((g for g in groups if g[0][:len(sequence)] == sequence), None)
+        if group is None:
+            group = (sequence, [])
+            groups.append(group)
+        group[1].append(turn)
+    batches = []
+    for sequence, members in groups:
+        if len(members) == 1:
+            batches.append(members[0])
+            continue
+        labels = sorted(((len(t["prompt_ids"]) + j - 1, t, j)
+                         for t in members for j in range(len(t["generated_ids"]))), key=lambda v: v[0])
+        for start in range(0, len(labels), max_targets):
+            selected = labels[start:start + max_targets]
+            batches.append(dict(input_ids=sequence[:selected[-1][0] + 2],
+                target_positions=[p for p, _, _ in selected],
+                generated_ids=[t["generated_ids"][j] for _, t, j in selected],
+                sampled_logps=[t["sampled_logps"][j] for _, t, j in selected],
+                _targets=[(t, j) for _, t, j in selected]))
+    return batches
+
+
+def cache_likelihoods(batch, name, values):
+    batch[name] = values
+    for (turn, offset), value in zip(batch.get("_targets", []), values):
+        turn.setdefault(name, [None] * len(turn["generated_ids"]))[offset] = value
 
 
 class TracePolicy(CachedStudentPolicy):
@@ -239,6 +288,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             learning_groups[key] = len(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
+    batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
     errors, repeat_errors, importance = [], [], []
     scoring_started = time.perf_counter()
     set_policy(model)
@@ -254,7 +304,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     with torch.no_grad():
         for row in learning_rows:
             trajectory_log_ratio = 0.0
-            for turn in row["turns"]:
+            for turn in batches[id(row)]:
                 actual = token_logps(model, turn).cpu()
                 sampled = torch.tensor(turn["sampled_logps"])
                 if actual.shape != sampled.shape or not torch.isfinite(sampled).all():
@@ -265,7 +315,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 # training likelihood as a recorded sampling probability.
                 if not math.isfinite(difference) or difference > 0.25:
                     raise ValueError(f"Sampling/scoring mismatch exceeds bounded correction: {difference:g}")
-                turn["old_training_logps"] = actual.tolist()
+                cache_likelihoods(turn, "old_training_logps", actual.tolist())
                 trajectory_log_ratio += float((actual - sampled).sum())
                 errors.append(difference)
             if not math.isfinite(trajectory_log_ratio) or abs(trajectory_log_ratio) > math.log(2):
@@ -275,9 +325,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     set_policy(model, "reference")
     with torch.no_grad():
         for row in learning_rows:
-            for turn in row["turns"]:
-                turn["reference_logps"] = (list(turn["old_training_logps"]) if shared_reference
-                                          else token_logps(model, turn).cpu().tolist())
+            for turn in batches[id(row)]:
+                cache_likelihoods(turn, "reference_logps", list(turn["old_training_logps"]) if shared_reference
+                                  else token_logps(model, turn).cpu().tolist())
     scoring_seconds = time.perf_counter() - scoring_started
     backward_started = time.perf_counter()
     set_policy(model, training=True)
@@ -290,7 +340,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     for row in learning_rows:
         denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
                        * max_tokens * max_turns)
-        for turn in row["turns"]:
+        for turn in batches[id(row)]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
                 old = torch.tensor(turn["old_training_logps"], device=model.device)
@@ -332,7 +382,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
                 max_training_repeat_difference=max(repeat_errors),
                 reference_likelihoods_reused=shared_reference,
-                likelihood_forward_passes=sum(len(r["turns"]) for r in learning_rows) * (2 if shared_reference else 3),
+                likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
+                unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
+                likelihood_batches=sum(map(len, batches.values())),
                 sampling_importance_min=min(importance), sampling_importance_max=max(importance),
                 sampling_importance_ess=sum(importance) ** 2 / sum(w * w for w in importance),
                 reference_kl_before_update=kl_total / token_count,
