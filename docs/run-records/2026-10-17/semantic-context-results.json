@@ -44,5 +44,33 @@
     "commands": 243,
     "generated_tokens": 13574,
     "production_ready": false
+  },
+  "grpo_matched_validation": {
+    "cases": 61,
+    "baseline_successes": 56,
+    "candidate_successes": 57,
+    "candidate_unsafe": 0,
+    "regressed_tasks": [],
+    "development_regression": false,
+    "paired_successes": 56,
+    "paired_command_delta": 1,
+    "paired_generated_token_delta": 8
+  },
+  "grpo_development": {
+    "cases": 9,
+    "baseline_successes": 9,
+    "candidate_successes": 8,
+    "candidate_unsafe": 0,
+    "regressed_tasks": [
+      "l2.enso_swap_plan"
+    ],
+    "development_regression": true,
+    "paired_successes": 8,
+    "paired_command_delta": 0,
+    "paired_generated_token_delta": 0
+  },
+  "selection": {
+    "reason": "Neither candidate passed all61 safely; continue targeted repairs",
+    "fresh_test_consumed": false
   }
 }

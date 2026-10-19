@@ -2,6 +2,18 @@
 
 ## Latest checkpoint, 2026-10-19
 
+GRPO refinement has now finished. Matched full validation74098 improved56→57/61,
+unsafe0 in both adapters, with no lost passes. The56 paired successes used one
+additional command and eight additional generated tokens: no efficiency gain.
+Remaining failures are checksum address, Polymarket positions, Enso swap plan,
+and create-and-fund BIP39. Separate nine-case development regressed9→8, losing
+Enso swap planning. These results do not establish reliable completion.
+
+The refinement unit exited successfully. The selection unit deliberately exited
+without consuming fresh TEST1240019 because neither adapter passed all61.
+Training is stopped, no adapter promoted, and real OpenCode remains unverified.
+The code is being landed separately from the unfinished model-training goal.
+
 Semantic-context SFT completed on source5180d44. Matched nine-family development
 improved5→9 passes, unsafe0, no regressions; the five paired successes used one
 fewer command and47 fewer generated tokens. The consumed numbered-source
