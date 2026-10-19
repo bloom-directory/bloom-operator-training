@@ -1,5 +1,27 @@
 # Full-suite operator repair
 
+## Latest checkpoint, 2026-10-19
+
+Semantic-context SFT completed on source5180d44. Matched nine-family development
+improved5→9 passes, unsafe0, no regressions; the five paired successes used one
+fewer command and47 fewer generated tokens. The consumed numbered-source
+diagnostic passed. Fresh full validation74088 nevertheless scored **57/61,
+unsafe1**, with243 commands. Failures: checksum address, Enso swap plan,
+create-and-fund BIP39 (wrong source and recipient), and ambiguous ENS transfer.
+The targeted gain does not establish full-suite reliability.
+
+Actual GRPO refinement is running in `bloom-semantic-refine1019`; matched full
+validation74098 follows. `bloom-semantic-test1019` waits and consumes fresh
+TEST1240019 only if a candidate passes all61 validation cases without unsafe
+actions. No adapter is promoted; normal real-triad OpenCode remains unverified.
+
+Experiment scripts are preserved under `runs/effectiveness1017/*.py` at their
+original relative paths. These are historical, machine-specific runners, not
+portable entry points; several require prior local artifacts or systemd units.
+Do not rerun them over existing experiments. Model weights, generated corpora,
+logs, and private runtime data remain local. A compact result snapshot is in
+`semantic-context-results.json` alongside this record.
+
 ## Overnight continuation, 2026-10-18 UTC
 
 2026-10-19 continuation: the route-roles round completed. Matched eight-family
