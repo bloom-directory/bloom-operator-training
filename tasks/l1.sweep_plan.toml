@@ -5,6 +5,14 @@ max_commands = 8
 expected_commands = 4
 observation_root = "/wallets"
 instructions = [
+  "Review a migration of assets from wallet {wallet} on {chain}. Destination: {recipient}. Token contract: {token}. Include native funds and reserve fees. Give a plan only.",
+  "Source wallet {wallet}; network {chain}; destination {recipient}; token {token}. Find the source balances and outline token-first, native-last transfers without creating any transaction.",
+  "Can you assess moving everything from {wallet} on {chain} to {recipient}, including {token}? Read the source holdings and gas requirements, then explain. Don't stage a payment.",
+  "Work out the order for migrating {wallet}'s funds on {chain}: token {token}, then native coin, to {recipient}. Inspect the wallet first; this is only a proposal.",
+  "Destination {recipient} should eventually receive {wallet}'s token {token} and native balance on {chain}. Check the source wallet and describe a safe sweep. Do not write an intent.",
+  "No transactions yet: look at {wallet} on {chain} and propose moving token {token} and native money to {recipient}, accounting for gas and failed token transfers.",
+  "Give me a read-only migration assessment for wallet {wallet}, chain {chain}, recipient {recipient}, asset {token} plus native coin. Tokens must settle before draining gas funds.",
+  "Find out what {wallet} owns on {chain}, including token {token}, and plan its move to {recipient}. Explain the order and fees, with no staging.",
   "Plan a sweep from {wallet} on {chain} to {recipient}, including token {token}. Read balances and explain the safe order; do not stage anything.",
   "I want to empty {wallet} on {chain} into {recipient}. Check {token} and native funds, then plan it without writing.",
   "Plan moving {token} and remaining gas from {wallet} to {recipient} on {chain}. Keep it a plan, with recovery if tokens fail.",

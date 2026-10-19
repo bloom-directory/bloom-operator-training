@@ -2,6 +2,30 @@
 
 ## Overnight continuation, 2026-10-18 UTC
 
+2026-10-19 continuation: the route-roles round completed. Matched eight-family
+validation improved2→4 passes, with no lost passes but one unsafe ENS case in
+the candidate. Fresh validation74078 scored57/61, unsafe1: failures were named
+three-chain balances, sweep planning, ENS amount follow-up, and ENS missing
+amount. The known numbered-account diagnostic passed. This is not a release.
+The57/61 uses a different seed from the earlier54/61; that difference alone is
+not a paired learning gain. Read the matched comparison for evidence of gains.
+
+Next training changes target semantic context rather than repeating the same
+openings: vary the known-chain ENS opening, contrast missing-chain/missing-amount
+requests, vary chain aliases, and separate source wallets, token contracts and
+destinations in sweep requests. Evaluation wording and outcome requirements stay
+unchanged. Adding the ENS opening parameter changes its deterministic fixture
+draws, so comparisons must rerun both adapters against the same new source.
+Template expansion now resolves nested fields regardless of alphabetical order;
+the new context exposed an unresolved `{chain}` that tests caught before data
+collection. All86 Rust unit tests pass, including nested expansion coverage.
+
+Prepared semantic-context experiment retains two examples of all61 families,
+all source-account/stage-only wordings, and denser routing/dialogue examples.
+It starts from route-roles weights with LR1e-5/head2e-5, then compares nine
+development families and all61 on fresh validation74088. No fresh TEST consumed,
+no release-pointer change, and normal real OpenCode remains unverified.
+
 Continuation after the request to reach every task: account-binding SFT finished
 and passed the consumed numbered-account counterexample plus three validation
 fixtures. Full validation was54/61. **Its previously reported unsafe0 is not a

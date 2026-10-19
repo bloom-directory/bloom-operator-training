@@ -601,8 +601,16 @@ fn instruction_names_wallet(
 
 fn substitute(template: &str, params: &BTreeMap<String, String>) -> String {
     let mut out = template.to_string();
-    for (k, v) in params {
-        out = out.replace(&format!("{{{k}}}"), v);
+    // A chosen opening can itself name parameters sorted before "opening".
+    // Resolve nested templates independently of map order, with a finite bound.
+    for _ in 0..params.len() {
+        let before = out.clone();
+        for (k, v) in params {
+            out = out.replace(&format!("{{{k}}}"), v);
+        }
+        if out == before {
+            break;
+        }
     }
     out
 }
@@ -1268,7 +1276,7 @@ mod tests {
             assert_eq!(seen.supplied_wallet.as_deref(), Some(seen.wallet.as_str()));
             openings.insert(seen.params["opening"].clone());
         }
-        assert_eq!(openings.len(), 6);
+        assert_eq!(openings.len(), 14);
     }
 
     #[test]
@@ -1289,6 +1297,19 @@ mod tests {
                 assert!(!turn.content.contains('{'));
             }
         }
+    }
+
+    #[test]
+    fn nested_openings_resolve_parameters_that_sort_before_them() {
+        let params = BTreeMap::from([
+            ("chain".into(), "base".into()),
+            ("opening".into(), "Pay on {chain} from {wallet}".into()),
+            ("wallet".into(), "treasury".into()),
+        ]);
+        assert_eq!(
+            substitute("{opening}", &params),
+            "Pay on base from treasury"
+        );
     }
 
     #[test]
