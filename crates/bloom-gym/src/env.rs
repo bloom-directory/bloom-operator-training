@@ -223,13 +223,16 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
         spec.rpc_urls = vec![rpc_url.to_string()];
         spec.rpc_endpoints.clear();
         spec.etherscan_api_url = None;
-        spec.allow_broadcast = false;
     }
     let mut spec = ChainSpec::anvil_default();
+    // The config rejects a chain whose map key differs from its own name, so a
+    // chain named anything but "anvil" has to carry that name too. A Petal that
+    // requires a particular chain name (Polymarket reads `chains/polygon/...`)
+    // can then be pointed at the fixture chain.
+    spec.name = chain.to_string();
     spec.rpc_urls = vec![rpc_url.to_string()];
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
-    spec.allow_broadcast = true;
     cfg.chains.insert(chain.to_string(), spec);
 
     // Rule 1, enforced rather than assumed. There is no override flag.

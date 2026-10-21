@@ -1,4 +1,5 @@
 pub mod action;
+pub mod bench_fixture;
 pub mod broker;
 pub mod dsl;
 pub mod env;

@@ -9,16 +9,16 @@ name = "bloom-gym"
 path = "src/main.rs"
 
 [dependencies]
-bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
+bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769" }
 # The unsigned-audit-test-seam feature is an explicitly nonproduction
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
-bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a", features = ["unsigned-audit-test-seam"] }
-bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
-bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
-bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
-bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "dac7524a" }
-bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git", rev = "c88876addd6bb4dd05d44943e371da8a7c07a8c2" }
+bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769", features = ["unsigned-audit-test-seam"] }
+bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769" }
+bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769" }
+bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769" }
+bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "caefe751baae789a82a0451ff3ee56971ddfe769" }
+bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git", rev = "9f394aebbc9c04a6031de31a12385e5485f8ca9b" }
 
 alloy-signer-local = "2.0.5"
 alloy = { version = "2", default-features = false, features = ["std", "signers"] }
@@ -38,6 +38,7 @@ rand_chacha = "0.3"
 tracing    = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
+hex = "0.4"
 serde_jcs = "0.2"
 async-trait = "0.1"
 fuser = "0.18.0"
