@@ -719,7 +719,7 @@ def main():
     out = Path(args.out).resolve()
     if out.exists() and not args.resume_training:
         ap.error("Output exists; preserve it and choose another output or resume its checkpoint")
-    import fcntl
+    from gpu import gpu_lease
     import torch
     from transformers import AutoTokenizer
     from checkpoint import save_checkpoint, read_checkpoint, restore_checkpoint
@@ -728,15 +728,7 @@ def main():
     from supervisor import GymServer
 
     # Cooperate with SFT/evaluation/serving. Never displace a GPU holder.
-    lock_path = Path(os.environ.get("GRPO_GPU_LOCK", "/data/codex-scratch/bloom-grpo-gpu.lock"))
-    with lock_path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if torch.cuda.is_available():
-            import subprocess
-            occupied = subprocess.check_output(["nvidia-smi", "--query-compute-apps=used_memory",
-                                                "--format=csv,noheader,nounits"], text=True)
-            if any(int(value.strip()) >= 1024 for value in occupied.splitlines() if value.strip()):
-                raise RuntimeError("GPU has another active workload; leaving it untouched")
+    with gpu_lease(enabled=torch.cuda.is_available()):
         out.mkdir(parents=True, exist_ok=True)
         random.seed(args.seed)
         torch.manual_seed(args.seed)

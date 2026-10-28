@@ -113,13 +113,8 @@ def main():
         if name not in {"memory", "training", "validation"}:
             yield
             return
-        path = Path(os.environ.get("GRPO_GPU_LOCK", "/data/codex-scratch/bloom-grpo-gpu.lock"))
-        with path.open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            occupied = subprocess.check_output(["nvidia-smi", "--query-compute-apps=used_memory",
-                                                "--format=csv,noheader,nounits"], text=True)
-            if any(int(value.strip()) >= 1024 for value in occupied.splitlines() if value.strip()):
-                raise RuntimeError("GPU has another active workload; leaving it untouched")
+        from gpu import gpu_lease
+        with gpu_lease():
             yield
 
     from supervisor import GymServer

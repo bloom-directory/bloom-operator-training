@@ -6,9 +6,7 @@
 # The model server runs in tool mode: an ordinary tool-calling chat endpoint
 # with no keyword router and no knowledge of the gym. The *client* executes
 # `bloom_vfs` calls against the gym, which is how `trainer/blackbox.py` measures
-# it (docs/12-minimal-verified-imitation-plan.md). SERVE_MODE=router restores the
-# retired keyword bridge for poking a checkpoint by hand; no gate may run
-# through it.
+# it (docs/12-minimal-verified-imitation-plan.md).
 #
 #   scripts/serve-bloom.sh            # start whatever is down, wait for health
 #   scripts/serve-bloom.sh status     # what is up?
@@ -42,17 +40,21 @@ mkdir -p "$PIDDIR"
 # script's health loop.
 healthy() { curl -sf --max-time 3 "$1" >/dev/null 2>&1; }
 
-# Stop by pidfile plus pgrep pattern: covers servers started by hand too. The
-# port only fits one of them either way.
+# Stop only the process recorded by this checkout, after checking its command.
 stop_one() {
   local pidfile=$1 pattern=$2 p
   p="$( [ -f "$pidfile" ] && cat "$pidfile" 2>/dev/null || true )"
-  p="$p $(pgrep -f "$pattern" || true)"
-  p=$(echo $p | tr ' ' '\n' | sort -u | grep . || true)
-  if [ -n "$p" ]; then
-    kill $p 2>/dev/null || true
-    for _ in $(seq 1 50); do kill -0 $p 2>/dev/null || break; sleep 0.2; done
-    kill -0 $p 2>/dev/null && kill -9 $p 2>/dev/null || true
+  if [[ "$p" =~ ^[1-9][0-9]*$ ]] && kill -0 "$p" 2>/dev/null; then
+    if [[ "$(ps -p "$p" -o args=)" != *"$pattern"* ]]; then
+      echo "PID $p no longer belongs to $pattern; leaving it untouched" >&2
+      return 1
+    fi
+    kill "$p"
+    for _ in $(seq 1 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+    if kill -0 "$p" 2>/dev/null; then
+      echo "$pattern (pid $p) is still stopping; retaining its PID file" >&2
+      return 1
+    fi
     rm -f "$pidfile"
     echo "stopped $pattern (pid $p)"
   else
@@ -105,7 +107,7 @@ model_start() {
   echo "serving adapter $ADAPTER"
   # Tool mode is the release path: an ordinary tool-calling chat endpoint, no
   # keyword router (docs/12-minimal-verified-imitation-plan.md).
-  nohup "$PY" scripts/serve-openai.py --mode "${SERVE_MODE:-tools}" \
+  nohup "$PY" scripts/serve-openai.py \
       "${MODEL_ARGS[@]}" >"$MODEL_LOGFILE" 2>&1 &
   echo $! >"$MODEL_PIDFILE"
   # Model load takes a few seconds; block until /v1/models answers or we give up.
@@ -121,8 +123,7 @@ model_start() {
 case "${1:-start}" in
   start) gym_start; model_start ;;
   stop) stop_one "$MODEL_PIDFILE" "scripts/serve-openai.py"
-  # Scoped to our port: another bloom-gym may be running (e.g. a trainer's
-  # eval server) and must not be caught by this script's pgrep.
+  # Check the recorded gym's port as well as its executable.
   stop_one "$GYM_PIDFILE" "bloom-gym serve --port $GYM_PORT" ;;
   restart) "$0" stop; "$0" start ;;
   status) healthy "$GYM_URL/healthz" && echo "gym up at $GYM_URL" || echo "gym down"

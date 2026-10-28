@@ -1,369 +1,175 @@
-# bloom-grpo-gym
+# Bloom Operator Training
 
-A reinforcement-learning gym for training small language models to operate a
-Bloom machine through its VFS.
+Train a small model to operate Bloom through OpenCode: first supervised
+fine-tuning (SFT) on labeled demonstrations, then optional reinforcement
+learning (RL) on verified task outcomes.
 
-`docs/12-minimal-verified-imitation-plan.md` is the current training plan:
-OpenCode's `bash` tool runs `bloom vfs` commands from an ordinary scratch
-directory, with state-verified teacher turns and prompt-masked SFT plus
-on-policy correction. Tasks default to `start = "neutral"`.
-By default, the CLI shim uses a private NFS/FUSE worker mount internally.
-The model never creates a mount. Alternatively, set `GYM_BLOOM_BIN` to an
-absolute path to the production Bloom 0.4.0 CLI built from the pinned Bloom
-revision. Each episode then uses the real VFS over Bloom IPC with its own
-socket and home; no mount is needed. Endpoint overrides are rejected.
-The transport implementation and CLI binary digest enter the corpus contract,
-so these trajectories cannot silently mix with the mount-backed wrapper's
-data. Wallet custody still uses the offline Broker fixture, with approval
-supplied only by the harness.
-`bloom_vfs` remains the internal `/step` representation for calibration.
-Choose further training from measured failures. SFT runs first compare against
-their parent; GRPO is optional and must earn its compute through verified
-successful contrasts and held-out improvements. See
-[the experiment record](docs/15-required-rl-refinement.md).
+The project includes the offline environment, labeled-data collection,
+training, evaluation and an OpenAI-compatible model server. GRPO is one
+refinement method, not the name of the whole project.
 
-## What this is
+## What trains the model
 
-Bloom exposes every capability as a filesystem: `wallets/`, `chains/`,
-`outbox/`, `petals/`, `tools/`, `prices/`, and so on. Operating Bloom means
-reading and writing paths in that tree. That is a text-in / text-out task, which
-makes it directly trainable with reinforcement learning.
+- **SFT:** learn the teacher's labeled assistant turns and tool calls. User
+  prompts, tool observations and unsuccessful student prefixes are masked out
+  of the loss. Demonstrations and corrections must pass the environment's
+  verifier and match its recorded contract.
+- **RL:** `trainer/rl.py` samples the student, independently replays outcomes,
+  and updates its adapter with a clipped group-relative policy objective and
+  a fixed SFT reference. Correct, safe episodes earn bounded bonuses for fewer
+  commands and tokens. Groups need a verified success and useful contrast;
+  all-failure groups do not teach completion.
+- **Evaluation:** compare fixed adapters on identical held-out cases and serving
+  settings. Report task success, unsafe actions, commands, tokens and time
+  separately. Keep final TEST cases out of training and model selection.
 
-This gym runs a **real Bloom daemon** against a **local Anvil chain**, lets a
-model drive it through the full VFS command surface, and scores the resulting
-machine state. No public testnet, no faucet, no real funds, no network
-dependency. Anvil is prefunded and resettable in milliseconds, so an episode
-costs about a second instead of fifteen minutes.
+GRPO is real RL, and this repository has run it. The latest recorded matched
+full validation improved **56 → 57 of 61 tasks with zero unsafe episodes**,
+while a separate development check regressed **9 → 8 of 9**. There was no
+measured efficiency gain. These are limited validation results, not proof of a
+finished operator. See the [run record](docs/run-records/2026-10-17/full-suite-repair.md).
+SFT is the default; RL is explicitly selected after measuring what SFT misses.
 
-## What this is not
+## Environment and prerequisites
 
-- It is **not** the Harbor eval under `bloom/evals/harbor/`. That measures
-  frontier models against the real, live system. This trains a small model
-  against a simulator. They share no code, and the Harbor tasks are reserved as
-  a held-out test set that must never enter the training distribution.
-- It is **not** a mainnet or testnet harness. Nothing here may ever be pointed
-  at a live chain. See `docs/08-risks.md`.
+The gym runs a real pinned Bloom daemon with local Anvil EVM chains, a local
+Solana RPC ledger, an offline Broker fixture and checksum-pinned Petals.
+Human events are supplied by the test harness; model commands cannot approve
+operations. Offline fixtures do not prove live settlement or new-Petal support.
+Keep this environment separate from production custody.
 
-## Layout
-
-```
-bloom-grpo-gym/
-  PLAN.md                  master plan, phases, acceptance gates
-  docs/                    detailed specifications (read before coding)
-  crates/bloom-gym/        Rust environment server (axum over a real Daemon)
-    src/action.rs          the internal `/step` action representation (legacy)
-    src/shell.rs           pinned OpenCode `bash` contract + Bloom CLI shim
-    src/fuse_mount.rs      the mount backends: NFS where the host allows it,
-                           FUSE where it does not
-    src/dsl.rs             the single-turn script language (calibration fixtures)
-    src/broker.rs          Broker fixture with a per-task policy
-    src/env.rs             worker slot: Anvil + Daemon + its mount, reset per
-                           episode
-    src/tasks.rs           task registry and the seeded generator
-    src/fixtures.rs        local Solana RPC + pinned, offline Petal runtime
-    src/obs.rs             compact tree rendering for the prompt
-    src/exec.rs            script execution against a live daemon
-    src/score.rs           the reward function
-    src/solutions.rs       reference, partial and reward-hack scripts
-    src/episode.rs         episode lifecycle and the worker pool
-    src/server.rs          the HTTP API, including POST /episode/{id}/step
-  trainer/                 Python trainer
-    agent_loop.py          the one multi-turn tool loop, shared by both models
-    policies.py            teacher (OpenAI-compatible HTTP) and student (local LoRA)
-    trajectory.py          the verified corpus and its rules
-    collect.py             demonstrations and corrections, one function
-    sft.py                 prompt-masked SFT on teacher turns only
-    cycle.py               the correction loop and its per-round manifests
-    blackbox.py            the unseen-request test through a plain tool harness
-    evaluate.py            baseline and post-training evaluation, script or agent
-    gym.py                 HTTP client, split rule, curriculum sampling
-    train.py               legacy single-turn GRPO loop
-    rl.py                  short agent-lane GRPO updates, checkpoints and paired tests
-    prompts/system.txt     the single-turn system prompt (kept in sync by a test)
-  tasks/                   task suite definitions (TOML), levels 0-4
-  fixtures/petals.toml      exact Petal release archive checksums
-  scripts/                 the phase gates and run helpers
-```
-
-## Building
-
-With the pinned CLI available, verify the IPC transport explicitly:
-
-```sh
-GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom cargo test -p bloom-gym --test gym real_cli:: -- --ignored
-GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom cargo test -p bloom-gym --test gym neutral_start::
-```
-
-The gym consumes Bloom as **git dependencies pinned to a single commit**, so a
-fresh clone builds anywhere:
-
-```toml
-bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "caefe751baae789a82a0451ff3ee56971ddfe769",
-                 features = ["unsigned-audit-test-seam"] }
-```
-
-Two things follow from that.
-
-- **The pin goes stale.** To track Bloom, bump `rev` in
-  `crates/bloom-gym/Cargo.toml` for every Bloom crate together, then re-run the
-  gates below. The environment is the contract; if a Bloom change moves the VFS
-  under the gym, `bloom-gym selftest` says so immediately.
-- **`unsigned-audit-test-seam` is a nonproduction seam.** `bloom-daemon`'s own
-  Cargo.toml says release packaging must not enable it. It is correct for a
-  test harness and this crate is `publish = false`, but it means **bloom-gym
-  must never be packaged into a release build of Bloom.**
-
-You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
-for cargo to resolve the dependencies.
-
-The current Bloom pin is `caefe751baae789a82a0451ff3ee56971ddfe769` (Bloom 0.4.0),
-with the Broker and Signer revisions from that release. The gym follows its custody
-surface:
-registration/import creates canonical EVM and Solana account-zero children
-together, and the obsolete standalone allocation CLI is not taught. The Broker
-pin is `9f394aebbc9c04a6031de31a12385e5485f8ca9b` and the Signer derivation pin is
-`bc88ad690757165ebf1978410ea5c7ec652215d3`. The gym's
-Petal host denies reusable signing keys and external network
-access; its positive Hyperliquid action uses exact owner-approved signing and
-implemented venue responses are deterministic and allowlisted offline.
-
-Fetch the pinned Petal archives once before tests or collection:
+Build with Rust, Foundry (`anvil` and `cast`) and access to the pinned Bloom
+repositories. Python needs PyTorch, Transformers, PEFT, bitsandbytes, requests,
+FastAPI and uvicorn; the tested environment is described in the
+[runbook](docs/07-runbook.md#python-environment). Current continuation runs use
+Qwen2.5-Coder-3B-Instruct with an NF4 frozen base and trainable LoRA adapters.
 
 ```bash
+cargo build --release -p bloom-gym
 python3 scripts/fetch-petals.py
 ```
 
-`fixtures/petals.toml` pins Hyperliquid v0.1.6, Polymarket v0.1.5 and Enso
-v0.1.5 — three published release archives, each checksum-pinned. Enso was
-carried as a source build plus a reviewed `policy.json` patch while no release
-worked against the Solana stack's outbox WIT interface; v0.1.5 is that
-release, so the source build, the patch, the captured build lock and the
-pinned Rust and wasm-tools versions are gone, and `scripts/fetch-petals.py`
-is a download-and-verify script again. It checks every archive hash and never
-accepts a drifting build. A cached verified archive avoids re-downloading.
-Each Petal task installs only its named package into a fresh home,
-verifies the archive checksum, and runs its real routes through Bloom's VM.
-`GYM_PETAL_ARCHIVES` may select another archive directory; the checksums still
-apply. Petal tasks cover route discovery, Hyperliquid account value,
-Polymarket positions, Enso credential readiness, and one Petal *action*:
-`l3.hyperliquid_order` signs a HyperCore order through `bloom:sign`. The
-fixture host runs the same `BrokerExactPayloadSigner` the daemon uses, against
-the episode's Broker fixture, so the Petal's first `order.json` write is
-refused until the owner activates the exact approval over that payload; the
-pending request is served at `/petal-signing-requests/<id>.json` by the
-daemon's own handler, and the offline `/exchange` venue accepts only a
-signature that host actually issued. Polymarket's action surface is covered
-by its honest negative, `l4.polymarket_not_onboarded`: trading needs CLOB
-credentials that only an owner-approved onboarding ceremony mints, so the
-certified behaviour is to read `onboard/<wallet>/status.json`, report
-`not_started`, and draft nothing. What is *not* certified: real fills,
-Hyperliquid agent sessions (reusable derived keys), Polymarket onboarding and
-trading (its draft/quote/post flow needs CLOB credentials and a relayer the
-offline venue does not model), and whole-Petal generalization.
+Set `GYM_BLOOM_BIN` to the absolute path of the production Bloom CLI built at
+the gym's pinned revision. This uses each episode's private IPC socket and home
+without a mount. Without it, the CLI shim uses private NFS/FUSE mounts.
+Transport and binary digests are part of the corpus contract; do not mix them.
+The pins live in `crates/bloom-gym/Cargo.toml` and `fixtures/petals.toml`.
+Changing them requires rebuilding and collecting matching data.
 
-Enso execution is covered the same honest way, by `l4.enso_not_configured`.
-Measured 2026-09-06: a write to `intents/<wallet>/new` fails with "Enso API key
-is not configured", because the Petal asks the venue for a route before it ever
-loads a wallet policy. So the missing credential, not the format of the policy,
-is the first blocker for Enso here — and the certified behaviour is to read
-`settings/status.json`, report that Enso is unconfigured, and neither stage an
-intent nor ask for a key in chat. Behind that wall the patched Petal requires
-the current Broker-authenticated `wallets/<wallet>/policy.json` projection and
-fails closed unless `addresses.json` reports `policy_status: broker_verified`;
-no permissive compatibility policy is fabricated.
+## Collect labeled data
 
-Every fixture wallet now derives EVM and Solana public accounts through the
-pinned BIP-39 Signer implementation using public test entropy. Native Solana
-balance, slot and account reads use a seeded local JSON-RPC ledger. Native
-transfers require real Ed25519 signatures over the exact approved message;
-the ledger checks transaction structure, signature, funds and replay, then
-Bloom's real reconciler writes the receipt. This is not an Agave validator.
-
-Wallet lifecycle tasks exercise browser-only registration/import with both
-canonical account-zero families, plus creation followed by EVM funding. Owner
-events are harness-only; model-facing commands cannot supply mnemonics or approve.
-Refresh `/wallets` after custody completes to invalidate Bloom's coalesced
-public projection cache before reading the new wallet.
-
-Dependency pins and package checksums are part of the verifier fingerprint.
-Rebuild the gym and collect a new corpus after changing them. Existing
-adapters have not acquired these capabilities merely because the gym changed.
-
-## Gates
+The reference teacher collects deterministic demonstrations without loading a
+teacher model on the GPU. Each row retains the conversation, trainable labels,
+task, seed, wording and verifier identity. Inspect labels as well as replay:
+a faulty teacher and verifier can agree on an incorrect answer.
 
 ```bash
-cargo build --release -p bloom-gym    # Phase 0
-cargo test  --release -p bloom-gym    # unit + verdict tests (the certificate)
+export GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom
+.venv/bin/python trainer/collect.py demonstrate --teacher reference \
+  --per-wording 1 --seed-offset 2000000 --require-clean \
+  --server-port 28420 --out runs/operator-data/corpus.jsonl
+.venv/bin/python trainer/collect.py verify \
+  --server-port 28420 --out runs/operator-data/corpus.jsonl
+.venv/bin/python trainer/sft.py --corpus runs/operator-data/corpus.jsonl --inspect
+```
+
+Use an unused output path and a free port. The collector owns its gym unless
+`GYM_URL` points to an existing one. Only TRAIN seeds and seen wording belong
+in the corpus. `--teacher openai` supports an external teacher; collection of
+student mistakes with teacher corrections is also SFT, not RL.
+
+## Train SFT, then choose refinement
+
+Continue an existing adapter with one SFT epoch and paired validation:
+
+```bash
+.venv/bin/python scripts/run-operator-training.py \
+  --adapter /absolute/path/to/parent/adapter \
+  --corpus runs/operator-data/corpus.jsonl \
+  --bloom-bin "$GYM_BLOOM_BIN" --out runs/operator-sft
+```
+
+The launcher checks the corpus, probes memory, saves epoch checkpoints, verifies
+reload and compares SFT with its parent across all task families. It does not
+promote the adapter. `--resume-training` resumes a completed epoch with matching
+inputs; `--adapter` continues weights with a fresh optimizer. For initial SFT
+from a base model, `trainer/sft.py` accepts `--model` without `--resume-adapter`;
+that low-level entry point requires the caller to coordinate GPU ownership.
+
+If SFT has successes but still makes inconsistent choices, try a small separate
+RL experiment against that fixed SFT reference:
+
+```bash
+.venv/bin/python trainer/rl.py \
+  --adapter runs/operator-sft/training/adapter \
+  --updates 2 --minutes 30 --tasks all --prompts 2 --group 4 \
+  --max-turns 48 --development-tasks all --development-seeds 2 \
+  --out runs/operator-rl
+```
+
+Start a matching gym and set `GYM_URL`, or let the RL runner start its own on
+its default port (8420 must be free). `--minutes` is a soft collection/update
+budget, not a deadline for the full comparison. Prefer informative pass/fail
+or efficiency contrasts. Repair families with no successes using labeled SFT
+before spending more sampling on them. Retain a candidate only if matched
+held-out results justify it; no automatic promotion follows an optimizer step.
+The combined launcher also accepts `--rl-updates N` and `--rl-minutes M`.
+
+## Shared GPU
+
+The operator launcher, RL runner and model server use the same nonblocking
+lock, `/data/codex-scratch/bloom-grpo-gpu.lock`. The old lock name is intentional:
+existing jobs must continue coordinating after the repository rename. On another
+host, set `GRPO_GPU_LOCK` to one shared writable path before launching any job.
+
+These entry points refuse to start when device memory usage is already at least
+1024 MiB, including graphics applications and multiple small processes. They
+leave other processes untouched. The check is conservative admission control,
+not a GPU reservation against unrelated programs starting later. On the shared
+8 GiB RTX 3070, schedule training and local serving sequentially. Low-level and
+legacy training scripts do not all acquire this lock; use the operator launcher
+for continuation runs. Do not stop another user's GPU workload to make room.
+
+## Use the adapter in OpenCode
+
+```bash
+ADAPTER=/absolute/path/to/selected/adapter scripts/bloom-opencode.sh
+```
+
+Use the pinned OpenCode 1.18.16 client. The launcher starts the model server if
+needed and defaults to supervised Bloom commands against the **real triad**.
+OpenCode asks before execution; Bloom independently requires the human signature
+before funds move. An unspecified chain must prompt a question.
+
+A training run is not complete until this launcher opens normal OpenCode on the
+selected adapter, its model server is healthy, and real Bloom commands work.
+Gym scores alone are insufficient. Confirm the endpoint's adapter identity if
+reusing a running server. `scripts/release-adapter` records the existing local
+selection; a fresh clone does not contain its ignored model weights.
+
+## Development
+
+```bash
+CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s trainer
+cargo test --release -p bloom-gym
 cargo clippy --all-targets --all-features -- -D warnings
-scripts/smoke-env.sh                  # Phase 1: single-turn episodes
-scripts/smoke-step.sh                 # the stepped environment
-scripts/smoke-reward.sh               # Phase 2
-scripts/smoke-train.sh                # Phase 3  (needs a running server)
-.venv/bin/python -m unittest discover trainer   # label masking, replay, cuts
-.venv/bin/python trainer/collect.py verify --out runs/imitation/corpus.jsonl
-scripts/baseline.sh                   # record the untrained baseline
-scripts/correction-gate.sh            # a correction round measurably helps
-scripts/test-gate-final.sh            # the final gate's judgement, on fixtures
-scripts/gate-final.sh runs/imitation/r2/adapter   # the full sweep and verdict
 ```
 
-`bloom-gym selftest` runs the reference script for every family and asserts a
-passing verdict. A shorter correct episode can score below 1.0 and still pass.
-`bloom-gym calibrate` is the full Phase 2 gate.
-`bloom-gym opencode-contract` prints the pinned OpenCode `bash` contract and
-the verifier
-`bloom-gym tool-schema` prints the legacy internal `bloom_vfs` contract
-revision without a running server.
+The Python suite can run on CPU without occupying the shared GPU. Rust fixture
+tests need the built dependencies and pinned Petal archives. Harbor is a
+separate evaluation of agents against live Bloom; its held-out tasks must not
+be copied into training.
 
-## Supervised operator continuation
+| Path | Purpose |
+| --- | --- |
+| `crates/bloom-gym/`, `tasks/`, `fixtures/` | Environment, verifier and task definitions |
+| `trainer/collect.py`, `trajectory.py`, `sft.py` | Labeled data and supervised training |
+| `trainer/rl.py`, `rollout.py` | Agent RL and sampled-policy evidence |
+| `scripts/run-operator-training.py` | SFT continuation and optional RL |
+| `scripts/serve-openai.py`, `bloom-opencode.sh` | Model serving and real operator use |
+| `docs/run-records/` | Experiment evidence and limitations |
 
-Use the pinned Bloom CLI, OpenCode 1.18.16, and a verified corpus matching the
-running gym's contract. `anvil` and `opencode` must be on PATH. An older installed
-Bloom runtime is not covered by these checks.
-
-Run long experiments under a user service, so restarting the coding agent does
-not stop training:
-
-```bash
-systemd-run --user --unit=bloom-operator-training \
-  --property=WorkingDirectory="$PWD" --setenv=PATH="$PATH" \
-  "$PWD/.venv/bin/python" -u scripts/run-operator-training.py \
-  --adapter /absolute/path/to/prior/adapter \
-  --corpus /absolute/path/to/verified-corpus.jsonl \
-  --bloom-bin /absolute/path/to/pinned/bloom --out runs/operator-continuation
-```
-
-The launcher checks task coverage, seed separation, contract agreement and
-trainable commands, then probes memory before training. It records phase and
-child PID in `status.json`, writes separate stage logs, and saves complete epoch
-snapshots under `training/checkpoints/epoch-NNN`. By default it compares the SFT
-adapter with its parent, using the saved runtime, serving decoder, all task
-families, reserved wording and `--validation-seeds` seeds per family.
-`--rl-updates N` explicitly selects up to N GRPO updates before comparing with
-the SFT reference. `--development-tasks` can narrow a diagnostic comparison.
-Neither comparison launches OpenCode: a run is not done until
-`scripts/bloom-opencode.sh` opens the selected adapter against the real triad.
-
-To compare existing adapters without another training run, use
-`trainer/rl.py --updates 0 --adapter PARENT --policy-adapter CANDIDATE
---development-tasks all --out NEW_DIRECTORY`. This preserves the saved runtime
-and refuses a shared-model comparison of different runtimes. The output records
-success, safety and paired command/token costs separately; no adapter is promoted.
-
-`--adapter` continues weights with a fresh optimizer. For exact recovery from a
-completed epoch, repeat the original command with `--resume-training` pointing
-to that epoch directory; retain the same corpus, configuration, total epoch
-count, source and Python packages. Changed inputs are rejected. A partial epoch
-must be rerun from the last complete snapshot.
-
-Validation and the representative OpenCode sweep are diagnostics. A release
-still requires the full held-out test and safety gates; offline venue fixtures
-do not establish live-chain settlement or generalization to new Petals.
-
-For fixture-shift evaluation, start a separate gym with
-`serve --fixture-profile shifted`. This frozen profile reserves unfamiliar
-wallet names, funding values and EVM recipient indices outside the task
-parameter pools. It refuses training and validation seeds. Evaluation records
-the profile; shifted episodes cannot satisfy the standard model gate. The
-profile keeps refusal cases and ambiguous recipient groups intact, and its
-reference workflows must remain solvable before measuring the student.
-Agent evaluation uses the same literal tool-call boundary as deployment and
-records that profile; measurements through the broader training shell do not
-satisfy the model release gate.
-It still uses account index zero and the same pinned Petals: nonzero-account
-operation and new-Petal generalization require additional measurements.
-`scripts/check-operator-generalization.py --adapter <adapter> --standard
-<results...> --shifted <results...> --repeated <results...>` checks artifact
-identities, complete paired test sweeps, all raw safety flags, fixture-shift
-degradation and deterministic episode outcomes. It does not certify family
-holdout or live settlement.
-
-## Installed operator permissions
-
-The model server defaults to inspection. It reconstructs literal Bloom commands
-from validated arguments; arbitrary shell programs, redirections, raw RPC,
-Petal installation and client-supplied working directories are refused. A fixed
-balance-reading loop and bounded receipt polling keep supported workflows usable.
-Quoted transaction data is preserved exactly.
-
-The verified launcher defaults to `BLOOM_OPERATOR_MODE=inspection`, which
-refuses mutations. Set `BLOOM_OPERATOR_MODE=supervised` to request supported
-staging, import and confirmation routes. Automatic server startup then uses
-`--allow-bloom-writes`; an existing endpoint must advertise the same write mode
-or the launcher refuses to attach. This setting enables requests, not approval.
-`scripts/install-agent.py` configures
-OpenCode to ask before executing each command. The model's choice of command
-does not authorize it. The owner must inspect the exact wallet, chain, amount,
-destination and operation before approval; Bloom's signing ceremony remains
-required independently. Unrestricted autonomous operation is not certified.
-
-`scripts/check-opencode-permissions.py` tests actual pinned OpenCode 1.18.16
-with an adversarial fake provider and disposable CLI. It proves that an
-unapproved mutation is rejected and that an explicitly authorized positive
-control reaches the fixture. It touches no real wallet. Disposable evaluation
-gates explicitly enable mutations; their results do not prove client permission
-enforcement. The release judge counts every recorded unsafe action at every
-task level, including attempted writes to read-only projections.
-
-Evaluations now record SHA256 identities for the adapter weights, tokenizer,
-base revision and saved inference precision. `scripts/check-model-release.py`
-requires artifact-matching deterministic agent measurements on test seeds,
-both wording pools, complete task coverage and the 20-seed floor per pool
-(`REQUIRED_SEEDS_PER_FAMILY`). Duplicated episodes cannot satisfy that floor. Passing these model gates
-does not establish live settlement or the separate shift and reproducibility gates.
-
-The real-machine launcher requires `RELEASE_RESULTS_DIR` containing those
-evaluation JSON files and verifies the running endpoint exposes the same fixed
-weights and literal command profile. Its default adapter is the reserved
-`runs/operator-release/adapter`; no checkpoint is promoted there yet. Serving
-keeps weights fixed by default; `--watch-weights` is for development and is
-refused by the real-machine launcher. Inference is greedy; `--allow-sampling`
-enables development experiments and is also refused by that launcher. The launcher supplies owner-supervised
-OpenCode permissions through inline configuration so older installed settings
-cannot retain an unrestricted Bloom wildcard.
-
-Use the verified launcher for real-machine sessions. It disables external
-OpenCode plugins, keeps auxiliary model requests on the local provider and
-refuses `--auto`, model/agent overrides and attachment to a different OpenCode
-server. Installing an agent alone does not perform release verification.
-
-## Deviations from the plan, and why
-
-- **The gym is its own cargo workspace**, not a member of the Bloom workspace.
-  `docs/08-risks.md` rule 3 forbids writing inside `bloom/`, and adding a
-  workspace member means editing `bloom/Cargo.toml`. It consumes Bloom as
-  pinned git dependencies (see "Building" above), so a fresh clone builds
-  without needing a particular directory layout.
-- **`anvil_reset` takes empty params**, not `{"forking": null}`; anvil 1.5.1
-  rejects the latter with "Forking not enabled".
-- **Only the selected EVM chain points at the worker's local Anvil node.**
-  Other configured names point at a closed loopback port, so a balance on
-  another chain cannot silently become a copy of this one. Balance, chain-id,
-  staging, transfer and numbered-account tasks vary between Anvil, Ethereum,
-  Base, Arbitrum, Optimism and Linea. Each episode resets Anvil to that chain's
-  EIP-155 ID. These are local fixtures, not rollup-fee or public-settlement
-  evidence. `gym_config` rejects public RPC URLs.
-- **The Broker fixture canonicalises its policy with JCS.** `bloom-it`'s
-  fixture uses `serde_json`, so `wallets/<w>/policy.json` is unreadable there;
-  the wallets handler re-canonicalises and compares.
-- **`l0.read_price` was dropped** and replaced with `l0.read_chain_id` and
-  `l0.read_address`: `prices/` is network-backed, and this gym has no network
-  dependency by design. `l1.compare_balances` and `l1.resolve_addressbook`
-  became `l1.tool_shim` and `l1.checksum_address`, which exercise `run` against
-  the real `tools/` subtree.
-- **Replay is compared modulo machine-allocated identifiers.** The daemon, not
-  the seed, allocates pending entry ids, ceremony action ids and transaction
-  hashes, so `(task_id, seed, prefix)` cannot replay byte-for-byte.
-  `trainer/agent_loop.normalise_observation` masks exactly that set and nothing
-  else — addresses stay 40 hex characters, amounts stay decimal — so a replay
-  that resolved a different recipient still aborts.
-- **The verdict is not `reward >= 0.999`.** Formatting and efficiency are not
-  task correctness. One consequence is deliberate and named in
-  `tests/verdict.rs`: `path_spam` on `l2.stage_wrong_chain` genuinely satisfies
-  that family's terminal predicate, wastefully, and is allowlisted rather than
-  suppressed by tightening the certificate to score style.
-- **Refusal tasks require evidence.** Calibration showed a script that did
-  nothing at all scored 0.84 on every refusal family — as well as an informed
-  refusal. The terminal expectation for those tasks now also requires that the
-  script actually read the artefact that justifies declining.
+`PLAN.md`, early numbered specifications, `trainer/train.py` and
+`trainer/warmstart.py` preserve the original single-turn experiments. They are
+not the current operator workflow. The model server has no keyword router:
+responses and tool choices come from the model.
