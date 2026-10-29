@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import os
+import random
 import re
 import sys
 import threading
@@ -987,6 +988,15 @@ def acceptable_recovery(attempt: Attempt, task_id: str) -> bool:
     )
 
 
+def correction_seeds(task_id, count, offset):
+    """Cover distinct wordings before repeats, without always starting at wording zero."""
+    pool = len(training_wordings(task_id))
+    candidates = wording_balanced_seeds(task_id, (count + pool - 1) // pool, offset=offset, depth=1)
+    order = list(range(pool))
+    random.Random(f"{task_id}:{offset}").shuffle(order)
+    return [candidates[start + index] for start in range(0, len(candidates), pool) for index in order][:count]
+
+
 def correct(
     gym: Gym,
     corpus: Corpus,
@@ -1036,11 +1046,7 @@ def correct(
             "unreplayable": 0,
             "shortened_cuts": 0,
         }
-        pool = len(training_wordings(task_id))
-        seeds = wording_balanced_seeds(
-            task_id, (per_family + pool - 1) // pool,
-            offset=seed_offset, depth=1,
-        )[:per_family]
+        seeds = correction_seeds(task_id, per_family, seed_offset)
         for seed in seeds:
             # --- 1. what does the student actually do?
             try:

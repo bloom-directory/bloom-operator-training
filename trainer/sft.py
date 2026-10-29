@@ -575,6 +575,23 @@ def _count_steps(batches: list[list[int]], grad_accum: int, examples=None) -> in
     return steps
 
 
+def memory_check_batches(examples, planned, grad_accum, max_len):
+    """Exercise each worst batch shape, filling one real accumulation window."""
+    longest = max(planned, key=lambda batch: max(min(len(examples[i].input_ids), max_len) for i in batch))
+    context = max(planned, key=lambda batch: len(batch) * max(min(len(examples[i].input_ids), max_len) for i in batch))
+    completion = max(planned, key=lambda batch: len(batch) * max(examples[i].n_label_tokens for i in batch))
+    shapes = [list(batch) for batch in dict.fromkeys(map(tuple, [longest, context, completion]))]
+    stress = list(shapes)
+    votes = sum(examples[i].votes for batch in stress for i in batch)
+    index = 0
+    while votes < grad_accum:
+        batch = shapes[index % len(shapes)]
+        stress.append(batch)
+        votes += sum(examples[i].votes for i in batch)
+        index += 1
+    return stress
+
+
 def completion_token_weights(
     completions: list[int],
     keep: int,
@@ -782,15 +799,7 @@ def train(args, examples, tok, log=print) -> dict:
         # Preserve real batch shapes and accumulation. Probe the most demanding
         # context and logits batches from the requested training schedule.
         planned = [batch for batches in epoch_batches for batch in batches]
-        longest_batch = max(planned, key=lambda batch: max(
-            min(len(examples[i].input_ids), max_len) for i in batch))
-        context_batch = max(planned, key=lambda batch: len(batch) * max(
-            min(len(examples[i].input_ids), max_len) for i in batch))
-        completion_batch = max(planned, key=lambda batch: len(batch) * max(
-            examples[i].n_label_tokens for i in batch))
-        stress = [longest_batch, context_batch, completion_batch,
-                  longest_batch, context_batch]
-        stress *= math.ceil(args.grad_accum / sum(map(len, stress)))
+        stress = memory_check_batches(examples, planned, args.grad_accum, max_len)
         # Repeat after an update so both extremes also see initialized Adam
         # state. Repeated contexts follow the completion with gradients.
         epoch_batches = [stress, stress]
