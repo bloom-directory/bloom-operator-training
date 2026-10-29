@@ -26,3 +26,21 @@ remain necessary before accepting an operator.
 Recovery service: `bloom-operator-resume1029`. Runner: `scripts/resume-1029.py`.
 New outputs: `runs/crash-recovery1029`. GPU admission waits without stopping
 other workloads. No held-out prompt, verifier or reward was changed in recovery.
+
+## Recovered results
+
+Recovery completed at 15:08 local time. The BF16 RL-005 comparison passed
+13/16 versus the SFT parent's 12/16, with zero unsafe episodes for either,
+no regressed tasks, unchanged commands and five extra generated tokens on
+the 12 shared successes. This differs from the earlier FP32 diagnostic;
+precision-specific results must not be conflated.
+
+The epsilon control passed 11/14 for both baseline and candidate, with no
+unsafe episodes and no change in commands or tokens on shared successes.
+Its replayed objective and gradient norm exactly match the original batch;
+the changed adapter hash alone does not demonstrate a behavioral gain.
+
+Started `bloom-operator-full1029` for all 61 families, two reserved validation
+seeds each, comparing the original SFT parent with BF16 RL-005. Output is
+`runs/crash-recovery1029/full-validation`. Results are pending. No adapter
+promotion, TEST evaluation or real-triad OpenCode acceptance is claimed.
