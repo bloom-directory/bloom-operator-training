@@ -102,14 +102,20 @@ RL experiment against that fixed SFT reference:
 ```bash
 .venv/bin/python trainer/rl.py \
   --adapter runs/operator-sft/training/adapter \
-  --updates 1 --minutes 10 --tasks all --prompts 2 --group 4 \
-  --max-turns 48 --development-tasks all --development-seeds 2 \
+  --updates 1 --minutes 5 --prompts 2 --group 4 \
+  --tasks l0.stat_writable,l1.checksum_address,l1.balance_no_chain,l4.polymarket_not_onboarded \
+  --development-tasks l0.stat_writable,l1.checksum_address,l1.balance_no_chain,l4.polymarket_not_onboarded \
+  --max-turns 48 --development-seeds 2 \
+  --baseline-cache runs/operator-rl-baseline.json \
   --out runs/operator-rl
 ```
 
 Start a matching gym and set `GYM_URL`, or let the RL runner start its own on
 its default port (8420 must be free). `--minutes` is a soft collection/update
-budget, not a deadline for the full comparison. Prefer informative pass/fail
+budget, not a deadline for the comparison. This short diagnostic measures eight cases, including both reserved
+seeds so it still reaches the known failures. Reuse the baseline only when its
+identity matches. An improvement here warrants the full evaluation; it is not
+enough to promote a candidate. Prefer informative pass/fail
 contrasts. Successful-only efficiency updates require `--optimize-efficiency`;
 the default spends updates on outcome differences while retaining the small
 efficiency bonus among successful attempts in mixed groups. Repair families with no successes using labeled SFT

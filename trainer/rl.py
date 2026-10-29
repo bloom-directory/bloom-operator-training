@@ -688,7 +688,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--updates", type=int, default=1,
                     help="Maximum additional updates; 0 compares adapters in their saved runtime without training")
-    ap.add_argument("--minutes", type=float, default=20, help="Stop at the next saved update, then evaluate")
+    ap.add_argument("--minutes", type=float, default=5, help="Stop at the next saved update, then evaluate")
     ap.add_argument("--prompts", type=int, default=2)
     ap.add_argument("--group", type=int, default=4)
     ap.add_argument("--group-overrides", default="",
