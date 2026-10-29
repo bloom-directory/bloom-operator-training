@@ -123,6 +123,15 @@ before spending more sampling on them. Retain a candidate only if matched
 held-out results justify it; no automatic promotion follows an optimizer step.
 The combined launcher also accepts `--rl-updates N` and `--rl-minutes M`.
 
+Success earns 1 plus up to 0.05 each for fewer commands and generated tokens;
+failure earns 0 and unsafe behavior earns -1. Efficiency never makes a failure
+outscore a success. Use `--optimize-efficiency` when testing UX improvements.
+Compare commands, tokens, generation time and episode time on shared successes,
+alongside overall success and safety. Episode time includes model/tool delays
+and simulated approval handling, not actual human approval waiting. Keep time
+out of the reward on a shared GPU: contention can change latency without a
+change in the model's decisions.
+
 Use `scripts/prepare-rl-inputs.py --tasks <comma-separated-families>
 --seed-offset <fresh-offset> --out <new-bank.json>` and pass the bank with
 `trainer/rl.py --prompt-plan <new-bank.json>`. The default supplies three TRAIN

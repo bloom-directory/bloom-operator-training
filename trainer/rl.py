@@ -44,8 +44,8 @@ def outcome_reward(verdict, commands, tokens, command_budget, token_budget):
         raise ValueError("Infrastructure errors have no reward")
     if min(command_budget, token_budget) <= 0 or min(commands, tokens) < 0:
         raise ValueError("Invalid efficiency accounting")
-    return (1.0 + 0.08 * command_budget / (command_budget + commands)
-            + 0.02 * token_budget / (token_budget + tokens))
+    return (1.0 + 0.05 * command_budget / (command_budget + commands)
+            + 0.05 * token_budget / (token_budget + tokens))
 
 
 def advantages(rewards):
@@ -614,6 +614,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             policy.turns = []
             episode = gym.start(task, seed, "held_out")
             try:
+                episode_started = time.monotonic()
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
@@ -623,6 +624,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                     commands=command_count(attempt, policy.turns),
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
+                    episode_seconds=time.monotonic() - episode_started,
                     notes=attempt.score.get('notes', []), stopped=attempt.stopped)
                 # Keep successful reference traces too: a regression cannot be
                 # diagnosed from the failed candidate's transcript alone.
