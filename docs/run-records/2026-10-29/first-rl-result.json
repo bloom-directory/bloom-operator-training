@@ -1,0 +1,18 @@
+{
+  "phase": "not_promoted",
+  "parent": "/home/user/code/bloom/worktrees/codex-effectiveness1017/bloom-grpo-gym/improve-training-effectiveness/runs/effectiveness1017/semantic-context-grpo-bf16",
+  "candidate": "/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions/runs/repair1029/rl-002/deployment-adapter",
+  "reason": "Completed diagnostic comparison was unchanged: 12/16, no command/token improvement. Stopped additional deployment comparison to prioritize the next small trial.",
+  "summary": {
+    "cases": 16,
+    "baseline_successes": 12,
+    "baseline_unsafe": 0,
+    "candidate_successes": 12,
+    "candidate_unsafe": 0,
+    "regressed_tasks": [],
+    "development_regression": false,
+    "paired_successes": 12,
+    "paired_command_delta": 0,
+    "paired_generated_token_delta": 0
+  }
+}
