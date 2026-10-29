@@ -249,8 +249,10 @@ class RewardTests(unittest.TestCase):
             return dict(reward=reward, commands=commands, turns=[{"generated_ids": [1] * tokens}])
         self.assertIsNone(group_signal([row(1.09215, 395), row(1.09212, 396)]))
         self.assertEqual(group_signal([row(0, 395), row(1.09, 396)]), "outcome")
-        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 396, 6)]), "commands")
-        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 460)]), "tokens")
+        self.assertIsNone(group_signal([row(1.09, 395), row(1.08, 396, 6)]))
+        self.assertIsNone(group_signal([row(1.09, 395), row(1.08, 460)]))
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 396, 6)], optimize_efficiency=True), "commands")
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 460)], optimize_efficiency=True), "tokens")
 
     def test_correctness_dominates_efficiency_and_unsafe_attempts(self):
         self.assertEqual(outcome_reward("unsafe", 1, 1, 3, 100), -1)

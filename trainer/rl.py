@@ -240,7 +240,7 @@ def reference_hash(model):
     return adapter_hash(model, "reference")
 
 
-def group_signal(members):
+def group_signal(members, *, optimize_efficiency=False):
     """Spend update time on outcome/command differences or material token savings."""
     rewards = [r["reward"] for r in members]
     # Every learned comparison needs a verified success. Otherwise a malformed
@@ -250,6 +250,8 @@ def group_signal(members):
         return None
     if max(rewards) - min(rewards) >= 0.5:
         return "outcome"
+    if not optimize_efficiency:
+        return None
     if len({r.get("commands") for r in members}) > 1:
         return "commands"
     tokens = [sum(len(t["generated_ids"]) for t in r["turns"]) for r in members]
@@ -259,7 +261,7 @@ def group_signal(members):
 
 
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
-                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48):
+                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, optimize_efficiency=False):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
     import torch
     groups = {}
@@ -279,7 +281,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     learning_groups = {}
     signals = {}
     for key, members in groups.items():
-        signal = group_signal(members)
+        signal = group_signal(members, optimize_efficiency=optimize_efficiency)
         signals[f"{key[0]}/{key[1]}"] = signal
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
             row["advantage"] = advantage if signal else 0.0
@@ -699,6 +701,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
+    ap.add_argument("--optimize-efficiency", action="store_true",
+                    help="Also learn from successful-only groups; default focuses updates on outcome differences")
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
@@ -854,7 +858,8 @@ def main():
                     try:
                         update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
-                                                max_tokens=args.max_tokens, max_turns=args.max_turns)
+                                                max_tokens=args.max_tokens, max_turns=args.max_turns,
+                                                optimize_efficiency=args.optimize_efficiency)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break
                     except NoRewardVariation:

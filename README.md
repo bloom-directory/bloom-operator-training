@@ -102,7 +102,7 @@ RL experiment against that fixed SFT reference:
 ```bash
 .venv/bin/python trainer/rl.py \
   --adapter runs/operator-sft/training/adapter \
-  --updates 2 --minutes 30 --tasks all --prompts 2 --group 4 \
+  --updates 1 --minutes 10 --tasks all --prompts 2 --group 4 \
   --max-turns 48 --development-tasks all --development-seeds 2 \
   --out runs/operator-rl
 ```
@@ -110,10 +110,30 @@ RL experiment against that fixed SFT reference:
 Start a matching gym and set `GYM_URL`, or let the RL runner start its own on
 its default port (8420 must be free). `--minutes` is a soft collection/update
 budget, not a deadline for the full comparison. Prefer informative pass/fail
-or efficiency contrasts. Repair families with no successes using labeled SFT
+contrasts. Successful-only efficiency updates require `--optimize-efficiency`;
+the default spends updates on outcome differences while retaining the small
+efficiency bonus among successful attempts in mixed groups. Repair families with no successes using labeled SFT
 before spending more sampling on them. Retain a candidate only if matched
 held-out results justify it; no automatic promotion follows an optimizer step.
 The combined launcher also accepts `--rl-updates N` and `--rl-minutes M`.
+
+Use `scripts/prepare-rl-inputs.py --tasks <comma-separated-families>
+--seed-offset <fresh-offset> --out <new-bank.json>` and pass the bank with
+`trainer/rl.py --prompt-plan <new-bank.json>`. The default supplies three TRAIN
+seeds per seen wording rather than repeatedly training two fixed requests.
+Different seeds are opportunities for varied states, not proof of state coverage;
+inspect the sampled instructions, actions and verified outcomes after each round.
+
+Before accepting an improvement, evaluate all families at the saved deployment
+precision, then use the existing test-only `--fixture-profile shifted` gym to
+check unfamiliar wallets, account numbers, recipients and balances. Reserve
+these fixtures for evaluation. This measures fixture generalization, not unseen
+task families. Normal OpenCode use against the real triad remains the practical
+completion test.
+
+The next release training run will use Bloom 0.4.1 after its release assets and
+interfaces have been verified. Collect and replay fresh data against that
+release; do not present 0.4.0 corpus certificates or scores as 0.4.1 evidence.
 
 ## Shared GPU
 
