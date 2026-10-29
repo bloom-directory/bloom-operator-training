@@ -68,3 +68,20 @@ Completion requires all validation tasks without unsafe behavior, a fresh
 held-out TEST assessment, and normal OpenCode use with the exact adapter against
 the real Bloom triad. TEST1240019 remains unused. This record claims neither
 model improvement nor completion yet.
+
+## Repair round launched
+
+The varied-wording probe also passed 32/32 TRAIN cases, with no unsafe actions,
+fumbles or accepted corrections. This reinforces the distinction between seen
+wording competence and the remaining held-out failures. Round 002 therefore
+uses the 809-example bank alone. Every label fits deployment limits (maximum
+reply 506 tokens, maximum context 7,849 tokens). The memory preflight passed
+with four optimizer steps instead of the previous twenty. Full SFT and paired
+validation are running under `bloom-operator-repair1029`; no improved score is
+available yet.
+
+The adjacent runners and JSON records capture exact inputs and local artifact
+paths. Their source revision is `8a6e3e0`; this documentation-only checkpoint
+does not change the running training code. An initial output-path collision
+failed before collection/training, was corrected, and is preserved separately
+as `runs/repair1029/round-002-launch-failed`.
