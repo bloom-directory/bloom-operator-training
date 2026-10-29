@@ -20,7 +20,14 @@ counts, and identity survive checkpoint restoration. Evaluation wording and
 seeds remain excluded. Old curriculum identities cannot silently resume under
 the changed sampling policy.
 
-This is an implementation and CPU-test result, not a model improvement claim.
-The earlier fixture-diverse candidate remains under deployment comparison in
-the separate `adaptive-fixture-coverage` checkout. Do not modify that running
-checkout to activate this change.
+CPU verification ran 382 tests successfully, with two skipped. This is not a
+model improvement claim. The preceding fixture-diverse candidate regressed:
+18/22 versus 19/22, zero unsafe episodes, paired command delta 0, token delta
++5. It omitted account `/0` in a Polymarket onboarding path, then repeated
+invalid reads. All three original weaknesses remained failures. It is rejected.
+
+The separate `adaptive-fixture-coverage` job is now testing supervised recovery
+from the unchanged incumbent. Its Linea failure reproduced in BF16 greedy
+deployment, and one correction was accepted without collection/replay errors.
+The combined correction/rehearsal corpus independently replayed successfully.
+Do not modify that running checkout to activate bounded request reuse.
