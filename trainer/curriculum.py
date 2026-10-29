@@ -38,7 +38,7 @@ class Curriculum:
         self.state = state or dict(version=1, selections=0, cells={}, requests=[], corrections=[])
         self.identity = dict(tasks=self.tasks, offset=offset, seed=seed,
                              priorities=sorted(self.priorities), wordings=self.wordings,
-                             fixture_candidates=fixture_candidates)
+                             fixture_candidates=fixture_candidates, replay_limit=2)
         if state and state.get('identity') != self.identity:
             raise ValueError('Curriculum identity changed; start a fresh run')
         self.state['identity'] = self.identity
@@ -58,6 +58,25 @@ class Curriculum:
             rng = random.Random(self.seed + step)
             tasks = [t for t in self.tasks if t not in {t for t, _ in chosen}]
             rng.shuffle(tasks)
+            # Spend one quarter of slots learning from verified mixed outcomes.
+            # Generate fresh on-policy rollouts; never reuse old token gradients.
+            # The latest group must still be mixed, with at most two retries.
+            if step % 4 == 2:
+                latest = {(r['task_id'], r['seed']): r for r in self.state['requests']}
+                attempts = Counter((r['task_id'], r['seed']) for r in self.state['requests'])
+                eligible = [r for key, r in latest.items() if r['task_id'] in tasks
+                            and r.get('observed') and 0 < r['passed'] < r['samples']
+                            and attempts[key] <= self.identity['replay_limit']]
+                rng.shuffle(eligible)
+                if eligible:
+                    previous = min(eligible, key=lambda r: attempts[r['task_id'], r['seed']])
+                    request = {k: previous[k] for k in
+                               ('task_id', 'seed', 'wording', 'wording_index', 'fixture') if k in previous}
+                    request.update(exploration=False, replayed=True)
+                    self.state['requests'].append(request)
+                    self.state['selections'] += 1
+                    chosen.append((request['task_id'], request['seed']))
+                    continue
             totals = {t: sum(self.stats(t, i)['groups'] for i in range(self.wordings[t])) for t in tasks}
             scores = {}
             for task in tasks:
@@ -111,7 +130,7 @@ class Curriculum:
 
     def observe(self, rows):
         groups = defaultdict(list)
-        requested = {(r['task_id'], r['seed']) for r in self.state['requests']}
+        requested = {(r['task_id'], r['seed']) for r in self.state['requests'] if not r.get('observed')}
         for row in rows:
             key = row['task_id'], row['seed']
             if (key not in requested or split_of(row['seed']) != TRAIN
@@ -122,9 +141,8 @@ class Curriculum:
         if any(len(group) < 2 for group in groups.values()):
             raise ValueError('Curriculum needs complete comparison groups')
         for (task, seed), group in groups.items():
-            request = next(r for r in self.state['requests'] if (r['task_id'], r['seed']) == (task, seed))
-            if request.get('observed'):
-                raise ValueError('Curriculum group already observed')
+            request = next(r for r in self.state['requests']
+                           if (r['task_id'], r['seed']) == (task, seed) and not r.get('observed'))
             index = wording_index(task, seed, self.wordings[task])
             cell = self.state['cells'].setdefault(f'{task}/{index}', dict(groups=0, passed=0, failed=0))
             passed = sum(r['verdict'] == 'pass' and not r.get('unsafe') for r in group)

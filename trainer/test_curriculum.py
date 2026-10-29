@@ -1,5 +1,6 @@
 """Behavioral checks for failure-driven sampling and isolation of evaluation."""
 import copy
+from collections import Counter
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -37,7 +38,9 @@ class CurriculumTests(unittest.TestCase):
             seen = {r['wording_index'] for r in c.state['requests'] if r['task_id'] == task}
             self.assertEqual(seen, {0, 1, 2})
         pairs = {(r['task_id'], r['seed']) for r in c.state['requests']}
-        self.assertEqual(len(pairs), 90)
+        counts = Counter((r['task_id'], r['seed']) for r in c.state['requests'])
+        self.assertLess(len(pairs), 90)
+        self.assertLessEqual(max(counts.values()), 3)
         self.assertTrue(all(split_of(seed) == TRAIN for _, seed in pairs))
 
     def test_checkpoint_roundtrip_reproduces_next_requests(self):
@@ -50,6 +53,37 @@ class CurriculumTests(unittest.TestCase):
         self.assertEqual(c.choose(2), restored.choose(2))
         with self.assertRaises(ValueError):
             Curriculum(['easy', 'hard'], offset=6101000, state=copy.deepcopy(c.state))
+
+    def test_replays_stop_when_request_is_solved_or_needs_correction(self):
+        for outcome in ('pass', 'fail'):
+            with self.subTest(outcome=outcome):
+                c = Curriculum(['hard'], offset=6100000)
+                first = c.choose(1)
+                c.observe(self.rows(first))
+                fresh = c.choose(1)
+                c.observe(self.rows(fresh, weak='none'))
+                replay = c.choose(1)
+                self.assertEqual(first, replay)
+                self.assertTrue(c.state['requests'][-1]['replayed'])
+                rows = self.rows(replay)
+                for row in rows:
+                    row['verdict'] = outcome
+                c.observe(rows)
+                for _ in range(12):
+                    prompts = c.choose(1)
+                    self.assertNotEqual(first, prompts)
+                    c.observe(self.rows(prompts, weak='none'))
+                self.assertEqual(len(c.state['corrections']), int(outcome == 'fail'))
+
+    def test_replay_uses_latest_outcome_and_resumes_deterministically(self):
+        c = Curriculum(['hard'], offset=6100000)
+        for _ in range(6):
+            prompts = c.choose(1)
+            c.observe(self.rows(prompts))
+        restored = Curriculum(['hard'], offset=6100000, state=copy.deepcopy(c.state))
+        self.assertEqual(c.choose(1), restored.choose(1))
+        self.assertTrue(c.state['requests'][-1]['replayed'])
+        self.assertEqual(c.state, restored.state)
 
     def test_always_failing_cases_do_not_monopolize_rl_sampling(self):
         c = Curriculum(['easy', 'mixed', 'unsolved'], offset=6100000)
