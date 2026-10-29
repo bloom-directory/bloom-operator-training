@@ -1,0 +1,7 @@
+{
+  "phase": "no_reward_variation",
+  "completed_updates": 0,
+  "production_ready": false,
+  "evidence": "/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions/runs/repair1029/rl-004/training/update-001-a07f9b8f.json",
+  "next_action": "repair sampling/reward discrimination"
+}
