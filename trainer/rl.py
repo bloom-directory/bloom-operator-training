@@ -575,7 +575,8 @@ DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balan
              "l1.polymarket_balances", "l1.sweep_plan", "l2.enso_swap_plan", "l4.enso_simulation_failed")
 
 
-def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1):
+def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1,
+                  progress_path=None):
     """Reserved phrasings, identical fixtures, baseline first then candidate."""
     from gym import seeds_for
     if seed_count < 1:
@@ -602,6 +603,24 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
         except (OSError, ValueError, KeyError, TypeError):
             pass
     result["baseline_reused"] = "reference" in result
+    progress = {}
+    progress_identity = None
+    if progress_path:
+        progress_identity = dict(evaluation=fingerprint,
+                                 policy=adapter_hash(policy.model, 'default'),
+                                 reference=reference_hash(policy.model))
+        if Path(progress_path).exists():
+            saved = json.loads(Path(progress_path).read_text())
+            if saved['identity'] != progress_identity:
+                raise ValueError('Evaluation progress belongs to different weights or settings')
+            progress = saved['rows']
+            checksum = hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest()
+            if checksum != saved['checksum']:
+                raise ValueError('Evaluation progress checksum mismatch')
+            for rows in progress.values():
+                if (len(rows) > len(cases) or [(r['task_id'], r['seed']) for r in rows] != cases[:len(rows)]
+                        or any(r.get('wording') != 'held_out' for r in rows)):
+                    raise ValueError('Evaluation progress is not an ordered case prefix')
     original_decode = getattr(policy, 'deployment_decode', False)
     policy.deployment_decode = True
     for adapter in ("reference", "default"):
@@ -609,8 +628,8 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             continue
         set_policy(policy.model, adapter)
         policy.temperature = 0
-        rows = []
-        for task, seed in cases:
+        rows = list(progress.get(adapter, []))
+        for task, seed in cases[len(rows):]:
             policy.turns = []
             episode = gym.start(task, seed, "held_out")
             try:
@@ -635,6 +654,10 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                 if hasattr(policy, "reset"):
                     policy.reset()
             print(f"[development] {adapter} {len(rows)}/{len(cases)}: {task} {verdict}", flush=True)
+            if progress_path:
+                progress[adapter] = rows
+                checksum = hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest()
+                atomic_json(progress_path, dict(identity=progress_identity, checksum=checksum, rows=progress))
         result[adapter] = rows
         if adapter == "reference" and baseline_cache:
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
@@ -687,6 +710,10 @@ def main():
     ap.add_argument("--adapter", required=True, help="Completed SFT adapter; immutable RL reference")
     ap.add_argument("--policy-adapter", help="Start a fresh phase from these policy weights, keeping --adapter as the SFT reference; retain when resuming")
     ap.add_argument("--resume-training", help="RL checkpoint to resume, preserving the original --adapter")
+    ap.add_argument("--resume-evaluation", action="store_true",
+                    help="Continue a saved --updates 0 comparison with identical weights/settings")
+    ap.add_argument("--skip-development", action="store_true",
+                    help="Save training only; caller must compare a saved deployment-runtime copy")
     ap.add_argument("--out", required=True)
     ap.add_argument("--updates", type=int, default=1,
                     help="Maximum additional updates; 0 compares adapters in their saved runtime without training")
@@ -697,6 +724,10 @@ def main():
                     help="task=count pairs; spend more samples on cheap uncertain intents")
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
+    ap.add_argument("--adaptive-curriculum", action="store_true",
+                    help="Select fresh TRAIN wordings from verified failures with continued exploration")
+    ap.add_argument("--curriculum-priorities", default="",
+                    help="Optional task names to probe first; no held-out text or seeds")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
@@ -715,6 +746,10 @@ def main():
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
+    if args.adaptive_curriculum and args.prompt_plan:
+        ap.error("Adaptive sampling replaces a fixed prompt plan")
+    if args.curriculum_priorities and not args.adaptive_curriculum:
+        ap.error("Curriculum priorities require adaptive sampling")
     try:
         group_overrides = parse_group_overrides(args.group_overrides)
     except ValueError as exc:
@@ -726,8 +761,14 @@ def main():
         ap.error("Invalid refinement budget or objective")
     if args.updates == 0 and args.resume_training:
         ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
+    if args.resume_evaluation and (args.updates or args.resume_training):
+        ap.error("Evaluation resume requires --updates 0 and no training resume")
+    if args.skip_development and not args.updates:
+        ap.error("A comparison cannot skip development evaluation")
     out = Path(args.out).resolve()
-    if out.exists() and not args.resume_training:
+    if args.resume_evaluation and not (out / 'evaluation-progress.json').exists():
+        ap.error("No saved evaluation progress to resume")
+    if out.exists() and not args.resume_training and not args.resume_evaluation:
         ap.error("Output exists; preserve it and choose another output or resume its checkpoint")
     from gpu import gpu_lease
     import torch
@@ -744,7 +785,7 @@ def main():
         torch.manual_seed(args.seed)
         source = Path(__file__).parent
         settings = {k: v for k, v in vars(args).items() if k not in {
-            "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
+            "out", "resume_training", "resume_evaluation", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
         from importlib.metadata import version
         settings.update(adapter_identity=adapter_identity(args.adapter),
                         policy_identity=adapter_identity(args.policy_adapter or args.adapter),
@@ -808,6 +849,14 @@ def main():
                     or len(set(development_tasks)) != len(development_tasks)):
                 raise ValueError("Unknown, empty or duplicate development tasks")
             prompt_pool = load_prompt_plan(args.prompt_plan, set(task_ids)) if args.prompt_plan else None
+            curriculum = None
+            if args.adaptive_curriculum:
+                from curriculum import Curriculum
+                curriculum_path = out / 'curriculum.json'
+                saved_curriculum = Path(args.resume_training) / 'adapter/curriculum-state.json' if args.resume_training else None
+                curriculum = Curriculum(task_ids, offset=args.seed_offset, seed=args.seed,
+                    priorities=args.curriculum_priorities.split(',') if args.curriculum_priorities else (),
+                    state=json.loads(saved_curriculum.read_text()) if saved_curriculum else None)
             if prompt_pool and args.prompts > len(prompt_pool):
                 raise ValueError("Prompt count exceeds the measured training pool")
             settings["prompt_pool"] = prompt_pool
@@ -831,9 +880,12 @@ def main():
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
                 while True:
-                    prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
+                    prompts = (curriculum.choose(args.prompts) if curriculum else
+                               [prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
                                 for i in range(args.prompts)] if prompt_pool else
                                choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
+                    if curriculum:
+                        atomic_json(curriculum_path, curriculum.state)
                     selection += 1
                     expected = sum(group_overrides.get(task, args.group) for task, _ in prompts)
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
@@ -857,6 +909,10 @@ def main():
                     atomic_json(destination, dict(phase="collected", **evidence))
                     replay_started = time.perf_counter()
                     verify_rows(gym, rows)
+                    if curriculum:
+                        curriculum.observe(rows)
+                        atomic_json(curriculum_path, curriculum.state)
+                        atomic_json(out / 'correction-prompts.json', curriculum.state['corrections'])
                     evidence['replay_seconds'] = time.perf_counter() - replay_started
                     atomic_json(destination, dict(phase="replay_verified", **evidence))
                     try:
@@ -888,6 +944,8 @@ def main():
 
                 def save_adapter(path):
                     model.save_pretrained(path, selected_adapters=["default"], save_embedding_layers=False)
+                    if curriculum:
+                        atomic_json(Path(path) / 'curriculum-state.json', curriculum.state)
                     tok.save_pretrained(path)
                     for name in ("base-quantization.json", "training-runtime.json"):
                         original = Path(args.adapter) / name
@@ -906,9 +964,15 @@ def main():
                     started.maybe_recycle()
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
+            if args.skip_development:
+                atomic_json(out / 'status.json', dict(phase='training_complete', update=update,
+                    checkpoint=str(checkpoint), production_ready=False,
+                    next_action='compare saved adapter in deployment precision'))
+                return 0
             print("[development] comparing reference and candidate adapters", flush=True)
             comparison = evaluate_pair(gym, policy, development_tasks,
                 baseline_cache=args.baseline_cache,
+                progress_path=out / 'evaluation-progress.json',
                 seed_count=args.development_seeds,
                 cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],
                                     sources=settings["sources"], verifier=health["verifier_revision"],

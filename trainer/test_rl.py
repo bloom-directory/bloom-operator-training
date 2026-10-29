@@ -189,6 +189,41 @@ class RewardTests(unittest.TestCase):
             self.assertFalse(evaluate("changed-verifier")["baseline_reused"])
             self.assertEqual(gym.calls, 14)
 
+    def test_interrupted_evaluation_resumes_only_unfinished_cases(self):
+        policy = SimpleNamespace(model=object(), max_new_tokens=32, max_context=128,
+                                 turns=[], temperature=1)
+        gym = unittest.mock.Mock()
+        gym.start.side_effect = lambda task, seed, wording: SimpleNamespace(episode_id='ep', seed=seed)
+        attempt = SimpleNamespace(stopped='answered', verdict='pass', steps=1,
+                                  score={'unsafe': []}, messages=[])
+        with tempfile.TemporaryDirectory() as directory, patch('rl.set_policy'), \
+                patch('rl.adapter_hash', return_value='weights'), patch('rl.reference_hash', return_value='ref'):
+            progress = Path(directory) / 'progress.json'
+            def evaluate(identity='same'):
+                return evaluate_pair(gym, policy, ['a', 'b'], cache_identity=identity,
+                                     progress_path=progress)
+            with patch('rl.run_episode', side_effect=[attempt, RuntimeError('crash')]):
+                with self.assertRaisesRegex(RuntimeError, 'crash'):
+                    evaluate()
+            self.assertEqual(len(json.loads(progress.read_text())['rows']['reference']), 1)
+            with patch('rl.run_episode', return_value=attempt) as run:
+                result = evaluate()
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual(result['summary']['candidate_successes'], 2)
+                run.reset_mock()
+                evaluate()
+                run.assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'different weights or settings'):
+                    evaluate('changed-runtime')
+                with patch('rl.adapter_hash', return_value='changed-policy'):
+                    with self.assertRaises(ValueError):
+                        evaluate()
+                saved = json.loads(progress.read_text())
+                saved['rows']['default'][0]['verdict'] = 'fail'
+                progress.write_text(json.dumps(saved))
+                with self.assertRaisesRegex(ValueError, 'checksum'):
+                    evaluate()
+
     def test_measured_prompt_pool_rejects_evaluation_and_duplicate_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "prompts.json"
@@ -568,15 +603,20 @@ class ResumeTests(unittest.TestCase):
                 for task, seed in prompts:
                     for i in range(group):
                         turn = example_turn(policy.model, (5, 6) if i % 2 else (8, 9))
-                        rows.append(dict(task_id=task, seed=seed, reward=1 if i % 2 else -1, turns=[turn]))
+                        rows.append(dict(task_id=task, seed=seed, reward=1 if i % 2 else -1, turns=[turn],
+                                         verdict='pass' if i % 2 else 'unsafe', replay_verified=False))
                 return rows
 
             out = root / "run"
-            argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test"]
+            argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test",
+                    '--adaptive-curriculum']
+            def replay(gym, rows):
+                for row in rows:
+                    row['replay_verified'] = True
             with patch.dict("os.environ", {"GRPO_GPU_LOCK": str(root / "gpu.lock")}), \
                     patch("rl.Gym", return_value=gym), \
                     patch("transformers.AutoTokenizer.from_pretrained", return_value=FakeTokenizer()), \
-                    patch("rl.collect", side_effect=sampled), patch("rl.verify_rows"), \
+                    patch("rl.collect", side_effect=sampled), patch("rl.verify_rows", side_effect=replay), \
                     patch("rl.evaluate_pair", return_value={"summary": {"development_regression": False}}) as evaluate:
                 with patch.object(sys, "argv", argv):
                     self.assertEqual(main(), 0)
@@ -587,9 +627,14 @@ class ResumeTests(unittest.TestCase):
                 self.assertIsNone(json.loads((out / "plan.json").read_text())["settings"]["scoring_autocast_dtype"])
                 self.assertFalse((out / "checkpoints/epoch-002").exists())
                 evaluate.assert_called_once()
+                self.assertEqual(json.loads((first / 'adapter/curriculum-state.json').read_text())['selections'], 2)
+                # A later interrupted attempt cannot replace the selected
+                # checkpoint's sampler state when resuming that checkpoint.
+                (out / 'curriculum.json').write_text('{"later_interrupted_attempt": true}')
                 with patch.object(sys, "argv", argv + ["--resume-training", str(first)]):
                     self.assertEqual(main(), 0)
                 self.assertEqual(read_checkpoint(out / "checkpoints/epoch-002")["step"], 2)
+                self.assertEqual(json.loads((out / 'curriculum.json').read_text())['selections'], 4)
                 from quantization import load_inference_model
                 reloaded = load_inference_model(None, out / "adapter")
                 self.assertIsNone(reloaded._training_autocast_dtype)
@@ -599,8 +644,10 @@ class ResumeTests(unittest.TestCase):
                 fresh = root / "fresh-phase"
                 fresh_argv = list(argv)
                 fresh_argv[fresh_argv.index('--out')+1] = str(fresh)
-                with patch.object(sys, "argv", fresh_argv + ["--policy-adapter", str(out/'adapter')]):
+                with patch.object(sys, "argv", fresh_argv + ["--policy-adapter", str(out/'adapter'), '--skip-development']):
                     self.assertEqual(main(), 0)
+                self.assertEqual(evaluate.call_count, 2)
+                self.assertEqual(json.loads((fresh / 'status.json').read_text())['phase'], 'training_complete')
                 continued = next(json.loads(p.read_text())["metrics"] for p in fresh.glob("update-001-*.json"))
                 self.assertEqual(continued['policy_before_sha256'], previous['policy_after_sha256'])
                 self.assertEqual(continued['reference_sha256'], previous['reference_sha256'])

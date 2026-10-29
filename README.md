@@ -139,6 +139,31 @@ seeds per seen wording rather than repeatedly training two fixed requests.
 Different seeds are opportunities for varied states, not proof of state coverage;
 inspect the sampled instructions, actions and verified outcomes after each round.
 
+For failure-driven sampling, use `trainer/rl.py --adaptive-curriculum` instead
+of `--prompt-plan`. It generates fresh TRAIN seeds from the existing task
+wordings and parameterized fixtures, gives more requests to replay-verified
+failures, and reserves every fourth selection for exploration. Optional
+`--curriculum-priorities` accepts family names only; validation wording and
+seeds never become training inputs. `curriculum.json` records every selection
+and verified outcome; its state is saved with optimizer checkpoints. Groups
+with no successes are exported to `correction-prompts.json`, not optimized as
+if a less-bad failure solved the task. This does not generate new task families
+or unconstrained paraphrases.
+
+`scripts/run-adaptive-training.py` replaces the dated recovery runners. Given
+an original `--reference`, an `--initial-result` from a full paired comparison,
+`--bloom-bin` and `--out`, it runs bounded adaptive rounds, compares saved BF16
+deployment copies, and retains improvements only after full-family validation.
+It stops on missing learning signal or two rejected rounds for diagnosis.
+Training uses `--skip-development` to avoid an extra evaluation at FP32 scoring
+precision; a deployment comparison still follows each learned candidate.
+Nothing is automatically promoted to OpenCode.
+
+Comparisons save each completed episode to `evaluation-progress.json`.
+After interruption, rerun the same `--updates 0` command with
+`--resume-evaluation`. Exact weights, evaluation settings, source identity and
+saved-row checksums must match before completed episodes can be reused.
+
 Before accepting an improvement, evaluate all families at the saved deployment
 precision, then use the existing test-only `--fixture-profile shifted` gym to
 check unfamiliar wallets, account numbers, recipients and balances. Reserve

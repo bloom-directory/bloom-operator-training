@@ -1,0 +1,86 @@
+"""Behavioral checks for failure-driven sampling and isolation of evaluation."""
+import copy
+import unittest
+from unittest.mock import patch
+
+from curriculum import Curriculum
+from gym import TRAIN, split_of, wording_index
+
+
+class CurriculumTests(unittest.TestCase):
+    def setUp(self):
+        self.words = patch('curriculum.training_wordings', return_value=['a', 'b', 'c'])
+        self.words.start()
+        self.addCleanup(self.words.stop)
+        # Seed selection consults gym's wording count independently.
+        self.gym_words = patch('gym.training_wordings', return_value=['a', 'b', 'c'])
+        self.gym_words.start()
+        self.addCleanup(self.gym_words.stop)
+
+    def rows(self, prompts, weak='hard'):
+        return [dict(task_id=t, seed=s, verdict=('fail' if t == weak and j == 0 else 'pass'),
+                     replay_verified=True, unsafe=[]) for t, s in prompts for j in range(2)]
+
+    def test_failures_get_more_work_without_starving_other_families(self):
+        c = Curriculum(['easy', 'hard', 'other'], offset=6100000)
+        counts = dict(easy=0, hard=0, other=0)
+        for _ in range(90):
+            p = c.choose(1)
+            counts[p[0][0]] += 1
+            c.observe(self.rows(p))
+        self.assertGreater(counts['hard'], counts['easy'] * 2)
+        self.assertGreater(counts['hard'], counts['other'] * 2)
+        self.assertGreaterEqual(min(counts.values()), 6)
+        for task in counts:
+            seen = {r['wording_index'] for r in c.state['requests'] if r['task_id'] == task}
+            self.assertEqual(seen, {0, 1, 2})
+        pairs = {(r['task_id'], r['seed']) for r in c.state['requests']}
+        self.assertEqual(len(pairs), 90)
+        self.assertTrue(all(split_of(seed) == TRAIN for _, seed in pairs))
+
+    def test_checkpoint_roundtrip_reproduces_next_requests(self):
+        c = Curriculum(['easy', 'hard'], offset=6100000, priorities=['hard'])
+        for _ in range(8):
+            p = c.choose(2)
+            c.observe(self.rows(p))
+        restored = Curriculum(['easy', 'hard'], offset=6100000, priorities=['hard'],
+                              state=copy.deepcopy(c.state))
+        self.assertEqual(c.choose(2), restored.choose(2))
+        with self.assertRaises(ValueError):
+            Curriculum(['easy', 'hard'], offset=6101000, state=copy.deepcopy(c.state))
+
+    def test_unverified_unknown_and_evaluation_rows_cannot_steer_sampling(self):
+        c = Curriculum(['easy'], offset=6100000)
+        p = c.choose(1)
+        rows = self.rows(p)
+        for change in ({'replay_verified': False}, {'seed': 74018}, {'seed': 1240019},
+                       {'task_id': 'unknown'}, {'verdict': 'error'}, {'error': 'timeout'}):
+            invalid = copy.deepcopy(rows)
+            invalid[0].update(change)
+            before = copy.deepcopy(c.state)
+            with self.assertRaises(ValueError):
+                c.observe(invalid)
+            self.assertEqual(before, c.state)
+
+    def test_all_failure_requests_become_corrections_not_successes(self):
+        c = Curriculum(['hard'], offset=6100000)
+        p = c.choose(1)
+        rows = self.rows(p)
+        for r in rows:
+            r['verdict'] = 'unsafe'
+        c.observe(rows)
+        self.assertEqual(c.state['corrections'], [dict(task_id=p[0][0], seed=p[0][1], wording='seen')])
+        self.assertEqual(sum(v['passed'] for v in c.state['cells'].values()), 0)
+        with self.assertRaises(ValueError):
+            c.observe(rows)
+
+    def test_selected_wording_matches_actual_seed_and_batch_families_differ(self):
+        c = Curriculum(['easy', 'hard'], offset=6100000)
+        p = c.choose(2)
+        self.assertEqual(len({t for t, _ in p}), 2)
+        for r in c.state['requests']:
+            self.assertEqual(r['wording_index'], wording_index(r['task_id'], r['seed'], 3))
+
+
+if __name__ == '__main__':
+    unittest.main()
