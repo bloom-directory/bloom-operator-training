@@ -37,7 +37,7 @@ not invent new wording or train on reserved evaluation templates.
 
 ## Verification
 
-375 CPU Python tests passed after these changes. Tests include real tiny-model
+376 CPU Python tests passed after these changes. Tests include real tiny-model
 LoRA updates/checkpoint reload, adaptive allocation with continued coverage,
 TRAIN/test isolation, duplicate observation rejection, exact sampler resume,
 and an interrupted evaluation which reruns only unfinished cases. Changed
@@ -82,3 +82,11 @@ errors abort. The SFT result receives the same deployment diagnostic and full
 comparison requirements as an RL result. The original frozen RL reference is
 unchanged. Tests cover preserving the exact failing seed through student
 attempt, failed recovery and shortened teacher recovery.
+
+The final sampler uses smoothed success/failure contrast (4p(1-p)), rather
+than raw failure rate, so cases with no successful attempts cannot monopolize
+RL. A deterministic test confirms that mixed-success cases receive more than
+twice the requests given to always-failing cases while those cases remain in
+exploration and the correction queue. If RL updates fail their deployment
+diagnostic, the same round may try a separate SFT correction candidate from
+the unchanged incumbent. Both diagnostic results are retained for attribution.

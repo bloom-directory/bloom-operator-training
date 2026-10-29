@@ -178,9 +178,12 @@ def main():
                        '--seed-offset', str(args.seed_offset + (round_no - 1) * 1000000),
                        '--updates', str(args.updates), '--minutes', str(args.minutes),
                        '--prompts', '2', '--group', '2', '--lr', '0.000003', '--skip-development'])
+            if code not in (0, 2):
+                raise RuntimeError(f'Training failed with exit {code}; inspect training.log')
             trained = json.loads((folder / 'training/status.json').read_text())
+            corrections = json.loads((folder / 'training/correction-prompts.json').read_text())
+            rl_diagnostic = None
             if code == 2 and trained['phase'] == 'no_reward_variation':
-                corrections = json.loads((folder / 'training/correction-prompts.json').read_text())
                 if not corrections or not args.rehearsal_corpus:
                     status('needs_supervised_corrections' if corrections else 'no_training_contrast',
                            round=round_no, adapter=str(parent), corrections=len(corrections),
@@ -199,10 +202,17 @@ def main():
                 shutil.copytree(Path(trained['checkpoint']) / 'adapter', candidate)
                 shutil.copyfile(parent / 'training-runtime.json', candidate / 'training-runtime.json')
                 diagnostic = compare(folder, 'diagnostic', parent, candidate, ','.join(diagnostics))
+                rl_diagnostic = diagnostic['summary']
+                if not improves(rl_diagnostic) and corrections and args.rehearsal_corpus:
+                    corrected = supervised(folder, parent, corrections, diagnostics)
+                    if corrected is not None:
+                        diagnostic = corrected
+                        candidate = Path(corrected['adapter'])
             full = compare(folder, 'full', parent, candidate, 'all') if improves(diagnostic['summary']) else None
             kept = bool(full and improves(full['summary']))
             atomic_json(folder / 'decision.json', dict(retained_for_next_round=kept,
-                        diagnostic=diagnostic['summary'], full=full['summary'] if full else None,
+                        rl_diagnostic=rl_diagnostic, diagnostic=diagnostic['summary'],
+                        full=full['summary'] if full else None,
                         production_ready=False))
             if kept:
                 parent = candidate

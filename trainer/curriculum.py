@@ -40,10 +40,12 @@ class Curriculum:
                 cells = [self.stats(task, i) for i in range(self.wordings[task])]
                 passed = sum(c['passed'] for c in cells)
                 failed = sum(c['failed'] for c in cells)
-                # Smoothed failures attract work; successful probes reduce it.
+                # Reward contrast is strongest near a mix of success/failure.
+                # Always-failing requests need correction, not unlimited RL.
                 # A validation family name can bootstrap priority, but its
                 # seed, wording, transcript and labels never enter this state.
-                scores[task] = (failed + 1) / (passed + failed + 2)
+                probability = (failed + 1) / (passed + failed + 2)
+                scores[task] = 4 * probability * (1 - probability)
                 scores[task] += (task in self.priorities) / (1 + totals[task] / self.wordings[task])
             explore = step % 4 == 0
             task = min(tasks, key=lambda t: totals[t]) if explore else max(tasks, key=lambda t: scores[t])
@@ -54,7 +56,8 @@ class Curriculum:
             else:
                 def difficulty(i):
                     c = self.stats(task, i)
-                    return (c['failed'] + 1) / (c['passed'] + c['failed'] + 2)
+                    probability = (c['failed'] + 1) / (c['passed'] + c['failed'] + 2)
+                    return 4 * probability * (1 - probability)
                 index = max(indices, key=difficulty)
             offset = self.offset + step * 1000
             while True:

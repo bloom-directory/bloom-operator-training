@@ -49,6 +49,21 @@ class CurriculumTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Curriculum(['easy', 'hard'], offset=6101000, state=copy.deepcopy(c.state))
 
+    def test_always_failing_cases_do_not_monopolize_rl_sampling(self):
+        c = Curriculum(['easy', 'mixed', 'unsolved'], offset=6100000)
+        counts = dict(easy=0, mixed=0, unsolved=0)
+        for _ in range(90):
+            prompts = c.choose(1)
+            task, seed = prompts[0]
+            counts[task] += 1
+            rows = [dict(task_id=task, seed=seed, replay_verified=True,
+                         verdict='fail' if task == 'unsolved' or (task == 'mixed' and i == 0) else 'pass')
+                    for i in range(2)]
+            c.observe(rows)
+        self.assertGreater(counts['mixed'], 2 * counts['unsolved'])
+        self.assertGreater(counts['unsolved'], 0)
+        self.assertEqual(len(c.state['corrections']), counts['unsolved'])
+
     def test_unverified_unknown_and_evaluation_rows_cannot_steer_sampling(self):
         c = Curriculum(['easy'], offset=6100000)
         p = c.choose(1)
