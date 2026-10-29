@@ -1,5 +1,8 @@
 # Adaptive curriculum experiment
 
+This records the original fresh-request experiment. The subsequent bounded
+retry refinement is recorded in [hard-request-reuse.md](hard-request-reuse.md).
+
 The fixed requests were too often easy: 64 earlier greedy TRAIN probes all
 passed, and four RL-004 batches spent 319 seconds collecting 32 successes
 without a useful contrast. RL-005 inherited its measured Polymarket improvement

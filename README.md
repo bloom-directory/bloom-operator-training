@@ -142,7 +142,10 @@ inspect the sampled instructions, actions and verified outcomes after each round
 For failure-driven sampling, use `trainer/rl.py --adaptive-curriculum` instead
 of `--prompt-plan`. It generates fresh TRAIN seeds from the existing task
 wordings and parameterized fixtures, gives more requests to replay-verified
-failures, and reserves every fourth selection for exploration. Optional
+failures, and reserves every fourth selection for exploration. Another quarter
+of slots can resample a known mixed-outcome request, at most twice, while its
+latest group remains mixed. These are fresh on-policy rollouts, not reused
+gradients. Optional
 `--curriculum-priorities` accepts family names only; validation wording and
 seeds never become training inputs. `curriculum.json` records every selection
 and verified outcome; its state is saved with optimizer checkpoints. Groups

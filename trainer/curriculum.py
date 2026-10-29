@@ -1,4 +1,4 @@
-"""Allocate fresh TRAIN requests using replay-verified outcome evidence."""
+"""Allocate TRAIN requests and bounded retries using verified outcome evidence."""
 from collections import Counter, defaultdict
 import hashlib
 import json
