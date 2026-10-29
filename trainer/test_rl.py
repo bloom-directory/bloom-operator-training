@@ -224,6 +224,31 @@ class RewardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'checksum'):
                     evaluate()
 
+    def test_fresh_fixture_evaluation_stays_reserved_and_has_distinct_cache_identity(self):
+        from gym import split_of
+        policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=32, max_context=128)
+        gym = unittest.mock.Mock()
+        gym.start.side_effect = lambda task, seed, wording: SimpleNamespace(episode_id='ep', seed=seed)
+        attempt = SimpleNamespace(stopped='answered', verdict='pass', steps=1,
+                                  score={'unsafe': []}, messages=[])
+        with tempfile.TemporaryDirectory() as directory, patch('rl.set_policy'), \
+                patch('rl.run_episode', return_value=attempt):
+            cache = Path(directory) / 'baseline.json'
+            def evaluate(offset=8320000, wording='seen'):
+                return evaluate_pair(gym, policy, ['balance'], seed_count=3,
+                                     seed_offset=offset, wording=wording,
+                                     baseline_cache=cache, cache_identity='same-model')
+            result = evaluate()
+            self.assertEqual(len(result['reference']), 3)
+            self.assertTrue(all(split_of(r['seed']) == 'validation' and r['wording'] == 'seen'
+                                for r in result['reference']))
+            self.assertTrue(evaluate()['baseline_reused'])
+            self.assertFalse(evaluate(wording='held_out')['baseline_reused'])
+            self.assertFalse(evaluate(offset=8330000)['baseline_reused'])
+            for offset, wording in [(-1, 'seen'), (0, 'unknown')]:
+                with self.assertRaises(ValueError):
+                    evaluate(offset, wording)
+
     def test_measured_prompt_pool_rejects_evaluation_and_duplicate_cases(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "prompts.json"

@@ -576,13 +576,15 @@ DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balan
 
 
 def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1,
-                  progress_path=None):
-    """Reserved phrasings, identical fixtures, baseline first then candidate."""
+                  progress_path=None, seed_offset=74000, wording='held_out'):
+    """Reserved validation seeds, identical fixtures, baseline then candidate."""
     from gym import seeds_for
     if seed_count < 1:
         raise ValueError("Development needs at least one validation seed")
-    cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=74000) for task in task_ids]
-    identity = dict(run=cache_identity, cases=cases, wording="held_out", command_accounting=2, trace_version=1,
+    if seed_offset < 0 or wording not in {'seen', 'held_out'}:
+        raise ValueError('Development needs a nonnegative seed offset and known wording pool')
+    cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=seed_offset) for task in task_ids]
+    identity = dict(run=cache_identity, cases=cases, wording=wording, command_accounting=2, trace_version=1,
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
     generation = getattr(policy.model, 'generation_config', None)
     identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
@@ -597,7 +599,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
             if (cached["identity"] == fingerprint and cached["checksum"] == checksum
                     and [(r['task_id'], r['seed']) for r in rows] == cases
-                    and all(r.get('wording') == 'held_out' for r in rows)):
+                    and all(r.get('wording') == wording for r in rows)):
                 compare_development(rows, rows)
                 result["reference"] = rows
         except (OSError, ValueError, KeyError, TypeError):
@@ -619,7 +621,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                 raise ValueError('Evaluation progress checksum mismatch')
             for rows in progress.values():
                 if (len(rows) > len(cases) or [(r['task_id'], r['seed']) for r in rows] != cases[:len(rows)]
-                        or any(r.get('wording') != 'held_out' for r in rows)):
+                        or any(r.get('wording') != wording for r in rows)):
                     raise ValueError('Evaluation progress is not an ordered case prefix')
     original_decode = getattr(policy, 'deployment_decode', False)
     policy.deployment_decode = True
@@ -631,14 +633,14 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
         rows = list(progress.get(adapter, []))
         for task, seed in cases[len(rows):]:
             policy.turns = []
-            episode = gym.start(task, seed, "held_out")
+            episode = gym.start(task, seed, wording)
             try:
                 episode_started = time.monotonic()
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
                 verdict = judged_verdict(attempt, policy.turns)
-                row = dict(task_id=task, seed=episode.seed, wording="held_out", verdict=verdict,
+                row = dict(task_id=task, seed=episode.seed, wording=wording, verdict=verdict,
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
                     commands=command_count(attempt, policy.turns),
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
@@ -731,7 +733,11 @@ def main():
     ap.add_argument('--fixture-candidates', type=int, default=1,
                     help='Preview this many TRAIN fixtures per selected wording and favor uncovered entity shapes/values')
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
-    ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
+    ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task")
+    ap.add_argument('--development-seed-offset', type=int, default=74000,
+                    help='Fresh validation fixtures; seeds remain in the validation partition')
+    ap.add_argument('--development-wording', choices=['held_out', 'seen'], default='held_out',
+                    help='Reserved paraphrases by default; seen wording measures transfer to new validation fixtures')
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
@@ -748,6 +754,8 @@ def main():
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
+    if args.development_seed_offset < 0:
+        ap.error('Development seed offset must be nonnegative')
     if args.adaptive_curriculum and args.prompt_plan:
         ap.error("Adaptive sampling replaces a fixed prompt plan")
     if args.curriculum_priorities and not args.adaptive_curriculum:
@@ -980,6 +988,7 @@ def main():
                 baseline_cache=args.baseline_cache,
                 progress_path=out / 'evaluation-progress.json',
                 seed_count=args.development_seeds,
+                seed_offset=args.development_seed_offset, wording=args.development_wording,
                 cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],
                                     sources=settings["sources"], verifier=health["verifier_revision"],
                                     contract=contract, reference_sha256=reference_hash(model),

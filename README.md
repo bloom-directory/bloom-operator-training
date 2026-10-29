@@ -163,6 +163,11 @@ replayed corrections enter a conservative SFT epoch, alongside two verified
 examples from every family. `collect.py correct --prompt-plan` preserves the
 exact failing TRAIN requests. Empty correction sets, missing learning signal
 and two rejected rounds stop for diagnosis.
+For an additional fixture-transfer comparison, `trainer/rl.py --updates 0`
+accepts `--development-seed-offset` and `--development-wording seen`. Seeds
+remain reserved for validation; this tests new fixtures with known wording,
+not unseen paraphrases. Default comparisons keep reserved wording and their
+original seed offset. Cache and resume identities distinguish both settings.
 Training uses `--skip-development` to avoid an extra evaluation at FP32 scoring
 precision; a deployment comparison still follows each learned candidate.
 Nothing is automatically promoted to OpenCode.
