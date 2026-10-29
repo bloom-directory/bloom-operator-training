@@ -31,3 +31,8 @@ from the unchanged incumbent. Its Linea failure reproduced in BF16 greedy
 deployment, and one correction was accepted without collection/replay errors.
 The combined correction/rehearsal corpus independently replayed successfully.
 Do not modify that running checkout to activate bounded request reuse.
+
+The correction launcher also carries the existing diagnostic baseline cache
+into its paired evaluation. Reuse still requires the evaluator's exact
+identity/checksum match; changed parents, cases, runtime or code force reruns.
+This avoids measuring the unchanged incumbent twice during one round.

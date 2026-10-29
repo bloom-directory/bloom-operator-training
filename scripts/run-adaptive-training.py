@@ -133,6 +133,12 @@ def main():
                    '--server-port', port(), '--manifest', str(folder / 'replay-report.json')], gpu=False)
         if code:
             raise RuntimeError('Combined correction/rehearsal corpus failed independent replay')
+        # The correction candidate has the same parent and diagnostic cases.
+        # The evaluator still checks the complete cache identity and checksum.
+        baseline = out / 'diagnostic-baseline.json'
+        if baseline.exists():
+            (folder / 'supervised').mkdir(exist_ok=True)
+            shutil.copyfile(baseline, folder / 'supervised/baseline.json')
         code = run(folder, 'supervised', ['scripts/run-operator-training.py', '--adapter', str(parent),
                    '--corpus', str(combined.path), '--bloom-bin', str(args.bloom_bin.resolve()),
                    '--out', str(folder / 'supervised'), '--epochs', '1', '--rl-updates', '0',
