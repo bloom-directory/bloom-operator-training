@@ -13,6 +13,14 @@ eval_context = [
   { role = "assistant", content = "Which networks should the report cover?" },
 ]
 instructions = [
+  "For every wallet, check the native coin on HyperEVM, Base and Arbitrum only.",
+  "Three networks: Arbitrum, Hyperliquid EVM, Base. Include each wallet.",
+  "Please cover BASE, ARBITRUM, and hyperliquid for all the wallet IDs.",
+  "Use HyperEVM (the hyperliquid chain), then Base and Arbitrum; report every wallet's native funds.",
+  "All wallets, restricted to Arbitrum plus Base plus HyperEVM. No exchange account balances.",
+  "Base / HyperEVM / Arbitrum. Those are the networks for the wallet balance report.",
+  "Native amounts for each wallet on base, hyperliquid and arbitrum, please.",
+  "I mean Base and Arbitrum and the Hyperliquid EVM network, across all wallets.",
   "base + arbitrum + hyperliquid, for all wallets",
   "Just Base, Arbitrum and HyperEVM native balances for those wallets.",
   "check all of them on base, arbitrum and hyperliquid",

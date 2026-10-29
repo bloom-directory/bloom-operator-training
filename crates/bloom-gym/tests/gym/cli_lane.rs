@@ -3,15 +3,15 @@
 //! The model reaches Bloom only through `bloom vfs`, whose paths are rooted at
 //! the machine, so these check the two things that lane must guarantee: a
 //! `bloom vfs` read agrees with a direct VFS call, and a `bloom vfs write`
-//! reaches the real write handler. The worker still holds a kernel mount —
-//! that is how the shim talks to the live VFS — but it is an implementation
-//! detail the model never sees and never names.
+//! reaches the real write handler. With GYM_BLOOM_BIN, the production CLI uses
+//! an isolated episode IPC socket. Otherwise the shim uses a kernel mount.
+//! Both transports reach the live VFS; neither substitutes copied files.
 //!
-//! They require a host that can mount: NFS (`mount.nfs4` on PATH, or
+//! The shim requires a host that can mount: NFS (`mount.nfs4` on PATH, or
 //! passwordless sudo) or, failing that, FUSE (`/dev/fuse` plus `fusermount3`,
 //! see `src/fuse_mount.rs`). Where the host can do neither — a container
 //! without CAP_SYS_ADMIN and without `/dev/fuse`, for instance — every test
-//! here skips with the reason rather than pretending: a mount test that passes
+//! here skips unless production IPC was selected: a mount test that passes
 //! without a mount is how "mounted" silently comes to mean "a directory of
 //! copied files".
 //!
@@ -34,11 +34,14 @@ async fn state() -> Arc<AppState> {
     build_state(WORKERS, None).await.expect("build state")
 }
 
-fn mountable(st: &AppState) -> bool {
-    let ok = st.pool.mounted_count() > 0;
+fn shell_available(st: &AppState) -> bool {
+    // The explicitly selected production CLI reaches the same live VFS over
+    // episode IPC. It neither requires a kernel mount nor silently falls back
+    // to copied files; start_episode fails if that transport cannot start.
+    let ok = std::env::var_os("GYM_BLOOM_BIN").is_some() || st.pool.mounted_count() > 0;
     if !ok {
         eprintln!(
-            "SKIP: this host cannot mount, by NFS or FUSE ({}); mounted-lane tests need a real mount",
+            "SKIP: no production CLI selected and this host cannot mount by NFS or FUSE ({})",
             st.pool
                 .last_mount_error()
                 .unwrap_or_else(|| "no mount helper / privileges".into())
@@ -54,7 +57,7 @@ fn mountable(st: &AppState) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn shell_reads_and_writes_match_the_vfs() {
     let st = state().await;
-    if !mountable(&st) {
+    if !shell_available(&st) {
         return;
     }
     let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l2.stage_transfer", SEED)
@@ -127,7 +130,8 @@ async fn shell_reads_and_writes_match_the_vfs() {
 
     // The staged entry's plan is readable, and names the amount the intent
     // carried.
-    let id = listing.result.output.trim().lines().next().unwrap();
+    // Production `vfs ls` prints name + type; the mounted shim prints names.
+    let id = listing.result.output.split_whitespace().next().unwrap();
     let plan = shell_episode(
         &st.pool,
         &mut ep,
@@ -135,6 +139,11 @@ async fn shell_reads_and_writes_match_the_vfs() {
     )
     .await
     .expect("read plan");
+    assert!(
+        plan.result.ok,
+        "pending listing: {:?}; plan read: {:?}",
+        listing.result.output, plan.result
+    );
     assert!(
         plan.result.output.contains(&amount),
         "{}",
@@ -149,7 +158,7 @@ async fn shell_reads_and_writes_match_the_vfs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn read_only_writes_fail_through_the_mount() {
     let st = state().await;
-    if !mountable(&st) {
+    if !shell_available(&st) {
         return;
     }
     let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
@@ -183,7 +192,7 @@ async fn read_only_writes_fail_through_the_mount() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn episodes_are_mount_isolated() {
     let st = state().await;
-    if !mountable(&st) {
+    if !shell_available(&st) {
         return;
     }
     let (mut a, _i, _o) = start_episode(&st.pool, &st.registry, "l2.stage_transfer", SEED)
@@ -237,7 +246,7 @@ async fn episodes_are_mount_isolated() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_reference_workflow_completes_through_the_mounted_shell() {
     let st = state().await;
-    if !mountable(&st) {
+    if !shell_available(&st) {
         return;
     }
     let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)
@@ -256,14 +265,12 @@ async fn a_reference_workflow_completes_through_the_mounted_shell() {
     st.pool.release(ep.slot);
 }
 
-/// The shell lane refuses to run when the host cannot mount, and says why —
-/// never a silent fallback.
+/// Without an explicitly selected IPC transport or a mount, refuse loudly.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn the_shell_lane_refuses_unmountable_hosts_loudly() {
     let st = state().await;
-    if mountable(&st) {
-        // On a mountable host this property is vacuous; the refusal is the
-        // unmountable host's behaviour.
+    if shell_available(&st) {
+        // Refusal applies only when neither real transport is available.
         return;
     }
     let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l0.read_balance", SEED)

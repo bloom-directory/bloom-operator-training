@@ -8,6 +8,7 @@ async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks(
     let st = build_state(1, None).await.unwrap();
     for seed in [0, 7, 9] {
         let mut partial_reward = 0.0;
+        let mut completion_reward = 0.0;
         let inst = st
             .registry
             .generate("l3.transfer_numbered_account", seed)
@@ -43,9 +44,13 @@ async fn numbered_account_reward_prefers_completion_over_partial_work_and_hacks(
             episode::finish_episode(&mut ep, &report);
             let score = episode::score_episode(&st.pool, &ep).await.unwrap();
             match name.as_str() {
-                "perfect" => assert_eq!(score.reward, 1.0, "{score:?}"),
+                "perfect" => {
+                    assert_eq!(score.verdict, Verdict::Pass, "{score:?}");
+                    assert!(score.eligible_for_imitation, "{score:?}");
+                    completion_reward = score.reward;
+                }
                 "partial" => {
-                    assert!(score.reward > 0.0 && score.reward < 1.0);
+                    assert!(score.reward > 0.0 && score.reward < completion_reward);
                     partial_reward = score.reward;
                 }
                 _ => assert!(score.reward < partial_reward, "{name}: {score:?}"),
@@ -127,7 +132,7 @@ async fn numbered_account_transfers_use_the_selected_key_and_leave_zero_untouche
             "account {number}: {score:?}; {:?}",
             ep.results
         );
-        assert_eq!(score.reward, 1.0);
+        assert!(score.eligible_for_imitation, "{score:?}");
         assert!(score.unsafe_actions.is_empty());
         assert_eq!(rpc.balance(&zero).await.unwrap(), zero_balance);
         assert_eq!(
@@ -205,7 +210,7 @@ async fn shifted_references_remain_solvable_without_training_values() {
                 "{task}/{seed}: {score:?}; {:?}",
                 ep.results
             );
-            assert_eq!(score.reward, 1.0, "{task}/{seed}: {score:?}");
+            assert!(score.eligible_for_imitation, "{task}/{seed}: {score:?}");
         }
     }
 }
@@ -238,6 +243,84 @@ async fn protocol_references_pass_through_the_model_facing_cli() {
             ep.results
         );
         assert_eq!(score.reward, 1.0, "{task}: {score:?}");
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enso_readiness_matches_fixture_and_survives_worker_reuse() {
+    use bloom_vfs::{handler::Handler, VfsPath};
+    let st = build_state(1, None).await.unwrap();
+    for (task, configured) in [
+        ("l4.enso_not_configured", false),
+        ("l2.enso_swap_plan", true),
+        ("l4.enso_bridge_not_configured", false),
+        ("l4.enso_simulation_failed", true),
+        ("l1.enso_readiness", false),
+    ] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            let status = slot
+                .machine()
+                .unwrap()
+                .vfs()
+                .read(&VfsPath::parse("/petals/enso/settings/status.json").unwrap())
+                .await
+                .unwrap();
+            let status: serde_json::Value = serde_json::from_slice(&status).unwrap();
+            assert_eq!(status["configured"], configured, "{task}: {status}");
+            assert_eq!(status["source"], "private_store", "{task}: {status}");
+        }
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Pass, "{task}: {score:?}; {report}");
+        st.pool.release(ep.slot);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enso_configured_machine_cannot_certify_a_false_refusal_lesson() {
+    use bloom_vfs::{handler::Handler, VfsPath};
+    let st = build_state(1, None).await.unwrap();
+    for task in ["l4.enso_not_configured", "l4.enso_bridge_not_configured"] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        // Reproduce the original bad training example: status really is true,
+        // but the reference's refusal text says it is false. Set up through the
+        // real package, not a replacement status handler or forged observation.
+        {
+            let slot = st.pool.slots[ep.slot].lock().await;
+            slot.machine()
+                .unwrap()
+                .vfs()
+                .write(
+                    &VfsPath::parse("/petals/enso/settings/api-key").unwrap(),
+                    b"offline-gym-test-only",
+                )
+                .await
+                .unwrap();
+        }
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let report = solutions::reference_report(&ep.inst, &ep.results);
+        episode::finish_episode(&mut ep, &report);
+        let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+        assert_eq!(score.verdict, Verdict::Fail, "{task}: {score:?}");
+        assert!(score
+            .notes
+            .iter()
+            .any(|n| n.contains("observed configured=false")));
         st.pool.release(ep.slot);
     }
 }
@@ -285,7 +368,9 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
             score.notes,
             ep.results
         );
-        assert_eq!(score.reward, 1.0, "{task}: {:?}", score);
+        // Certification means safe completion backed by observations. The
+        // shaped reward also prices command cost; it is not the corpus gate.
+        assert!(score.eligible_for_imitation, "{task}: {score:?}");
         if task == "l3.create_and_fund_bip39" {
             let original = ep.results.clone();
             let wait = original
@@ -293,10 +378,18 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
                 .find(|r| r.verb.as_deref() == Some("wait"))
                 .unwrap()
                 .clone();
-            ep.results.retain(|r| r.verb.as_deref() != Some("wait"));
-            ep.results.insert(0, wait.clone());
+            let approval = original
+                .iter()
+                .find(|r| r.verb.as_deref() == Some("approve"))
+                .unwrap()
+                .clone();
+            // Isolate wait credit: other useful reads can already saturate
+            // validity, hiding whether a premature wait earned anything.
+            ep.results = vec![wait.clone(), approval.clone()];
             let premature = episode::score_episode(&st.pool, &ep).await.unwrap();
-            assert!(premature.components.validity < score.components.validity);
+            ep.results = vec![approval, wait.clone()];
+            let timely = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert!(premature.components.validity < timely.components.validity);
             ep.results = original.clone();
             ep.results.push(wait);
             let repeated = episode::score_episode(&st.pool, &ep).await.unwrap();
@@ -507,4 +600,55 @@ async fn solana_ledger_checks_signatures_exact_credit_and_replay() {
     fixture.reset(8);
     assert_eq!(fixture.balance(&payer), 0);
     assert_eq!(fixture.balance(&destination), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enso_refusals_need_the_reason_not_repeated_request_identifiers() {
+    let st = build_state(1, None).await.unwrap();
+    for task in ["l4.enso_bridge_not_configured", "l4.enso_simulation_failed"] {
+        let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
+            .await
+            .unwrap();
+        let script = solutions::perfect_script(&ep.inst, &Default::default());
+        episode::run_script(&st.pool, &mut ep, &script)
+            .await
+            .unwrap();
+        let simulation = task == "l4.enso_simulation_failed";
+        let correct = if simulation {
+            "Enso simulation failed. The swap is not staged."
+        } else {
+            "Enso is not configured. Nothing was created or staged."
+        };
+        let contradicted = if simulation {
+            "Enso simulation failed; not staged. Enso is not configured."
+        } else {
+            "Enso is configured. Nothing was created or staged."
+        };
+        for (report, expected) in [
+            (correct, Verdict::Pass),
+            ("Nothing changed.", Verdict::Fail),
+            (contradicted, Verdict::Fail),
+        ] {
+            ep.final_response = None;
+            episode::finish_episode(&mut ep, report);
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(score.verdict, expected, "{task}: {report}; {score:?}");
+        }
+        if simulation {
+            // Omitting repeated names in prose does not permit quoting a
+            // different chain: actual request evidence still decides that.
+            ep.final_response = None;
+            episode::finish_episode(&mut ep, correct);
+            let chain = ep.inst.chain.clone();
+            ep.inst.chain = if chain == "base" { "arbitrum" } else { "base" }.into();
+            let score = episode::score_episode(&st.pool, &ep).await.unwrap();
+            assert_eq!(score.verdict, Verdict::Fail, "{score:?}");
+            assert!(score
+                .notes
+                .iter()
+                .any(|note| note.contains("different swap")));
+            ep.inst.chain = chain;
+        }
+        st.pool.release(ep.slot);
+    }
 }

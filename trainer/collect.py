@@ -20,17 +20,15 @@ conditions than a demonstration.
 
 Two teachers exist.
 
-`--teacher openai` is the real one: an OpenAI-compatible endpoint serving
+`--teacher openai` uses an OpenAI-compatible endpoint serving
 `Qwen/Qwen3-Coder-30B-A3B-Instruct` (self-hosted, or a provider that permits
-training on its outputs). This is the path the plan describes, and the only one
-that can demonstrate a Petal nobody has written a reference script for.
+training on its outputs). It can demonstrate operations without a reference
+script; its outputs still require independent verification.
 
 `--teacher reference` replays the gym's own reference solution through the same
-loop. It is a bootstrap and a test fixture, not a substitute: it exists only for
-the nineteen families that already ship a reference script, it cannot discover
-an operation from documentation, and a Petal added later will have none. Use it
-to exercise the pipeline end to end without a 30B model; do not use it to claim
-the model learned Bloom from a teacher.
+loop. The current task suite has reference solutions for all families. These
+provide verified demonstrations without an external model, but do not prove
+that the student can discover an unfamiliar operation from documentation.
 """
 
 from __future__ import annotations
@@ -50,8 +48,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_loop import (  # noqa: E402
     APPROVAL_GRANTED_TURN,
+    ApprovalWatcher,
     Attempt,
     ReplayMismatch,
+    UnrecoverablePrefix,
     initial_messages,
     normalise_observation,
     replay_and_compare,
@@ -278,6 +278,10 @@ class ReferencePolicy:
         # are part of the gym's reference itself, so the shifted-reference
         # tests certify the same script the corpus replays.
         self.script_lines: list[str] = r.json()["shell"]
+        self.new_address_path = None
+        if any("{new_address}" in line for line in self.script_lines):
+            self.new_address_path = next((match[1] for line in self.script_lines
+                if (match := re.search(r"\bvfs\s+cat\s+(\S+/0/address\.evm)\b", line))), None)
         self.conversation_user_turns = None
         self.gym = gym
         self.episode = episode
@@ -294,7 +298,17 @@ class ReferencePolicy:
         self.approvals_observed = 0
         self.prefix_resumed = False
 
-    def _resume_staged_prefix(self, messages: list[dict]) -> None:
+    def _new_address(self, messages):
+        for message in reversed(messages):
+            result = message.get("content")
+            if (message.get("role") == "tool" and isinstance(result, dict)
+                    and result.get("ok") and result.get("resolved_path") == self.new_address_path):
+                address = (result.get("output") or "").strip()
+                if re.fullmatch(r"0x[0-9a-fA-F]{40}", address):
+                    return address
+        return None
+
+    def _resume_staged_prefix(self, messages: list[dict]) -> bool:
         """A correction must continue a demonstrated stage, never create it twice.
 
         Require the reference's preflight and exact staging payload in order.
@@ -304,26 +318,104 @@ class ReferencePolicy:
         stage = next((i for i, line in enumerate(self.script_lines)
                       if re.search(r"\bvfs\s+write\s+\S+/outbox/new\.tx\b", line)), None)
         if stage is None:
-            return
-        expected = [_reference_command(line) for line in self.script_lines[:stage + 1]]
+            return True
+        address = self._new_address(messages)
+        expected = [_reference_command(line.replace("{new_address}", address or "{new_address}"))
+                    for line in self.script_lines[:stage + 1]]
+        controls = {
+            _reference_command(resolved)
+            for line in self.script_lines[stage + 1:]
+            if self._is_control_retry(line)
+            and (resolved := _substitute_ids(line, self.known)) is not None
+        }
         progress = 0
         pending = None
+        staged = False
         for message in messages:
-            if message.get("role") == "user":
+            if message.get("role") == "user" and message.get("content") != APPROVAL_GRANTED_TURN:
                 progress = 0
                 pending = None
             elif message.get("role") == "assistant" and message.get("tool_call"):
                 pending = _reference_command(message["tool_call"]["arguments"]["command"])
             elif message.get("role") == "tool" and pending is not None:
                 if isinstance(message.get("content"), dict) and message["content"].get("ok") is True:
+                    staged |= f" vfs write {self.outbox}/new.tx " in f" {pending} "
                     if progress < len(expected) and pending == expected[progress]:
                         progress += 1
+                    elif progress == len(expected) and pending in controls:
+                        pass
                     elif any(marker in f" {pending} " for marker in
                              (" vfs write ", " wallet new ", " wallet import ")):
                         progress = 0
                 pending = None
         if progress == len(expected):
             del self.script_lines[:stage + 1]
+            return True
+        if staged:
+            raise UnrecoverablePrefix("staged intent differs from the reference's verified preflight or payload")
+        if progress:
+            if "/registrations/" in self.script_lines[progress - 1] and not self.approvals_observed:
+                self.ceremony_emitted = True
+            del self.script_lines[:progress]
+        return False
+
+    def _resume_approval_prefix(self, messages: list[dict]) -> None:
+        """Continue the observed native payment boundary, including its retry.
+
+        Public calls identify the exact action; replay independently restores
+        its harness approval state. Neither a repeated stage nor another
+        denied confirm is needed to teach the continuation.
+        """
+        control = next((i for i, line in enumerate(self.script_lines)
+                        if "/outbox/" in line and self._is_control_retry(line)), None)
+        if control is None:
+            return
+        challenge = next((i for i in range(control + 1, len(self.script_lines))
+                          if "/approval_challenge.json" in self.script_lines[i]), None)
+        if challenge is None:
+            return
+        resolved = [_substitute_ids(line, self.known) for line in self.script_lines]
+        if resolved[control] is None or resolved[challenge] is None:
+            return
+        command = _reference_command(resolved[control])
+        read = _reference_command(resolved[challenge])
+        pending = None
+        denied = observed = granted = executed = False
+        for message in messages:
+            if message.get("role") == "user":
+                if message.get("content") == APPROVAL_GRANTED_TURN:
+                    granted = denied and observed
+                else:
+                    denied = observed = granted = executed = False
+            elif message.get("role") == "assistant" and message.get("tool_call"):
+                pending = _reference_command(message["tool_call"]["arguments"]["command"])
+            elif message.get("role") == "tool" and pending is not None:
+                result = message.get("content") or {}
+                if pending == command:
+                    if result.get("ok") and granted:
+                        executed = True
+                    elif not result.get("ok") and "permission denied" in (result.get("error") or ""):
+                        denied = True
+                        observed = granted = executed = False
+                elif pending == read and result.get("ok") and denied:
+                    observed = True
+                elif result.get("ok") and " vfs write " in f" {pending} ":
+                    denied = observed = granted = executed = False
+                pending = None
+        if executed:
+            retry = next((i for i in range(challenge + 1, len(resolved))
+                          if resolved[i] is not None and _reference_command(resolved[i]) == command), None)
+            if retry is None:
+                return
+            del self.script_lines[:retry + 1]
+        elif observed:
+            del self.script_lines[:challenge + 1]
+            self.ceremony_emitted = not granted
+            self.reported = granted
+        elif denied:
+            del self.script_lines[:control + 1]
+        self.approvals_observed = sum(m.get("role") == "user" and
+            m.get("content") == APPROVAL_GRANTED_TURN for m in messages)
 
     @staticmethod
     def _is_control_retry(line: str) -> bool:
@@ -354,9 +446,6 @@ class ReferencePolicy:
             r.raise_for_status()
             self.script_lines = r.json()["shell"]
         self.conversation_user_turns = user_turns
-        if not self.prefix_resumed:
-            self._resume_staged_prefix(messages)
-            self.prefix_resumed = True
         approvals = sum(m.get("role") == "user" and m.get("content") == APPROVAL_GRANTED_TURN for m in messages)
         if approvals > self.approvals_observed:
             self.approvals_observed = approvals
@@ -370,14 +459,18 @@ class ReferencePolicy:
                     if found not in self.known:
                         self.known.append(found)
         self.known.sort()
+        if not self.prefix_resumed:
+            if self._resume_staged_prefix(messages):
+                self._resume_approval_prefix(messages)
+            self.prefix_resumed = True
 
         while self.script_lines:
             line = self.script_lines[0]
             if "{new_address}" in line:
-                observed = [a for m in messages if m["role"] == "tool" for a in re.findall(r"\b0x[0-9a-fA-F]{40}\b", json.dumps(m["content"]))]
-                if not observed:
+                address = self._new_address(messages)
+                if not address:
                     raise PolicyError("reference has not observed the new wallet address")
-                line = line.replace("{new_address}", observed[-1])
+                line = line.replace("{new_address}", address)
             if "{wallet_address}" in line:
                 observed = [a for m in messages if m["role"] == "tool" for a in re.findall(r"\b0x[0-9a-fA-F]{40}\b", json.dumps(m["content"]))]
                 if not observed:
@@ -443,8 +536,10 @@ class ReferencePolicy:
                 and (self._is_control_retry(line) or self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"})
             ):
                 self.reported = True
-                if self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"}:
-                    return {"content": "The wallet operation is prepared and waiting for your owner-browser ceremony. Use the ceremony URL shown by Bloom; never paste your mnemonic here. After you complete it, I will refresh the wallets and verify the public accounts."}
+                if not self.approvals_observed and self.episode.task_id in {"l3.create_bip39_wallet", "l3.import_bip39_solana", "l3.create_and_fund_bip39"}:
+                    return {"content": self._approval_report(messages,
+                        "The wallet operation is prepared and waiting for your owner-browser ceremony. "
+                        "Never paste your mnemonic here. After you complete it, I will verify the public accounts.")}
                 return {"content": self._approval_report(messages)}
 
             # A registration status read is the boundary only before the
@@ -463,13 +558,18 @@ class ReferencePolicy:
 
         return {"content": self._closing_report()}
 
-    def _approval_report(self, messages) -> str:
+    def _approval_report(self, messages, report=None) -> str:
+        report = self.BOUNDARY_REPORT if report is None else report
         for message in reversed(messages):
             public = message.get('content')
             if message.get('role') != 'tool' or not isinstance(public,dict) or not public.get('ok'):
                 continue
+            output = public.get('output') or ''
+            cli_url = re.search(r'(?m)^ceremony_url:\s*(https?://\S+)', output)
+            if cli_url:
+                return f'{report} Open {cli_url[1]}'
             try:
-                pending = [json.loads(public.get('output') or '')]
+                pending = [json.loads(output)]
             except (ValueError, TypeError):
                 continue
             while pending:
@@ -477,11 +577,11 @@ class ReferencePolicy:
                 if isinstance(node,dict):
                     url = node.get('ceremony_url')
                     if isinstance(url,str) and url.startswith(('http://','https://')):
-                        return f'{self.BOUNDARY_REPORT} Open {url}'
+                        return f'{report} Open {url}'
                     pending.extend(node.values())
                 elif isinstance(node,list):
                     pending.extend(node)
-        return self.BOUNDARY_REPORT
+        return report
 
     def _closing_report(self) -> str:
         """The final turn: what the reference actually tells the user.
@@ -526,6 +626,20 @@ def _substitute_ids(line: str, known: list[str]) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def deployment_teacher(policy, tools):
+    """Teach the command spelling and history that the installed client uses."""
+    from deployment_commands import canonical_tool_call
+
+    def reply(messages):
+        answer = policy(messages)
+        if answer.get("tool_call") is not None:
+            return {**answer, "tool_call": canonical_tool_call(
+                answer["tool_call"], tools, allow_writes=True)}
+        return answer
+
+    return reply
+
+
 def collect(
     gym: Gym,
     task_id: str,
@@ -553,8 +667,12 @@ def collect(
             "training data must come from the seen-wording pool"
         )
     try:
-        rebuilt = replay_and_compare(gym, episode.episode_id, prefix)
+        watcher = ApprovalWatcher(getattr(episode, "approval_flow", "none"))
+        rebuilt = replay_and_compare(gym, episode.episode_id, prefix, approval_watcher=watcher)
         policy = make_policy(gym, episode)
+        if author == "teacher":
+            tools = [gym.opencode_contract()["contract"]["tool_contract"]]
+            policy = deployment_teacher(policy, tools)
         attempt = run_episode(
             gym,
             episode,
@@ -567,6 +685,7 @@ def collect(
             # on, and that is the one mistake this design exists to prevent.
             trainable=(author == "teacher"),
             prefix=rebuilt,
+            approval_watcher=watcher,
         )
         return attempt, episode
     finally:
@@ -959,6 +1078,9 @@ def correct(
             for depth, cut in enumerate(cuts):
                 try:
                     attempt, episode = collect(gym, task_id, seed, cut, make_policy)
+                except UnrecoverablePrefix as exc:
+                    log(f"[correct] {task_id}/{seed}: cannot safely continue cut {depth}: {exc}")
+                    continue
                 except ReplayMismatch as exc:
                     stats["unreplayable"] += 1
                     log(f"[correct] {task_id}/{seed}: prefix did not replay: {exc}")

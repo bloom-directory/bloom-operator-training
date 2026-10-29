@@ -71,7 +71,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import torch  # noqa: E402
 import uvicorn  # noqa: E402
 from fastapi import FastAPI
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -79,8 +79,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
 from gym import GYM, Gym  # noqa: E402
 from prompting import build_messages, render  # noqa: E402
-from agent_loop import SYSTEM_BY_START  # noqa: E402
-from policies import REPLY_TOKEN_BUDGET  # noqa: E402
+from agent_loop import ContextBudgetExceeded, SYSTEM_BY_START  # noqa: E402
+from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET  # noqa: E402
 
 DEFAULT_MODEL = str(ROOT / "runs" / "ceremony2" / "merged")
 MODEL_ID = "bloom-student"
@@ -322,6 +322,29 @@ def normalize_bloom_system(content: str) -> str:
     return content
 
 
+def normalize_bloom_tools(tools: list | None) -> list | None:
+    """Keep the known Bash schema stable across OpenCode's temporary homes.
+
+    Only an otherwise exact copy of the trained contract is normalized. This
+    scratch-directory hint is outside Bloom's literal command surface; client
+    execution settings and permissions are not changed.
+    """
+    if not tools or len(tools) != 1 or not isinstance(tools[0], dict):
+        return tools
+    tool = tools[0]
+    function = tool.get("function")
+    if not isinstance(function, dict) or not isinstance(function.get("description"), str):
+        return tools
+    description = re.sub(
+        r"(?m)^Use `/[^`\n]+/opencode` for temporary work outside the workspace\.",
+        "Use `/tmp/opencode` for temporary work outside the workspace.",
+        function["description"],
+    )
+    normalized = {**tool, "function": {**function, "description": description}}
+    trained = json.loads((ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
+    return [trained] if normalized == trained else tools
+
+
 def wire_to_template(messages: list[Message]) -> list[dict]:
     """OpenAI-shaped messages to what a chat template expects."""
     out = []
@@ -396,19 +419,27 @@ def quieten_bloom(command: str) -> str:
 
 
 @torch.no_grad()
-def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
-    """`(content, tool_calls)` — whatever the model actually produced."""
+def generate_reply(req: ChatRequest) -> tuple[str | None, list | None, dict]:
+    """Return the model's answer and its actual prompt/completion token usage."""
     tok, model = state["tok"], state["model"]
     text = tok.apply_chat_template(
         wire_to_template(req.messages),
-        tools=req.tools or None,
+        tools=normalize_bloom_tools(req.tools) or None,
         tokenize=False,
         add_generation_prompt=True,
         enable_thinking=False,
     )
-    enc = tok(text, return_tensors="pt", add_special_tokens=False).to(state["device"])
+    enc = tok(text, return_tensors="pt", add_special_tokens=False)
+    prompt_tokens = enc.input_ids.shape[-1]
+    reply_budget = tool_reply_budget(req.max_tokens)
+    if prompt_tokens + reply_budget > CONTEXT_TOKEN_BUDGET:
+        raise ContextBudgetExceeded(
+            f"The maximum context length is {CONTEXT_TOKEN_BUDGET} tokens; "
+            f"this request has {prompt_tokens} input tokens and reserves {reply_budget} output tokens. "
+            "Summarize earlier messages or start a new session; no history was truncated.")
+    enc = enc.to(state["device"])
     kwargs = dict(
-        max_new_tokens=tool_reply_budget(req.max_tokens),
+        max_new_tokens=reply_budget,
         eos_token_id=tok.eos_token_id,
         pad_token_id=tok.pad_token_id,
     )
@@ -419,6 +450,7 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
     from quantization import inference_context
     with gen_lock, inference_context(model):
         gen = model.generate(**enc, **kwargs)
+        completion_tokens = gen.shape[-1] - prompt_tokens
         # Decode inside the lock and drop both tensors before releasing the
         # cache: `empty_cache()` can only return blocks nothing still refers
         # to, and `gen` and `enc` are the largest things alive here.
@@ -438,7 +470,10 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None]:
             f"=== RAW GENERATION ===\n{out}\n"
         )
 
-    return reply_from_generation(out, req.tools)
+    content, calls = reply_from_generation(out, req.tools)
+    return content, calls, {"prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": prompt_tokens + completion_tokens}
 
 
 def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, list | None]:
@@ -729,6 +764,8 @@ def models() -> dict:
                 "adapter_identity": state.get("adapter_identity"),
                 "operator_identity": state.get("operator_identity"),
                 "command_profile": "literal-v1",
+                "context_length": CONTEXT_TOKEN_BUDGET,
+                "max_output_tokens": MAX_TOOL_REPLY_TOKENS,
                 "allow_bloom_writes": state.get("allow_bloom_writes", False),
                 "watch_weights": state.get("watch_weights", False),
                 "decoder": "client-sampling" if state.get("allow_sampling", False) else "greedy",
@@ -746,7 +783,12 @@ def models() -> dict:
 @app.post("/v1/chat/completions")
 def chat(req: ChatRequest):
     if state.get("mode", "tools") == "tools":
-        content, tool_calls = generate_reply(req)
+        try:
+            content, tool_calls, usage = generate_reply(req)
+        except ContextBudgetExceeded as exc:
+            return JSONResponse(status_code=400, content={"error": {
+                "message": str(exc), "type": "invalid_request_error",
+                "code": "context_length_exceeded"}})
         message = {"role": "assistant", "content": content}
         if tool_calls:
             message["tool_calls"] = tool_calls
@@ -762,7 +804,7 @@ def chat(req: ChatRequest):
                     "finish_reason": "tool_calls" if tool_calls else "stop",
                 }
             ],
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "usage": usage,
         }
         if not req.stream:
             return body
@@ -828,6 +870,7 @@ def _sse_once(body: dict):
     done = dict(chunk)
     done["choices"] = [{"index": 0, "delta": {},
                         "finish_reason": choice["finish_reason"]}]
+    done["usage"] = body["usage"]
     yield f"data: {json.dumps(done)}\n\n"
     yield "data: [DONE]\n\n"
 

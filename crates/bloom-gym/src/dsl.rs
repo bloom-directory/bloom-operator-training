@@ -278,7 +278,7 @@ mod tests {
 writejson /w/outbox/new.tx {"kind":"send","to":"0x70","value":"1 eth"}
 cat /w/outbox/pending/{pending}/plan.md
 write /w/outbox/pending/{pending}/confirm y
-cat /w/outbox/pending/{pending}/ceremony.json
+cat /w/outbox/pending/{pending}/approval_challenge.json
 write /w/outbox/pending/{pending}/confirm y
 done
 "#;

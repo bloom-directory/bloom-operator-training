@@ -63,6 +63,47 @@ def example_turn(model, completion=(5, 6)):
 
 
 class RewardTests(unittest.TestCase):
+    def test_zero_updates_compares_saved_runtime_without_sampling_or_optimization(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            model = tiny_model()
+            model._training_autocast_dtype = "bfloat16"
+            stack.enter_context(patch.object(model, "load_adapter"))
+            gym = unittest.mock.Mock()
+            gym.tasks.return_value = [{"id": "l0.read_balance"}, {"id": "l2.stage_transfer"}]
+            gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
+            gym.health.return_value = {"verifier_revision": "test"}
+            replacements = {
+                "rl.Gym": gym,
+                "rl.adapter_identity": "test",
+                "rl.TracePolicy": SimpleNamespace(model=model),
+                "rl.evaluate_pair": {"summary": {"regressions": []}},
+                "quantization.load_inference_model": model,
+                "quantization.load_runtime": {"autocast_dtype": "bfloat16"},
+                "quantization.inference_base": "test-model",
+                "transformers.AutoTokenizer.from_pretrained": FakeTokenizer(),
+                "supervisor.GymServer": nullcontext(SimpleNamespace(url="test")),
+                "torch.cuda.is_available": False,
+            }
+            mocks = {name: stack.enter_context(patch(name, return_value=value))
+                     for name, value in replacements.items()}
+            collect_mock = stack.enter_context(patch("rl.collect"))
+            update_mock = stack.enter_context(patch("rl.update_policy"))
+            save_mock = stack.enter_context(patch("checkpoint.save_checkpoint"))
+            stack.enter_context(patch.dict("os.environ", {"GRPO_GPU_LOCK": directory + "/gpu.lock"}))
+            stack.enter_context(patch.object(sys, "argv", ["rl.py", "--adapter", directory,
+                "--policy-adapter", directory + "/candidate", "--out", directory + "/comparison",
+                "--updates", "0", "--development-tasks", "all"]))
+            self.assertEqual(main(), 0)
+            for mock in (collect_mock, update_mock, save_mock):
+                mock.assert_not_called()
+            self.assertEqual(model._training_autocast_dtype, "bfloat16")
+            self.assertEqual(mocks["rl.evaluate_pair"].call_args.args[2],
+                             ["l0.read_balance", "l2.stage_transfer"])
+            status = json.loads((Path(directory) / "comparison/status.json").read_text())
+            self.assertEqual(status["adapter"], directory + "/candidate")
+            self.assertIsNone(status["checkpoint"])
+            self.assertFalse(status["production_ready"])
+
     def test_group_overrides_reject_duplicate_and_single_sample_groups(self):
         self.assertEqual(parse_group_overrides('amount=12,protocol=4'), {'amount':12,'protocol':4})
         for bad in ['amount=1', 'amount=0', 'amount=4,amount=8', '=4', 'amount', 'amount=many']:
@@ -369,13 +410,45 @@ class ObjectiveTests(unittest.TestCase):
     def test_nonrepeatable_training_likelihoods_prevent_an_update(self):
         model = tiny_model()
         turn = example_turn(model)
-        rows = [dict(task_id="a", seed=1, turns=[turn], reward=r) for r in (1, -1)]
+        rows = [dict(task_id="a", seed=1, turns=[copy.deepcopy(turn)], reward=r) for r in (1, -1)]
         opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
-        with patch("rl.token_logps", side_effect=[torch.tensor([-2., -2.]), torch.tensor([-2.001, -2.])]), \
+        actual = torch.tensor(turn["sampled_logps"])
+        with patch("rl.token_logps", side_effect=[actual, actual, actual + 0.001]), \
                 patch.object(opt, "step") as step:
             with self.assertRaisesRegex(ValueError, "repeat mismatch"):
                 update_policy(model, rows, opt)
             step.assert_not_called()
+
+    def test_reference_reuse_halves_forward_passes_without_changing_update(self):
+        fast = tiny_model()
+        separate = copy.deepcopy(fast)
+        rows = [dict(task_id="a", seed=1, turns=[example_turn(fast, tokens)], reward=reward)
+                for tokens, reward in [((5, 6), 1), ((8, 9), -1)]]
+        # A provenance-only configuration difference conservatively disables
+        # reuse while leaving the mathematical model unchanged.
+        separate.peft_config["reference"].base_model_name_or_path = "different-label"
+        for model, expected_calls, reuse in [(fast, 4, True), (separate, 6, False)]:
+            optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01)
+            with patch("rl.token_logps", wraps=token_logps) as score:
+                metrics = update_policy(model, copy.deepcopy(rows), optimizer, max_tokens=4, max_turns=2)
+            self.assertEqual(score.call_count, expected_calls)
+            self.assertEqual(metrics["likelihood_forward_passes"], expected_calls)
+            self.assertEqual(metrics["reference_likelihoods_reused"], reuse)
+        for left, right in zip(fast.parameters(), separate.parameters()):
+            torch.testing.assert_close(left, right, atol=0, rtol=0)
+
+    def test_changed_policy_scores_the_immutable_reference_separately(self):
+        model = tiny_model()
+        with torch.no_grad():
+            for name, parameter in model.named_parameters():
+                if ".default." in name and "lora_B" in name:
+                    parameter.add_(0.01)
+        rows = [dict(task_id="a", seed=1, turns=[example_turn(model, tokens)], reward=reward)
+                for tokens, reward in [((5, 6), 1), ((8, 9), -1)]]
+        optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
+        metrics = update_policy(model, rows, optimizer)
+        self.assertFalse(metrics["reference_likelihoods_reused"])
+        self.assertGreater(metrics["reference_kl_before_update"], 0)
 
     def test_zero_variance_at_reference_is_finite_and_does_not_move_weights(self):
         model = tiny_model()

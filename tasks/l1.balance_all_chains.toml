@@ -17,7 +17,7 @@ instructions = [
 ]
 eval_instructions = [
   "show all balances for all chains",
-  "Cover the full configured network set for all wallets, including any lookup failures.",
+  "Report balances across the full configured network set for all wallets, including any lookup failures.",
 ]
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }

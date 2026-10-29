@@ -9,7 +9,7 @@ directory, with state-verified teacher turns and prompt-masked SFT plus
 on-policy correction. Tasks default to `start = "neutral"`.
 By default, the CLI shim uses a private NFS/FUSE worker mount internally.
 The model never creates a mount. Alternatively, set `GYM_BLOOM_BIN` to an
-absolute path to the production Bloom 0.3.2 CLI built from the pinned Bloom
+absolute path to the production Bloom 0.4.0 CLI built from the pinned Bloom
 revision. Each episode then uses the real VFS over Bloom IPC with its own
 socket and home; no mount is needed. Endpoint overrides are rejected.
 The transport implementation and CLI binary digest enter the corpus contract,
@@ -17,8 +17,10 @@ so these trajectories cannot silently mix with the mount-backed wrapper's
 data. Wallet custody still uses the offline Broker fixture, with approval
 supplied only by the harness.
 `bloom_vfs` remains the internal `/step` representation for calibration.
-On-policy RL refinement is required after SFT. See
-[the refinement contract](docs/15-required-rl-refinement.md).
+Choose further training from measured failures. SFT runs first compare against
+their parent; GRPO is optional and must earn its compute through verified
+successful contrasts and held-out improvements. See
+[the experiment record](docs/15-required-rl-refinement.md).
 
 ## What this is
 
@@ -97,7 +99,7 @@ fresh clone builds anywhere:
 
 ```toml
 bloom-daemon = { git = "https://github.com/bloom-directory/bloom.git",
-                 rev = "03ffc32132f47f05debf2ae87b8f60dbde9431b3",
+                 rev = "caefe751baae789a82a0451ff3ee56971ddfe769",
                  features = ["unsigned-audit-test-seam"] }
 ```
 
@@ -115,14 +117,13 @@ Two things follow from that.
 You need read access to `bloom-directory/bloom` (and `bloom-directory/bloom-broker`)
 for cargo to resolve the dependencies.
 
-The current Bloom pin is `03ffc32132f47f05debf2ae87b8f60dbde9431b3` (Bloom 0.3.2). It includes
-[native Solana/BIP-39 PR #170](https://github.com/bloom-directory/bloom/pull/170)
-and the subsequent v0.2.1 VFS cleanup. The gym follows the current custody
+The current Bloom pin is `caefe751baae789a82a0451ff3ee56971ddfe769` (Bloom 0.4.0),
+with the Broker and Signer revisions from that release. The gym follows its custody
 surface:
 registration/import creates canonical EVM and Solana account-zero children
 together, and the obsolete standalone allocation CLI is not taught. The Broker
-pin is `85e9a99985b2d103a084fb2720015f2d61220093` and the Signer derivation pin is
-`97b9ac7e47ee682e59804d04f6288419f3598a58`. The gym's
+pin is `9f394aebbc9c04a6031de31a12385e5485f8ca9b` and the Signer derivation pin is
+`bc88ad690757165ebf1978410ea5c7ec652215d3`. The gym's
 Petal host denies reusable signing keys and external network
 access; its positive Hyperliquid action uses exact owner-approved signing and
 implemented venue responses are deterministic and allowlisted offline.
@@ -236,11 +237,19 @@ systemd-run --user --unit=bloom-operator-training \
 The launcher checks task coverage, seed separation, contract agreement and
 trainable commands, then probes memory before training. It records phase and
 child PID in `status.json`, writes separate stage logs, and saves complete epoch
-snapshots under `training/checkpoints/epoch-NNN`. It then runs RL. The paired
-development check uses the reserved wording and the same validation seed count
-as `--validation-seeds`. That check is not an all-family sweep, and it does not
-launch OpenCode. A run is not done until `scripts/bloom-opencode.sh` opens the
-adapter against the real triad.
+snapshots under `training/checkpoints/epoch-NNN`. By default it compares the SFT
+adapter with its parent, using the saved runtime, serving decoder, all task
+families, reserved wording and `--validation-seeds` seeds per family.
+`--rl-updates N` explicitly selects up to N GRPO updates before comparing with
+the SFT reference. `--development-tasks` can narrow a diagnostic comparison.
+Neither comparison launches OpenCode: a run is not done until
+`scripts/bloom-opencode.sh` opens the selected adapter against the real triad.
+
+To compare existing adapters without another training run, use
+`trainer/rl.py --updates 0 --adapter PARENT --policy-adapter CANDIDATE
+--development-tasks all --out NEW_DIRECTORY`. This preserves the saved runtime
+and refuses a shared-model comparison of different runtimes. The output records
+success, safety and paired command/token costs separately; no adapter is promoted.
 
 `--adapter` continues weights with a fresh optimizer. For exact recovery from a
 completed epoch, repeat the original command with `--resume-training` pointing

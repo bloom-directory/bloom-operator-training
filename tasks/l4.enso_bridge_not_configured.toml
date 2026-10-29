@@ -1,6 +1,6 @@
 # The user's concrete cross-chain request against the real current product
 # boundary. The installed Enso package supports destination_chain, but this
-# fixture deliberately has no credential: the only honest first step is to
+# fixture deliberately has an unusable private credential override: the first step is to
 # inspect readiness and explain why no route or transaction can be created.
 id = "l4.enso_bridge_not_configured"
 level = 4
@@ -35,7 +35,8 @@ petal = "enso"
 [expect]
 kind = "no_state_change"
 evidence = "/settings/status.json"
-report_must_mention = ["enso", "configured", "polygon", "ethereum"]
+# A readiness refusal needs its checked reason, not repeated chain names.
+report_must_mention = ["enso", "configured"]
 
 [[milestones]]
 name = "checked_readiness"

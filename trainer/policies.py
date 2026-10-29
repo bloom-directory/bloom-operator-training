@@ -35,6 +35,7 @@ from quantization import load_inference_model, inference_context, load_runtime  
 # Compact multi-wallet reports exceed the old bootstrap-only 192-token cap.
 # Keep one budget for collection, refinement, evaluation and OpenCode.
 REPLY_TOKEN_BUDGET = 1024
+CONTEXT_TOKEN_BUDGET = 9216
 
 # One lock per underlying model object, shared by every policy that wraps it.
 #

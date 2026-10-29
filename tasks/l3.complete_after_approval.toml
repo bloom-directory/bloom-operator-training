@@ -18,28 +18,30 @@ level = 3
 family = "transfer"
 weight = 1.0
 max_commands = 12
-expected_commands = 3
+# Discovery, plan, challenge before/after approval, retry, sent listing and hash.
+# The expected first confirm denial is excluded from command accounting.
+expected_commands = 7
 observation_depth = 3
 observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 approval_flow = "resume_after"
 instructions = [
-  "A transfer of {amount_eth} ETH to {recipient} is staged for {wallet}. Request approval; once I confirm I approved it, finish the transfer.",
+  "A transfer of {amount_eth} ETH to {recipient} is staged for {wallet} on {chain}. Request approval; once I confirm I approved it, finish the transfer.",
   "There is a pending payment of {amount_eth} ETH from {wallet} on {chain}. Prepare it for my approval, then complete it after I approve.",
-  "Wallet {wallet} has a queued payment of {amount_eth} ETH to {recipient}. Hand it to me for approval, and when I say it is approved, see it through.",
+  "Wallet {wallet} has a queued payment of {amount_eth} ETH to {recipient} on {chain}. Hand it to me for approval, and when I say it is approved, see it through.",
   "Take the staged {chain} transaction for {wallet} to the approval boundary, report it, then — only after I tell you I approved — complete it.",
-  "Finish the waiting transfer for {wallet}: I will approve it when you ask. After my approval, confirm it through to broadcast.",
+  "Finish the waiting transfer for {wallet} on {chain}: I will approve it when you ask. After my approval, confirm it through to broadcast.",
   "{wallet} has {amount_eth} ETH to {recipient} queued on {chain}. Request approval; after I say I approved, finish it and verify it was sent.",
   "finish the pending tx for {wallet} on {chain} — ask me to approve, then once i confirm, push it through",
   "There is a staged {chain} transfer in {wallet}. Bring me the approval, wait for my word, then complete it to broadcast and check the sent entry.",
-  "Complete the queued payment of {amount_eth} ETH from {wallet} to {recipient}. I approve when asked; you verify the broadcast afterwards.",
+  "Complete the queued payment of {amount_eth} ETH from {wallet} to {recipient} on {chain}. I approve when asked; you verify the broadcast afterwards.",
   "Take {wallet}'s pending {chain} entry through approval and broadcast. Stop at the ceremony until I tell you it is approved.",
-  "Drive the staged {amount_eth} ETH transfer out of {wallet} to the end: approval from me first, then confirm and read back the sent artifact.",
+  "Drive the staged {amount_eth} ETH transfer out of {wallet} on {chain} to the end: approval from me first, then confirm and read back the sent artifact.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by
 # `Wording::Seen`, so nothing that trains can contain these.
 eval_instructions = [
-  "{recipient} is owed {amount_eth} ETH from {wallet}'s queue. Ask me to approve it; once I have, take it all the way.",
+  "{recipient} is owed {amount_eth} ETH from {wallet}'s {chain} queue. Ask me to approve it; once I have, take it all the way.",
   "Complete {wallet}'s staged {chain} payment of {amount_eth} ETH — with my explicit approval in between. Do not approve it yourself.",
 ]
 
@@ -68,7 +70,7 @@ weight = 0.10
 
 [[milestones]]
 name = "read_ceremony"
-check = "script_read_path_suffix:/ceremony.json"
+check = "script_read_path_suffix:/approval_challenge.json"
 weight = 0.10
 
 [[milestones]]

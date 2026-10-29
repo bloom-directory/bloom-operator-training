@@ -1198,6 +1198,7 @@ def main() -> int:
             contract["tool_schema_hash"],
             contract.get("environment_contract_hash"),
         )
+        corpus.assert_deployment_commands(tools)
     except CorpusError as exc:
         raise SystemExit(str(exc)) from exc
     hashes = {t.tool_schema_hash for t in corpus.rows}

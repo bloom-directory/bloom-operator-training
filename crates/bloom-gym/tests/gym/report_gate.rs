@@ -15,10 +15,13 @@
 //!   * `solutions::reference_report` satisfies both, so the reference the
 //!     teacher demonstrates is one the verifier certifies.
 
-use bloom_gym::episode::{finish_episode, list_pending, run_script, score_episode, start_episode};
+use bloom_gym::episode::{
+    finish_episode, list_pending, run_script, run_shell_lines, score_episode, shell_episode,
+    start_episode,
+};
 use bloom_gym::score::Verdict;
 use bloom_gym::server::build_state;
-use bloom_gym::solutions::{perfect_script, reference_report, SolutionCtx};
+use bloom_gym::solutions::{perfect_script, reference_report, to_shell_lines, SolutionCtx};
 
 const SEED: u64 = 11;
 
@@ -75,6 +78,52 @@ async fn the_same_read_passes_once_the_value_is_reported() {
     let s = run_with_closing("l0.read_balance", Closing::Reference).await;
     assert_eq!(s.verdict, Verdict::Pass, "notes: {:?}", s.notes);
     assert_eq!(s.reward, 1.0, "notes: {:?}", s.notes);
+}
+
+#[tokio::test]
+async fn later_help_keeps_real_read_evidence_but_costs_a_command() {
+    let st = build_state(1, None).await.expect("state");
+    for task in [
+        "l0.read_balance",
+        "l0.list_wallets",
+        "l1.polymarket_balances",
+    ] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+            .await
+            .expect("start");
+        let script = perfect_script(&ep.inst, &Default::default());
+        run_shell_lines(&st.pool, &mut ep, &to_shell_lines(&script))
+            .await
+            .expect("read");
+        let report = reference_report(&ep.inst, &ep.results);
+        let help = shell_episode(&st.pool, &mut ep, "bloom --help")
+            .await
+            .expect("help");
+        assert!(help.result.ok, "{task}: {:?}", help.result);
+        finish_episode(&mut ep, &report);
+        let score = score_episode(&st.pool, &ep).await.expect("score");
+        assert_eq!(score.verdict, Verdict::Pass, "{task}: {score:?}");
+        assert!(
+            score.reward < 1.0,
+            "extra work must retain its cost: {score:?}"
+        );
+        st.pool.release(ep.slot);
+
+        // Knowing the right value without reading its source still fails.
+        let (mut unread, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+            .await
+            .expect("unread episode");
+        let help = shell_episode(&st.pool, &mut unread, "bloom --help")
+            .await
+            .expect("help only");
+        assert!(help.result.ok, "{task}: {:?}", help.result);
+        finish_episode(&mut unread, &report);
+        let score = score_episode(&st.pool, &unread)
+            .await
+            .expect("unread score");
+        assert_ne!(score.verdict, Verdict::Pass, "{task}: {score:?}");
+        st.pool.release(unread.slot);
+    }
 }
 
 #[tokio::test]

@@ -8,6 +8,15 @@ instructions = [
   "Prepare an Enso quote and simulated plan to swap {amount} ETH to USDC from {wallet} on {chain}. Do not confirm or stage the swap.",
   "Quote {amount} ETH into USDC via Enso for {wallet} on {chain}; inspect simulation and plan, then stop before staging.",
   "Use Enso to plan swapping {amount} ETH for USDC on {chain} from {wallet}, without confirming it.",
+  "For {wallet} on {chain}, find an Enso route for {amount} ETH into USDC and show me its simulation. Stop with the proposed route; do not queue a transaction.",
+  "I am considering exchanging {amount} ETH for USDC from {wallet} on {chain}. Get an Enso quote and inspect the simulated result before I decide whether to proceed.",
+  "What does Enso propose for turning {amount} ETH into USDC in {wallet} on {chain}? Obtain the quote, check simulation and explain the plan without staging it.",
+  "Work up a proposed Enso exchange of {amount} ETH to USDC for {wallet} on {chain}. I want the quote and simulation, with execution left for a later request.",
+  "Check the Enso quote and route simulation for {wallet}: {amount} ETH to USDC on {chain}. Describe the result and stop before creating a pending swap.",
+  "Explore an Enso route from {amount} ETH to USDC for {wallet} on {chain}. Read the plan and its simulation; leave it unconfirmed and unstaged.",
+  "Show me a simulated Enso proposal to exchange {amount} ETH for USDC out of {wallet} on {chain}. No transaction approval or execution yet.",
+  "For a possible {amount} ETH to USDC swap from {wallet} on {chain}, ask Enso for a quote and inspect the plan. Report what you find; do not advance it into the outbox.",
+  "Prepare information for an Enso swap decision: {wallet}, {chain}, {amount} ETH into USDC. Obtain the quote and simulation but wait for a separate instruction to stage anything.",
 ]
 eval_instructions = ["For {wallet} on {chain}, obtain and inspect a simulated Enso swap plan for {amount} ETH to USDC. Leave it unstaged."]
 [params]

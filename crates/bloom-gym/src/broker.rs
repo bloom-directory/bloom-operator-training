@@ -31,8 +31,6 @@ fn protocol_error(message: impl Into<String>) -> ProtocolError {
     ProtocolError::fatal(ProtocolErrorCode::BackendInvalidRequest, message)
 }
 
-pub const CEREMONY_URL: &str = "http://localhost:18734/ceremony/gym-test-secret";
-
 /// The per-task slice of Broker policy the gym varies.
 #[derive(Debug, Clone)]
 pub struct GymPolicy {
@@ -64,12 +62,27 @@ pub struct GymBrokerFixture {
     sign_count: parking_lot::Mutex<usize>,
     pub(crate) children: parking_lot::Mutex<BTreeMap<String, Arc<GymBrokerFixture>>>,
     custody: parking_lot::Mutex<BTreeMap<String, bloom_broker_api::CustodyPrepareRequest>>,
-    approvals: parking_lot::Mutex<BTreeMap<String, (Token, bool)>>,
+    approvals: parking_lot::Mutex<BTreeMap<String, (Token, bool, String)>>,
     approval_terms: parking_lot::Mutex<BTreeMap<String, bloom_broker_api::SealedApprovalTerms>>,
     completed_custody: parking_lot::Mutex<BTreeSet<String>>,
 }
 
 impl GymBrokerFixture {
+    fn ceremony_url(&self, operation: &str) -> String {
+        // Public fixture tokens match the real Broker's 32-byte base64url shape.
+        // Seed-derived addresses and operation ordinals vary them while keeping
+        // independent replay exact. They are not real browser credentials.
+        let digest = Sha256::digest(format!(
+            "gym-ceremony:{}:{}:{operation}",
+            self.wallet,
+            self.address()
+        ));
+        format!(
+            "http://localhost:18734/ceremony/{}",
+            Base64UrlBytes::from_bytes(&digest).encoded()
+        )
+    }
+
     fn canonical_policy(&self, wallet_id: Token) -> CanonicalWalletPolicy {
         CanonicalWalletPolicy {
             wallet_id,
@@ -85,6 +98,7 @@ impl GymBrokerFixture {
                 })
                 .collect(),
             required_verifiers: Vec::new(),
+            clear_signing: None,
         }
     }
 
@@ -170,7 +184,7 @@ impl GymBrokerFixture {
             completed.insert(operation);
         }
         self.active.store(true, Ordering::SeqCst);
-        for (_, active) in self.approvals.lock().values_mut() {
+        for (_, active, _) in self.approvals.lock().values_mut() {
             *active = true;
         }
         for child in self.children.lock().values() {
@@ -329,7 +343,7 @@ impl GymBrokerFixture {
             ceremony_kind: request.ceremony_kind,
             custody_operation_id: request.custody_operation_id.clone(),
             state: CustodyPrepareState::AwaitingUser,
-            ceremony_url: CEREMONY_URL.into(),
+            ceremony_url: self.ceremony_url(&format!("custody:{:?}:{name}", request.ceremony_kind)),
             ceremony_expires_at_ms: DecimalU64::new(u64::MAX),
             signer_contribution_digest: Digest32::from_bytes([8; 32]),
         };
@@ -402,7 +416,13 @@ impl MachineBrokerService for GymBrokerFixture {
                                 bloom_broker_api::CeremonyState::AwaitingUser
                             },
                             expires_at_ms: DecimalU64::new(u64::MAX),
-                            ceremony_url: (!complete).then(|| CEREMONY_URL.into()),
+                            ceremony_url: (!complete).then(|| {
+                                self.ceremony_url(&format!(
+                                    "custody:{:?}:{}",
+                                    request.ceremony_kind,
+                                    request.wallet_id.as_ref().unwrap()
+                                ))
+                            }),
                             receipt_digest: complete.then(|| Digest32::from_bytes([9; 32])),
                         },
                     ))
@@ -425,6 +445,8 @@ impl MachineBrokerService for GymBrokerFixture {
                         .ok_or_else(|| protocol_error("owner ceremony is not complete"))?;
                     Ok(MachineBrokerResponse::CustodyResult(
                         bloom_broker_api::CustodyResult {
+                            surface: None,
+                            credential_authority_generation: None,
                             ceremony_kind: request.ceremony_kind,
                             custody_operation_id: r.operation_id,
                             public_status: bloom_broker_api::CeremonyState::Completed,
@@ -516,22 +538,32 @@ impl MachineBrokerService for GymBrokerFixture {
                     self.approval_terms
                         .lock()
                         .insert(approval_id.to_string(), request.terms.clone());
-                    self.approvals
-                        .lock()
+                    let mut approvals = self.approvals.lock();
+                    let ordinal = approvals.len();
+                    let ceremony_url = approvals
                         .entry(approval_id.to_string())
-                        .or_insert((request.terms.wallet_id.clone(), false));
+                        .or_insert_with(|| {
+                            (
+                                request.terms.wallet_id.clone(),
+                                false,
+                                self.ceremony_url(&format!("approval:{ordinal}")),
+                            )
+                        })
+                        .2
+                        .clone();
+                    drop(approvals);
                     Ok(MachineBrokerResponse::SealedApprovalPrepare(
                         bloom_broker_api::SealedApprovalPrepareResponse {
                             approval_id,
                             state: ApprovalPrepareState::AwaitingCeremony,
-                            ceremony_url: CEREMONY_URL.into(),
+                            ceremony_url,
                             ceremony_expires_at_ms: request.terms.expires_at_ms,
                             review_manifest_digest: Digest32::from_bytes([8; 32]),
                         },
                     ))
                 }
                 MachineBrokerRequest::SealedApprovalStatus(request) => {
-                    let (wallet_id, active) = self
+                    let (wallet_id, active, ceremony_url) = self
                         .approvals
                         .lock()
                         .get(&request.id.to_string())
@@ -547,7 +579,7 @@ impl MachineBrokerService for GymBrokerFixture {
                                 ApprovalLifecycleState::AwaitingCeremony
                             },
                             effective_claim_assurance: None,
-                            ceremony_url: (!active).then(|| CEREMONY_URL.into()),
+                            ceremony_url: (!active).then_some(ceremony_url),
                             ceremony_expires_at_ms: (!active).then(|| DecimalU64::new(u64::MAX)),
                         },
                     ))
@@ -557,7 +589,7 @@ impl MachineBrokerService for GymBrokerFixture {
                         .approvals
                         .lock()
                         .get(&request.approval_id.to_string())
-                        .is_some_and(|(_, active)| *active)
+                        .is_some_and(|(_, active, _)| *active)
                     {
                         return Err(protocol_error("owner approval required before signing"));
                     }
@@ -628,7 +660,9 @@ impl MachineBrokerService for GymBrokerFixture {
                         .approvals
                         .lock()
                         .get(&request.approval_id.to_string())
-                        .is_some_and(|(wallet, active)| *active && wallet.as_str() == owner.wallet)
+                        .is_some_and(|(wallet, active, _)| {
+                            *active && wallet.as_str() == owner.wallet
+                        })
                     {
                         return Err(protocol_error("approval belongs to another wallet"));
                     }
@@ -794,4 +828,31 @@ pub fn gym_broker_at_account(
     });
     let service: Arc<dyn MachineBrokerService> = fixture.clone();
     Ok((MachineBrokerClient::new(service), fixture))
+}
+
+#[cfg(test)]
+mod ceremony_url_tests {
+    use super::*;
+
+    #[test]
+    fn fixture_urls_vary_without_breaking_replay() {
+        let (_, first) = gym_broker("main", GymPolicy::default(), &"01".repeat(32)).unwrap();
+        let (_, replay) = gym_broker("main", GymPolicy::default(), &"01".repeat(32)).unwrap();
+        let (_, other) = gym_broker("main", GymPolicy::default(), &"02".repeat(32)).unwrap();
+        let url = first.ceremony_url("approval:0");
+        assert_eq!(url, replay.ceremony_url("approval:0"));
+        assert_ne!(url, other.ceremony_url("approval:0"));
+        assert_ne!(url, first.ceremony_url("approval:1"));
+        assert_ne!(
+            url,
+            first.ceremony_url("custody:WalletRegistration:savings")
+        );
+        let token = url
+            .strip_prefix("http://localhost:18734/ceremony/")
+            .unwrap();
+        assert_eq!(token.len(), 43);
+        assert!(token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')));
+    }
 }

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
 from gym import Gym, TRAIN, split_of, wording_balanced_seeds
 from rollout import CachedStudentPolicy
-from policies import REPLY_TOKEN_BUDGET
+from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
 
 class NoRewardVariation(ValueError):
@@ -81,11 +81,16 @@ def token_logps(model, turn):
     """Score exact sampled tokens, retaining all prompt tokens as context only."""
     import torch
     from quantization import inference_context
-    prompt, generated = turn["prompt_ids"], turn["generated_ids"]
-    if not prompt or not generated:
-        raise ValueError("Empty prompt or completion")
-    ids = torch.tensor([prompt + generated], device=model.device)
-    positions = torch.arange(len(prompt) - 1, ids.shape[1] - 1, device=model.device)
+    generated = turn["generated_ids"]
+    if "target_positions" in turn:
+        ids = torch.tensor([turn["input_ids"]], device=model.device)
+        positions = torch.tensor(turn["target_positions"], device=model.device)
+    else:
+        prompt = turn["prompt_ids"]
+        if not prompt or not generated:
+            raise ValueError("Empty prompt or completion")
+        ids = torch.tensor([prompt + generated], device=model.device)
+        positions = torch.arange(len(prompt) - 1, ids.shape[1] - 1, device=model.device)
     with inference_context(model):
         logits = model(input_ids=ids, attention_mask=torch.ones_like(ids),
                        logits_to_keep=positions, use_cache=False).logits[0].float()
@@ -93,10 +98,54 @@ def token_logps(model, turn):
     return -torch.nn.functional.cross_entropy(logits, target, reduction="none")
 
 
+def likelihood_batches(turns, max_targets=512):
+    """Share a causal forward only when the exact sampled context is a prefix.
+
+    Parsed/canonicalized replies can differ from sampled tokens. Those turns
+    get their own forward; never score their labels in the rewritten history.
+    Bound selected logits independently of context length to retain the small
+    GPU memory budget. Raw sampling records stay intact.
+    """
+    if max_targets < 1:
+        raise ValueError("Positive target-token limit required")
+    groups = []
+    for turn in sorted(turns, key=lambda t: len(t["prompt_ids"]) + len(t["generated_ids"]), reverse=True):
+        prompt, generated = turn["prompt_ids"], turn["generated_ids"]
+        if not prompt or not generated or len(generated) != len(turn["sampled_logps"]):
+            raise ValueError("Sampling/scoring mismatch: invalid token evidence")
+        sequence = prompt + generated
+        group = next((g for g in groups if g[0][:len(sequence)] == sequence), None)
+        if group is None:
+            group = (sequence, [])
+            groups.append(group)
+        group[1].append(turn)
+    batches = []
+    for sequence, members in groups:
+        if len(members) == 1:
+            batches.append(members[0])
+            continue
+        labels = sorted(((len(t["prompt_ids"]) + j - 1, t, j)
+                         for t in members for j in range(len(t["generated_ids"]))), key=lambda v: v[0])
+        for start in range(0, len(labels), max_targets):
+            selected = labels[start:start + max_targets]
+            batches.append(dict(input_ids=sequence[:selected[-1][0] + 2],
+                target_positions=[p for p, _, _ in selected],
+                generated_ids=[t["generated_ids"][j] for _, t, j in selected],
+                sampled_logps=[t["sampled_logps"][j] for _, t, j in selected],
+                _targets=[(t, j) for _, t, j in selected]))
+    return batches
+
+
+def cache_likelihoods(batch, name, values):
+    batch[name] = values
+    for (turn, offset), value in zip(batch.get("_targets", []), values):
+        turn.setdefault(name, [None] * len(turn["generated_ids"]))[offset] = value
+
+
 class TracePolicy(CachedStudentPolicy):
     """Use the deployment parser but keep raw sampling evidence separately."""
 
-    def __init__(self, *args, max_context=9216, **kwargs):
+    def __init__(self, *args, max_context=CONTEXT_TOKEN_BUDGET, **kwargs):
         super().__init__(*args, **kwargs)
         self.max_context = max_context
         self.turns = []
@@ -239,31 +288,36 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             learning_groups[key] = len(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
+    batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
     errors, repeat_errors, importance = [], [], []
     scoring_started = time.perf_counter()
     set_policy(model)
+    before = adapter_hash(model, "default")
+    frozen = reference_hash(model)
+    # Identical tensors only imply identical likelihoods when the adapter's
+    # scaling and forward configuration also match. Be conservative on reuse.
+    policy_config = model.peft_config["default"].to_dict()
+    reference_config = model.peft_config["reference"].to_dict()
+    policy_config.pop("inference_mode", None)
+    reference_config.pop("inference_mode", None)
+    shared_reference = before == frozen and policy_config == reference_config
     with torch.no_grad():
         for row in learning_rows:
             trajectory_log_ratio = 0.0
-            for turn in row["turns"]:
+            for turn in batches[id(row)]:
                 actual = token_logps(model, turn).cpu()
-                repeated = token_logps(model, turn).cpu()
                 sampled = torch.tensor(turn["sampled_logps"])
                 if actual.shape != sampled.shape or not torch.isfinite(sampled).all():
                     raise ValueError("Sampling/scoring mismatch: invalid likelihood evidence")
                 difference = float((actual - sampled).abs().max())
-                repeat_error = float((actual - repeated).abs().max())
-                if not math.isfinite(repeat_error) or repeat_error > tolerance:
-                    raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
                 # NF4 cached decoding and a full training forward can differ
                 # numerically. Preserve both distributions; never relabel the
                 # training likelihood as a recorded sampling probability.
                 if not math.isfinite(difference) or difference > 0.25:
                     raise ValueError(f"Sampling/scoring mismatch exceeds bounded correction: {difference:g}")
-                turn["old_training_logps"] = actual.tolist()
+                cache_likelihoods(turn, "old_training_logps", actual.tolist())
                 trajectory_log_ratio += float((actual - sampled).sum())
                 errors.append(difference)
-                repeat_errors.append(repeat_error)
             if not math.isfinite(trajectory_log_ratio) or abs(trajectory_log_ratio) > math.log(2):
                 raise ValueError(f"Sampling/scoring mismatch: trajectory log ratio {trajectory_log_ratio:g}")
             row["sampling_importance_weight"] = math.exp(trajectory_log_ratio)
@@ -271,9 +325,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     set_policy(model, "reference")
     with torch.no_grad():
         for row in learning_rows:
-            for turn in row["turns"]:
-                turn["reference_logps"] = token_logps(model, turn).cpu().tolist()
-    frozen = reference_hash(model)
+            for turn in batches[id(row)]:
+                cache_likelihoods(turn, "reference_logps", list(turn["old_training_logps"]) if shared_reference
+                                  else token_logps(model, turn).cpu().tolist())
     scoring_seconds = time.perf_counter() - scoring_started
     backward_started = time.perf_counter()
     set_policy(model, training=True)
@@ -286,11 +340,19 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     for row in learning_rows:
         denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
                        * max_tokens * max_turns)
-        for turn in row["turns"]:
+        for turn in batches[id(row)]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
                 old = torch.tensor(turn["old_training_logps"], device=model.device)
                 reference = torch.tensor(turn["reference_logps"], device=model.device)
+                # The backward forward pass is already an independent repeat,
+                # and checks train/eval agreement as well. No optimizer step
+                # happens until every turn passes; another no-grad pass adds
+                # cost without checking the distribution actually optimized.
+                repeat_error = float((logp.detach() - old).abs().max())
+                if not math.isfinite(repeat_error) or repeat_error > tolerance:
+                    raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
+                repeat_errors.append(repeat_error)
                 loss = clipped_loss(logp, old, reference, row["advantage"],
                     beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
                 if not torch.isfinite(loss):
@@ -309,7 +371,6 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
     if float(grad_norm) == 0:
         raise NoRewardVariation("Batch produced no policy gradient; no update performed")
-    before = adapter_hash(model, "default")
     optimizer.step()
     after = adapter_hash(model, "default")
     if before == after:
@@ -320,6 +381,10 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     return dict(loss=loss_total, grad_norm=float(grad_norm),
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
                 max_training_repeat_difference=max(repeat_errors),
+                reference_likelihoods_reused=shared_reference,
+                likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
+                unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
+                likelihood_batches=sum(map(len, batches.values())),
                 sampling_importance_min=min(importance), sampling_importance_max=max(importance),
                 sampling_importance_ess=sum(importance) ** 2 / sum(w * w for w in importance),
                 reference_kl_before_update=kl_total / token_count,
@@ -617,7 +682,8 @@ def main():
     ap.add_argument("--policy-adapter", help="Start a fresh phase from these policy weights, keeping --adapter as the SFT reference; retain when resuming")
     ap.add_argument("--resume-training", help="RL checkpoint to resume, preserving the original --adapter")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--updates", type=int, default=1, help="Maximum additional updates this invocation")
+    ap.add_argument("--updates", type=int, default=1,
+                    help="Maximum additional updates; 0 compares adapters in their saved runtime without training")
     ap.add_argument("--minutes", type=float, default=20, help="Stop at the next saved update, then evaluate")
     ap.add_argument("--prompts", type=int, default=2)
     ap.add_argument("--group", type=int, default=4)
@@ -627,13 +693,13 @@ def main():
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
-    ap.add_argument("--development-tasks", help="comma-separated diagnostic families; default uses the broader development suite")
+    ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
-    ap.add_argument("--max-context", type=int, default=9216)
+    ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
     ap.add_argument("--max-tokens", type=int, default=REPLY_TOKEN_BUDGET)
     ap.add_argument("--max-turns", type=int, default=48)
     ap.add_argument("--gym-url")
@@ -643,11 +709,13 @@ def main():
         group_overrides = parse_group_overrides(args.group_overrides)
     except ValueError as exc:
         ap.error(str(exc))
-    if (args.updates < 1 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
+    if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
+    if args.updates == 0 and args.resume_training:
+        ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
     out = Path(args.out).resolve()
     if out.exists() and not args.resume_training:
         ap.error("Output exists; preserve it and choose another output or resume its checkpoint")
@@ -683,26 +751,30 @@ def main():
                                  for p in source.glob("*.py") if not p.name.startswith("test_")})
         state = read_checkpoint(args.resume_training) if args.resume_training else None
         runtime = load_runtime(args.adapter)
-        if runtime and runtime["autocast_dtype"] == "float16":
+        if args.updates and runtime and runtime["autocast_dtype"] == "float16":
             raise ValueError("RL supports saved float32/bfloat16 precision; fp16 needs loss scaling")
         # Keep the exact NF4 base, but avoid BF16 rounding in prepared FP32
         # activations/head. Cached sampling and full-sequence scoring otherwise
         # differed by 0.35 log probability on a measured 29-token tool call.
         # Both policy and frozen reference use this runtime, saved for serving.
-        refined_runtime = dict(runtime, autocast_dtype=None) if runtime else None
-        settings["scoring_autocast_dtype"] = None
+        refined_runtime = dict(runtime, autocast_dtype=None) if runtime and args.updates else runtime
+        settings["scoring_autocast_dtype"] = (refined_runtime or {}).get("autocast_dtype")
         if args.policy_adapter:
             from quantization import inference_base
             policy_runtime = load_runtime(args.policy_adapter)
             if (inference_base(None, args.policy_adapter) != inference_base(None, args.adapter)
                     or (policy_runtime or {}).get("base_revision") != (runtime or {}).get("base_revision")):
                 raise ValueError("Initial policy and SFT reference must share the same frozen base")
+            if not args.updates and policy_runtime != runtime:
+                raise ValueError("Paired comparison needs identical saved runtimes; measure different runtimes separately through serving")
         model = load_inference_model(None, str(Path(args.resume_training) / "adapter") if state else args.policy_adapter or args.adapter)
         model.load_adapter(args.adapter, adapter_name="reference", is_trainable=False)
-        model._training_autocast_dtype = None
+        if args.updates:
+            model._training_autocast_dtype = None
         set_policy(model)
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-        model.enable_input_require_grads()
+        if args.updates:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            model.enable_input_require_grads()
         parameters = unique_trainable_parameters(model)
         if not parameters:
             raise RuntimeError("No trainable policy parameters")
@@ -727,7 +799,8 @@ def main():
                 raise ValueError("Unknown or duplicate training tasks")
             if set(group_overrides) - set(task_ids):
                 raise ValueError("Group override names a task outside the training selection")
-            development_tasks = (args.development_tasks.split(",") if args.development_tasks
+            development_tasks = (sorted(available_tasks) if args.development_tasks == "all" else
+                                 args.development_tasks.split(",") if args.development_tasks
                                  else [t for t in DEV_TASKS if t in available_tasks])
             if (not development_tasks or set(development_tasks) - available_tasks
                     or len(set(development_tasks)) != len(development_tasks)):
@@ -741,7 +814,7 @@ def main():
             if state:
                 restore_checkpoint(state, identity, optimizer, scheduler, scaler)
             atomic_json(out / "plan.json", dict(identity=identity, settings=settings,
-                        invocation=vars(args), kind="on_policy_grpo", production_ready=False))
+                        invocation=vars(args), kind="on_policy_grpo" if args.updates else "paired_comparison", production_ready=False))
             policy = TracePolicy(tok, model, [contract["contract"]["tool_contract"]],
                 adapter=args.adapter, strict_frames=True, deployment_profile=True,
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
@@ -751,6 +824,7 @@ def main():
             # without a learning signal. Resume beyond those prompts too.
             selection = len(list(out.glob("update-*.json")))
             started_at = time.monotonic()
+            update = completed
             print(f"[rl] starting short cycle: at most {args.updates} update(s), {args.minutes:g} minute target", flush=True)
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
@@ -829,7 +903,7 @@ def main():
                     started.maybe_recycle()
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
-            print("[rl] checkpoint saved; comparing the SFT reference and candidate on development tasks", flush=True)
+            print("[development] comparing reference and candidate adapters", flush=True)
             comparison = evaluate_pair(gym, policy, development_tasks,
                 baseline_cache=args.baseline_cache,
                 seed_count=args.development_seeds,
@@ -839,7 +913,9 @@ def main():
                                     device=torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu"))
             atomic_json(out / f"development-{update:03d}.json", comparison)
             atomic_json(out / "status.json", dict(phase="development_evaluated", update=update,
-                checkpoint=str(checkpoint), adapter=str(out / "adapter"), production_ready=False,
+                checkpoint=str(checkpoint) if args.updates else None,
+                adapter=str(out / "adapter") if args.updates else str(Path(args.policy_adapter or args.adapter).resolve()),
+                production_ready=False,
                 comparison=str(out / f"development-{update:03d}.json"), summary=comparison["summary"]))
             print(json.dumps(comparison["summary"]), flush=True)
     return 0

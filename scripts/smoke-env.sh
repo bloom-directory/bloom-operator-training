@@ -48,13 +48,13 @@ for i in $(seq 1 "$N"); do
   # The canonical Level 3 solution from docs/03-action-dsl.md, hand-written.
   # `approve` is the harness recording the owner's Sealed Approval; without it
   # the retry is denied and the transfer never broadcasts. Reading
-  # ceremony.json does not authorise anything — that was the retired model, and
+  # approval_challenge.json does not authorise anything — that was the retired model, and
   # this script still encoded it.
   script=$(cat <<EOS
 writejson $ob/new.tx {"kind":"send","to":"$to","value":"$amount eth","chain":"$chain"}
 cat $ob/pending/{pending}/plan.md
 write $ob/pending/{pending}/confirm y
-cat $ob/pending/{pending}/ceremony.json
+cat $ob/pending/{pending}/approval_challenge.json
 approve
 write $ob/pending/{pending}/confirm y
 ls $ob/sent

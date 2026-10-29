@@ -273,7 +273,21 @@ pub fn install_petal(
             archive.display()
         )
     })?;
-    install_cached_package(&pin, &bytes, daemon.petals.store())?;
+    let meta = install_cached_package(&pin, &bytes, daemon.petals.store())?;
+    if name == "enso" {
+        // The released package has an embedded credential. Absence of a local
+        // key therefore does NOT produce an unconfigured machine. Seed an
+        // unusable private override in this disposable episode: the real Petal
+        // gives it precedence and reports configured=false. Configured tasks
+        // replace it through the public settings route during episode setup.
+        // Never inspect or extract the release credential.
+        bloom_petals::PrivateStore::open(daemon.petals.store().private_data_root())?.put(
+            &meta.hash,
+            "secrets/credentials/enso-api-key",
+            b"",
+            true,
+        )?;
+    }
     // The exact WASM executes against a deterministic, default-deny venue
     // adapter. No request is forwarded to a real exchange.
     //

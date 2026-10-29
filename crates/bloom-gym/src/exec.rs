@@ -539,7 +539,7 @@ pub async fn execute(
             }
         };
 
-        // A read of ceremony.json proves the model *saw* the challenge, and
+        // A read of approval_challenge.json proves the model *saw* the challenge, and
         // nothing more. It must not authorise anything on its own: approval is
         // a separate harness-recorded human event (`Command::Approve`), never a
         // side effect of reading. The scorer reads the results directly to

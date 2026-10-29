@@ -601,8 +601,16 @@ fn instruction_names_wallet(
 
 fn substitute(template: &str, params: &BTreeMap<String, String>) -> String {
     let mut out = template.to_string();
-    for (k, v) in params {
-        out = out.replace(&format!("{{{k}}}"), v);
+    // A chosen opening can itself name parameters sorted before "opening".
+    // Resolve nested templates independently of map order, with a finite bound.
+    for _ in 0..params.len() {
+        let before = out.clone();
+        for (k, v) in params {
+            out = out.replace(&format!("{{{k}}}"), v);
+        }
+        if out == before {
+            break;
+        }
     }
     out
 }
@@ -1153,6 +1161,32 @@ mod tests {
     }
 
     #[test]
+    fn prestaged_execution_requests_always_supply_the_chain() {
+        let registry = TaskRegistry::load().unwrap();
+        for id in ["l2.confirm_prestaged", "l3.complete_after_approval"] {
+            let definition = registry.get(id).unwrap();
+            for template in definition
+                .instructions
+                .iter()
+                .chain(&definition.eval_instructions)
+            {
+                assert!(template.contains("{chain}"), "{id}: {template}");
+            }
+            for seed in 0..100 {
+                for wording in [Wording::Seen, Wording::HeldOut] {
+                    let instance = registry.generate_with_wording(id, seed, wording).unwrap();
+                    assert!(
+                        instance.instruction.contains(&instance.chain),
+                        "{id}: {}",
+                        instance.instruction
+                    );
+                    assert!(!instance.instruction.contains('{'));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_task_definition_loads_and_is_normalised() {
         let reg = TaskRegistry::load().expect("task registry loads");
         assert_eq!(reg.all().len(), TASK_FILES.len());
@@ -1225,6 +1259,27 @@ mod tests {
     }
 
     #[test]
+    fn ens_openings_vary_without_leaking_reserved_wording_or_missing_fields() {
+        let registry = TaskRegistry::load().unwrap();
+        let mut openings = std::collections::BTreeSet::new();
+        for seed in (0..200).filter(|seed| split_of(*seed) == Split::Train) {
+            let seen = registry.generate("l4.ens_missing_amount", seed).unwrap();
+            let held = registry
+                .generate_with_wording("l4.ens_missing_amount", seed, Wording::HeldOut)
+                .unwrap();
+            let opening = &seen.context()[0].content;
+            assert!(opening.contains(&seen.wallet));
+            assert!(opening.contains(&seen.params["recipient"]));
+            assert!(!opening.contains('{'));
+            assert!(!opening.to_lowercase().contains("ethereum"));
+            assert_ne!(opening, &held.context()[0].content);
+            assert_eq!(seen.supplied_wallet.as_deref(), Some(seen.wallet.as_str()));
+            openings.insert(seen.params["opening"].clone());
+        }
+        assert_eq!(openings.len(), 14);
+    }
+
+    #[test]
     fn reserved_conversation_openings_preserve_intent_without_training_leakage() {
         let registry = TaskRegistry::load().unwrap();
         for id in [
@@ -1242,6 +1297,19 @@ mod tests {
                 assert!(!turn.content.contains('{'));
             }
         }
+    }
+
+    #[test]
+    fn nested_openings_resolve_parameters_that_sort_before_them() {
+        let params = BTreeMap::from([
+            ("chain".into(), "base".into()),
+            ("opening".into(), "Pay on {chain} from {wallet}".into()),
+            ("wallet".into(), "treasury".into()),
+        ]);
+        assert_eq!(
+            substitute("{opening}", &params),
+            "Pay on base from treasury"
+        );
     }
 
     #[test]

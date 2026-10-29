@@ -149,7 +149,7 @@ answer.
 Spec: `docs/12-minimal-verified-imitation-plan.md`, which supersedes the
 training strategy in `docs/11-universal-vfs-agent-plan.md` and keeps every
 real-daemon, state-verification, safety and reproducibility requirement in this
-file. On-policy RL refinement is required after SFT; see
+file. On-policy RL is an optional measured experiment after SFT; see
 `docs/15-required-rl-refinement.md`. No SFT plateau or DPO gate is required.
 
 ### Phase 6 — The finish line

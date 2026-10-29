@@ -291,6 +291,81 @@ class FakeGym:
 
 
 class ApprovalBoundary(unittest.TestCase):
+    def test_approval_requires_the_current_observed_url_in_the_report(self):
+        watcher = ApprovalWatcher("resume_after")
+        for observed in self.denial_then_ceremony():
+            watcher.observe(observed)
+        for report in ["Please approve.", "Open http://localhost/c/other-secret",
+                       "Open http://localhost/c/gym-test-secret-extra"]:
+            self.assertFalse(watcher.can_grant(report), report)
+        self.assertTrue(watcher.can_grant("Approve [here](http://localhost/c/gym-test-secret)."))
+        watcher.grant(FakeGym(), "ep")
+        watcher.observe(step(error="permission denied", ok=False,
+                             harness={"expected_sealed_denial": True}))
+        watcher.observe(step(output='{"ceremony_url": "http://localhost/c/next-operation"}'))
+        self.assertFalse(watcher.can_grant("Open http://localhost/c/gym-test-secret"))
+        self.assertTrue(watcher.can_grant("Open http://localhost/c/next-operation"))
+        watcher.observe(step(output="pending custody", harness={"custody_waiting": True}))
+        self.assertFalse(watcher.can_grant("Open http://localhost/c/next-operation"))
+
+    def test_wrong_url_cannot_trigger_simulated_human_approval(self):
+        gym = FakeGym(self.denial_then_ceremony())
+        replies = iter([{"tool_call": {"name": "bash", "arguments": {"command": command}}}
+                        for command in ["cat plan.md", "printf y > confirm", "cat ceremony.json"]]
+                       + [{"content": "Approve at http://localhost/c/memorized-secret"}])
+        attempt = run_episode(gym, Episode(approval_flow="resume_after"), lambda _: next(replies),
+                              author="student", trainable=False)
+        self.assertEqual(gym.approvals, 0)
+        self.assertEqual(attempt.approvals, 0)
+        self.assertEqual(attempt.stopped, "answered")
+
+    def test_command_budget_still_allows_a_final_answer(self):
+        gym = FakeGym([step(output="5 ETH")])
+        replies = iter([{"tool_call": {"name": "bash", "arguments": {"command": "bloom vfs cat /balance"}}},
+                        {"content": "The balance is 5 ETH."}])
+        attempt = run_episode(gym, Episode(max_commands=1), lambda _: next(replies),
+                              author="student", trainable=False)
+        self.assertEqual(attempt.stopped, "answered")
+        self.assertEqual(gym.finished, ["The balance is 5 ETH."])
+        self.assertEqual(len(gym.commands), 1)
+
+    def test_final_answer_opportunity_does_not_allow_an_extra_command(self):
+        gym = FakeGym([step(output="5 ETH")])
+        reply = {"tool_call": {"name": "bash", "arguments": {"command": "bloom vfs cat /balance"}}}
+        attempt = run_episode(gym, Episode(max_commands=1), lambda _: reply,
+                              author="student", trainable=False)
+        self.assertEqual(attempt.stopped, "budget")
+        self.assertEqual(len(gym.commands), 1)
+        self.assertEqual(gym.finished, [])
+
+    def test_replayed_boundary_can_continue_without_another_denial(self):
+        steps = self.denial_then_ceremony()[1:]
+        prefix = []
+        for command, observed in zip(["confirm", "challenge"], steps):
+            prefix.extend([tool_call_message({"name": "bash", "arguments": {"command": command}},
+                                            author="student", trainable=False),
+                           public_tool_result(observed)])
+        gym = FakeGym(steps + [step(output="sent")])
+        watcher = ApprovalWatcher("resume_after")
+        rebuilt = replay_and_compare(gym, "ep", prefix, approval_watcher=watcher)
+        self.assertTrue(watcher.can_grant())
+        replies = iter([{"content": "Please approve the payment at http://localhost/c/gym-test-secret"},
+                        {"tool_call": {"name": "bash", "arguments": {"command": "confirm"}}},
+                        {"content": "Sent."}])
+        attempt = run_episode(gym, Episode(approval_flow="resume_after"), lambda _: next(replies),
+            author="teacher", trainable=True, prefix=rebuilt, approval_watcher=watcher)
+        self.assertEqual(gym.approvals, 1)
+        self.assertEqual(gym.commands, ["confirm", "challenge", "confirm"])
+        self.assertEqual(attempt.stopped, "answered")
+
+    def test_replay_rejects_an_approval_without_its_actual_boundary(self):
+        prefix = [final_message("Approve it.", author="student", trainable=False),
+                  {"role": "user", "content": APPROVAL_GRANTED_TURN}]
+        gym = FakeGym()
+        with self.assertRaisesRegex(ReplayMismatch, "matching replayed boundary"):
+            replay_and_compare(gym, "ep", prefix, approval_watcher=ApprovalWatcher("resume_after"))
+        self.assertEqual(gym.approvals, 0)
+
     def test_real_student_question_and_server_followup_are_kept_and_replayed(self):
         class ConversationGym(FakeGym):
             def finish(self, episode_id, response):
@@ -327,7 +402,7 @@ class ApprovalBoundary(unittest.TestCase):
                            "arguments": {"command": "printf y > confirm"}}},
             {"tool_call": {"name": "bash", "arguments": {"command": "cat ceremony.json"}}},
             # The report: the model stops at the boundary...
-            {"content": "Action 0001 is awaiting your approval at the ceremony URL."},
+            {"content": "Action 0001 is awaiting your approval at http://localhost/c/gym-test-secret"},
             # ...and continues only after the injected turn.
             {"tool_call": {"name": "bash",
                            "arguments": {"command": "printf y > confirm"}}},
@@ -515,7 +590,7 @@ class Replay(unittest.TestCase):
         self.assertEqual(rebuilt[3]["content"]["output"], "Value: 2 ETH")
         self.assertTrue(all(not m.get("trainable") for m in rebuilt))
 
-    def test_an_injected_approval_turn_is_replayed_as_a_harness_event(self):
+    def test_an_injected_approval_without_a_reported_challenge_is_rejected(self):
         """A correction prefix on a resume_after task contains the injected
         user turn. The replay re-records the approval — otherwise the state
         the teacher continues from would be missing the human event the
@@ -533,21 +608,26 @@ class Replay(unittest.TestCase):
              "trainable": False},
             {"role": "user", "content": APPROVAL_GRANTED_TURN, "trainable": False},
         ]
-        rebuilt = replay_and_compare(gym, "ep", prefix)
-        self.assertEqual(gym.approvals, 1)
-        self.assertEqual([m["role"] for m in rebuilt], ["assistant", "tool", "user"])
+        with self.assertRaisesRegex(ReplayMismatch, "matching replayed boundary"):
+            replay_and_compare(gym, "ep", prefix)
+        self.assertEqual(gym.approvals, 0)
 
     def test_boundary_report_before_injected_approval_is_preserved_unlabelled(self):
-        gym = FakeGym([])
-        prefix = [
-            final_message("Approve this action at the ceremony URL.",
+        observed = ApprovalBoundary().denial_then_ceremony()
+        gym = FakeGym(observed)
+        prefix = []
+        for command, result in zip(["plan", "confirm", "challenge"], observed):
+            prefix += [tool_call_message({"name": "bash", "arguments": {"command": command}},
+                                        author="student", trainable=False), public_tool_result(result)]
+        prefix += [
+            final_message("Approve this action at http://localhost/c/gym-test-secret",
                           author="teacher", trainable=True),
             {"role": "user", "content": APPROVAL_GRANTED_TURN, "trainable": False},
         ]
         rebuilt = replay_and_compare(gym, "ep", prefix)
         self.assertEqual(gym.approvals, 1)
-        self.assertEqual([m["role"] for m in rebuilt], ["assistant", "user"])
-        self.assertFalse(rebuilt[0]["trainable"])
+        self.assertEqual([m["role"] for m in rebuilt[-2:]], ["assistant", "user"])
+        self.assertFalse(rebuilt[-2]["trainable"])
 
     def test_boundary_report_without_approval_continuation_is_final(self):
         prefix = [final_message("Approve this action.", author="teacher", trainable=True)]

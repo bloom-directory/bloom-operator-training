@@ -86,6 +86,7 @@ def opencode_config(
     explicitly allow the tool; edits and web access stay disabled.
     """
     from agent_loop import system_prompt
+    from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
     # The same system turn training builds. It carries no machine-specific
     # path: `bloom vfs` roots every path at the machine, so the agent config a
@@ -113,7 +114,9 @@ def opencode_config(
                 # agent's own model and takes a different path.
                 "options": {"baseURL": model_url, "apiKey": "not-needed"},
                 "models": {
-                    model_name: {"name": "Bloom trained student"},
+                    model_name: {"name": "Bloom trained student",
+                                 "limit": {"context": CONTEXT_TOKEN_BUDGET,
+                                           "output": REPLY_TOKEN_BUDGET}},
                 },
             }
         },

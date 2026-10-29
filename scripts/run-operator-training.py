@@ -24,7 +24,7 @@ RL_TURN_BUDGET = 48
 
 
 def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
-    """RL on the adapter just trained, measured on the launcher's reserved seeds.
+    """RL or a comparison, measured on the launcher's reserved seeds.
 
     The turn budget stays 48 so longer tasks keep their own command limits and
     the loss scale matches the recorded full-curriculum runs. Development uses
@@ -37,8 +37,7 @@ def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prom
                "--baseline-cache", str(Path(out).parent / "baseline.json")]
     if prompt_plan:
         command.extend(["--prompt-plan", prompt_plan])
-    if development_tasks:
-        command.extend(["--development-tasks", development_tasks])
+    command.extend(["--development-tasks", development_tasks or "all"])
     return command
 
 
@@ -50,11 +49,11 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
     p.add_argument("--epochs", type=int, default=1)
-    p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and required RL")
+    p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and optional RL")
     p.add_argument("--rl-minutes", type=float,
                    help="explicit RL target after SFT; overrides the remaining shared time budget")
-    p.add_argument("--rl-updates", type=int, default=10000,
-                   help="maximum RL updates; stops at this limit or its soft time target")
+    p.add_argument("--rl-updates", type=int, default=0,
+                   help="maximum RL updates; default 0 measures SFT against its parent before choosing further training")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
                    help="explicit balanced family cap; default uses every trajectory once")
@@ -71,10 +70,10 @@ def main():
     p.add_argument("--max-len-cap", type=int, default=8192,
                    help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
-    if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 1
+    if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 0
             or (args.rl_minutes is not None and
                 (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
-        p.error("time budgets must be positive and finite; RL updates must be positive")
+        p.error("time budgets must be positive and finite; RL updates must be nonnegative")
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
                       GYM_BLOOM_BIN=str(Path(args.bloom_bin).resolve()))
@@ -183,16 +182,19 @@ def main():
                         "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
                     status("evaluated", adapter=adapter, production_ready=False)
                 else:
-                    # Leave time for the paired comparison. Never omit RL just
-                    # because SFT ran longer than estimated; the target is soft.
+                    # Measure SFT on its own unless RL was explicitly selected.
+                    # Positive update counts retain the soft stopping target.
                     remaining = (args.rl_minutes if args.rl_minutes is not None else
                                  max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15))
                     rl = reinforcement_command(
-                        adapter, out / "reinforcement", remaining, args.rl_updates,
+                        adapter if args.rl_updates else args.adapter,
+                        out / "reinforcement", remaining, args.rl_updates,
                         args.validation_seeds, args.prompt_plan, args.development_tasks)
+                    if not args.rl_updates:
+                        rl.extend(["--policy-adapter", adapter])
                     stage("reinforcement", rl)
                     refined = json.loads((out / "reinforcement/status.json").read_text())
-                    status("refined", adapter=str(out / "reinforcement/adapter"),
+                    status("refined" if args.rl_updates else "sft_evaluated", adapter=refined["adapter"],
                         comparison=refined["comparison"], summary=refined["summary"],
                         elapsed_seconds=time.monotonic() - training_started, production_ready=False,
                         next_action="launch scripts/bloom-opencode.sh on this adapter against the real triad")

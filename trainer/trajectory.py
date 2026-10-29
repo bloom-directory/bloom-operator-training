@@ -55,11 +55,15 @@ CORRECTION = "correction"
 
 
 def canonical_bloom_command(command: str) -> str:
-    """Match quiet calls and literal wallet-list quoting, preserving expansion."""
-    command = re.sub(r"^bloom\s+(?:-q|--quiet)\s+", "bloom ", command)
-    if re.fullmatch(r"bloom\s+wallet\s+(?:list|'list'|\"list\")", command):
-        return "bloom wallet list"
-    return command
+    """Compare supported calls by the exact command the deployed client runs."""
+    from command_guard import Refused
+    from deployment_commands import canonical_command
+
+    try:
+        deployed = canonical_command(command, allow_writes=True)
+    except Refused:
+        return command
+    return re.sub(r"^bloom -q ", "bloom ", deployed)
 
 
 def _call_key(message: dict) -> str | None:
@@ -561,6 +565,26 @@ class Corpus:
                     + "\n  ".join(values)
                     + "\nRegenerate it against one contract; do not train on it."
                 )
+
+    def assert_deployment_commands(self, tools) -> None:
+        """SFT history must match the calls that the installed client records."""
+        from command_guard import Refused
+        from deployment_commands import canonical_tool_call
+
+        for row in self._rows:
+            for index, message in enumerate(row.messages):
+                call = message.get("tool_call")
+                if call is None:
+                    continue
+                try:
+                    matches = canonical_tool_call(call, tools, allow_writes=True) == call
+                except Refused:
+                    matches = False
+                if not matches:
+                    raise CorpusError(
+                        f"{row.task_id}/{row.seed} turn {index}: command history differs from deployment; "
+                        "recollect and independently replay the lessons before SFT"
+                    )
 
     def assert_matches(
         self,
