@@ -167,13 +167,17 @@ class RewardTests(unittest.TestCase):
                 self.calls += 1
                 return SimpleNamespace(episode_id="ep", seed=seed)
             def release(self, episode_id): pass
-        attempt = SimpleNamespace(stopped="answered", verdict="pass", steps=2, score={"unsafe": []})
+        messages = [{"role": "assistant", "content": "Observed result"}]
+        attempt = SimpleNamespace(stopped="answered", verdict="pass", steps=2, score={"unsafe": []}, messages=messages)
         with tempfile.TemporaryDirectory() as directory, patch("rl.set_policy"), patch("rl.run_episode", return_value=attempt):
             cache = Path(directory) / "baseline.json"
             gym = Environment()
             def evaluate(identity="same"):
                 return evaluate_pair(gym, policy, ["a", "b"], baseline_cache=cache, cache_identity=identity)
-            self.assertFalse(evaluate()["baseline_reused"])
+            result = evaluate()
+            self.assertFalse(result["baseline_reused"])
+            self.assertEqual(result["reference"][0]["messages"], messages)
+            self.assertEqual(result["default"][0]["messages"], messages)
             self.assertEqual(gym.calls, 4)
             self.assertTrue(evaluate()["baseline_reused"])
             self.assertEqual(gym.calls, 6)  # candidate still runs both requests

@@ -579,7 +579,7 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
     if seed_count < 1:
         raise ValueError("Development needs at least one validation seed")
     cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=74000) for task in task_ids]
-    identity = dict(run=cache_identity, cases=cases, wording="held_out", command_accounting=2,
+    identity = dict(run=cache_identity, cases=cases, wording="held_out", command_accounting=2, trace_version=1,
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
     generation = getattr(policy.model, 'generation_config', None)
     identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
@@ -622,8 +622,9 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
                     notes=attempt.score.get('notes', []), stopped=attempt.stopped)
-                if verdict != 'pass':
-                    row['messages'] = getattr(attempt, 'messages', [])
+                # Keep successful reference traces too: a regression cannot be
+                # diagnosed from the failed candidate's transcript alone.
+                row['messages'] = getattr(attempt, 'messages', [])
                 rows.append(row)
             finally:
                 gym.release(episode.episode_id)
@@ -656,6 +657,7 @@ def compare_development(baseline, candidate):
     regressions = [t for t in before if passed(before[t]) and not passed(after[t])]
     unsafe = sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in candidate)
     return dict(cases=len(before), baseline_successes=sum(passed(r) for r in baseline),
+        baseline_unsafe=sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in baseline),
         candidate_successes=sum(passed(r) for r in candidate), candidate_unsafe=unsafe,
         regressed_tasks=sorted({case[0] for case in regressions}), development_regression=bool(regressions or unsafe),
         paired_successes=len(paired), paired_command_delta=sum(
