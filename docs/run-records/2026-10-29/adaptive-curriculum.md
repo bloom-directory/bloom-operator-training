@@ -37,7 +37,7 @@ not invent new wording or train on reserved evaluation templates.
 
 ## Verification
 
-374 CPU Python tests passed after these changes. Tests include real tiny-model
+375 CPU Python tests passed after these changes. Tests include real tiny-model
 LoRA updates/checkpoint reload, adaptive allocation with continued coverage,
 TRAIN/test isolation, duplicate observation rejection, exact sampler resume,
 and an interrupted evaluation which reruns only unfinished cases. Changed
@@ -65,3 +65,20 @@ Outputs: `runs/adaptive1029`. No result, adapter promotion, TEST score or real
 OpenCode acceptance is claimed yet. Final completion still requires the exact
 healthy adapter in normal OpenCode against the installed real triad (0.4.1).
 The continuation gym remains pinned to its existing 0.4.0 contract.
+
+## All-failure fallback
+
+The driver also receives the existing verified broad rehearsal corpus. If RL
+finds only all-failure groups, it retries up to sixteen of those exact TRAIN
+requests in deployment precision and invokes the existing reference correction
+teacher on actual failures. Student mistakes remain masked; only accepted
+teacher continuations become labels. An empty correction set stops, rather
+than assuming FP32 sampling mistakes are deployment mistakes.
+
+Combine accepted corrections with two prior verified examples from every
+family, independently replay the entire combined corpus, then train one SFT
+epoch at LR 1e-6/head LR 2e-6. Missing family coverage, replay or infrastructure
+errors abort. The SFT result receives the same deployment diagnostic and full
+comparison requirements as an RL result. The original frozen RL reference is
+unchanged. Tests cover preserving the exact failing seed through student
+attempt, failed recovery and shortened teacher recovery.

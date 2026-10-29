@@ -988,8 +988,14 @@ def acceptable_recovery(attempt: Attempt, task_id: str) -> bool:
     )
 
 
-def correction_seeds(task_id, count, offset):
+def correction_seeds(task_id, count, offset, prompt_plan=None):
     """Cover distinct wordings before repeats, without always starting at wording zero."""
+    if prompt_plan is not None:
+        from gym import TRAIN, split_of
+        seeds = prompt_plan.get(task_id, [])
+        if (len(seeds) != len(set(seeds)) or any(type(s) is not int or s < 0 or split_of(s) != TRAIN for s in seeds)):
+            raise ValueError('Correction requests must be unique TRAIN seeds')
+        return list(seeds)
     pool = len(training_wordings(task_id))
     candidates = wording_balanced_seeds(task_id, (count + pool - 1) // pool, offset=offset, depth=1)
     order = list(range(pool))
@@ -1019,6 +1025,7 @@ def correct(
     seed_offset: int = 0,
     concurrency: int = 1,
     pairs_path=None,
+    prompt_plan=None,
     log=print,
 ) -> dict:
     """Run the student, then have the teacher finish what it got wrong.
@@ -1046,7 +1053,7 @@ def correct(
             "unreplayable": 0,
             "shortened_cuts": 0,
         }
-        seeds = correction_seeds(task_id, per_family, seed_offset)
+        seeds = correction_seeds(task_id, per_family, seed_offset, prompt_plan)
         for seed in seeds:
             # --- 1. what does the student actually do?
             try:
@@ -1346,6 +1353,7 @@ def main() -> int:
     ap.add_argument("mode", choices=["demonstrate", "correct", "verify"])
     ap.add_argument("--out", default="runs/imitation/corpus.jsonl")
     ap.add_argument("--per-family", type=int, default=5)
+    ap.add_argument("--prompt-plan", help="Exact TRAIN/seen requests for correction, e.g. RL all-failure groups")
     ap.add_argument("--per-wording", type=int, default=None,
                     help="demonstrate: collect this many per training wording of "
                          "each family instead of --per-family from sequential seeds")
@@ -1388,6 +1396,8 @@ def main() -> int:
                     help="refuse to collect unless the worktree is a clean commit; "
                          "the release gates check provenance regardless")
     args = ap.parse_args()
+    if args.prompt_plan and args.mode != 'correct':
+        ap.error('Exact correction requests require mode correct')
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1409,6 +1419,13 @@ def main() -> int:
             if args.tasks
             else [t["id"] for t in gym.tasks()]
         )
+        prompt_plan = None
+        if args.prompt_plan:
+            from rl import load_prompt_plan
+            prompt_plan = {}
+            for task, seed in load_prompt_plan(args.prompt_plan, set(families)):
+                prompt_plan.setdefault(task, []).append(seed)
+            families = list(prompt_plan)
         # What a row asserts it was certified under; `tool_schema_hash` is the
         # legacy name of the OpenCode tool contract hash.
         stamp = dict(
@@ -1497,6 +1514,7 @@ def main() -> int:
                 seed_offset=args.seed_offset,
                 concurrency=args.concurrency,
                 pairs_path=out.with_suffix(".pairs.jsonl"),
+                prompt_plan=prompt_plan,
                 **common,
             )
             stats["student_temperature"] = args.temperature

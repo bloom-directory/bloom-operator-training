@@ -660,7 +660,7 @@ class CorrectionMiningCoverage(unittest.TestCase):
         recovered = SimpleNamespace(infrastructure_failed=False, messages=[], verdict="pass")
         corpus = Mock()
         corpus.add.return_value = True
-        with patch("collect.collect", side_effect=[(failed, None), UnrecoverablePrefix("different intent"), (recovered, None)]), \
+        with patch("collect.collect", side_effect=[(failed, None), UnrecoverablePrefix("different intent"), (recovered, None)]) as sampled, \
              patch("collect.choose_cuts", return_value=[[call("student prefix")], []]), \
              patch("collect.acceptable_recovery", return_value=True), \
              patch("collect.correction_pair", return_value=None), \
@@ -668,7 +668,8 @@ class CorrectionMiningCoverage(unittest.TestCase):
             stats = correct(None, corpus, ["l3.stage_confirm_transfer"], student_factory=None, make_policy=None,
                 teacher_model="reference", teacher_revision="test", tool_schema_hash="test",
                 verifier_revision="test", student_adapter="student", round_no=1, per_family=1,
-                seed_offset=1370000, log=lambda *_: None)
+                seed_offset=1370000, prompt_plan={'l3.stage_confirm_transfer': [6100001]}, log=lambda *_: None)
+        self.assertEqual([c.args[2] for c in sampled.call_args_list], [6100001] * 3)
         self.assertEqual(stats["accepted"], 1)
         self.assertEqual(stats["errors"], 0)
         self.assertEqual(stats["shortened_cuts"], 1)

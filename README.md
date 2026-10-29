@@ -154,7 +154,12 @@ or unconstrained paraphrases.
 an original `--reference`, an `--initial-result` from a full paired comparison,
 `--bloom-bin` and `--out`, it runs bounded adaptive rounds, compares saved BF16
 deployment copies, and retains improvements only after full-family validation.
-It stops on missing learning signal or two rejected rounds for diagnosis.
+With `--rehearsal-corpus`, all-failure groups are retried at deployment precision
+and the reference teacher corrects actual student failures. Only independently
+replayed corrections enter a conservative SFT epoch, alongside two verified
+examples from every family. `collect.py correct --prompt-plan` preserves the
+exact failing TRAIN requests. Empty correction sets, missing learning signal
+and two rejected rounds stop for diagnosis.
 Training uses `--skip-development` to avoid an extra evaluation at FP32 scoring
 precision; a deployment comparison still follows each learned candidate.
 Nothing is automatically promoted to OpenCode.

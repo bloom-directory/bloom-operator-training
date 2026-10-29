@@ -8,6 +8,15 @@ from sft import memory_check_batches, _count_steps
 
 
 class CorrectionSelection(unittest.TestCase):
+    def test_explicit_failures_are_corrected_without_replacing_their_instances(self):
+        task = 'l1.checksum_address'
+        plan = {task: [6100013, 6100025]}
+        self.assertEqual(correction_seeds(task, 99, 0, plan), plan[task])
+        self.assertEqual(correction_seeds('l0.read_balance', 99, 0, plan), [])
+        for seeds in ([74018], [1240019], [6100013, 6100013], [-1]):
+            with self.assertRaises(ValueError):
+                correction_seeds(task, 1, 0, {task: seeds})
+
     def test_small_probes_reach_later_wordings_and_stay_reproducible(self):
         task = 'l1.checksum_address'
         pool = len(training_wordings(task))

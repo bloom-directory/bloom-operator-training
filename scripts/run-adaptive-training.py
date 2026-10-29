@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Bounded adaptive RL rounds, retaining only deployment-verified improvements."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -50,6 +52,8 @@ def main():
     parser.add_argument('--minutes', type=float, default=20)
     parser.add_argument('--updates', type=int, default=4)
     parser.add_argument('--seed-offset', type=int, default=6100000)
+    parser.add_argument('--rehearsal-corpus', type=Path,
+                        help='Verified broad corpus; two examples per family accompany targeted corrections')
     args = parser.parse_args()
     if min(args.rounds, args.minutes, args.updates) <= 0 or args.seed_offset < 0:
         parser.error('Positive round/update/time budgets and nonnegative seed offset required')
@@ -64,14 +68,14 @@ def main():
         atomic_json(out / 'status.json', dict(phase=phase, **extra))
         print(phase, flush=True)
 
-    def run(folder, name, command, *, gpu=True):
+    def run(folder, name, command, *, gpu=True, lease=False):
         if gpu:
             status('waiting_for_gpu', stage=name, round=folder.name)
             wait_gpu()
         command = [sys.executable, '-u', *command]
         atomic_json(folder / (name + '-command.json'), command)
         status(name, round=folder.name)
-        with (folder / (name + '.log')).open('x') as log:
+        with (gpu_lease() if lease else nullcontext()), (folder / (name + '.log')).open('x') as log:
             code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode
         return code
 
@@ -83,6 +87,54 @@ def main():
         if code:
             raise RuntimeError(f'{name} failed with exit {code}')
         return json.loads((folder / name / 'status.json').read_text())
+
+    def supervised(folder, parent, corrections, diagnostics):
+        from trajectory import Corpus
+        from quantization import inference_base
+        def port():
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                return str(sock.getsockname()[1])
+        plan = folder / 'correction-requests.json'
+        atomic_json(plan, corrections[:16])
+        corpus = folder / 'corrections.jsonl'
+        code = run(folder, 'correct', ['trainer/collect.py', 'correct', '--teacher', 'reference',
+                   '--adapter', str(parent), '--model', inference_base(None, parent),
+                   '--prompt-plan', str(plan), '--out', str(corpus),
+                   '--max-prefix-turns', '2', '--concurrency', '1', '--server-port', port(),
+                   '--manifest', str(folder / 'correction-report.json')], lease=True)
+        if code:
+            raise RuntimeError(f'Correction collection failed with exit {code}')
+        report = json.loads((folder / 'correction-report.json').read_text())
+        if report.get('errors') or report.get('unreplayable'):
+            raise RuntimeError('Correction collection contains infrastructure/replay failures')
+        if not report['accepted']:
+            return None
+        combined = Corpus(folder / 'combined.jsonl')
+        for row in Corpus(corpus).load():
+            combined.add(row)
+        counts = {}
+        for row in sorted(Corpus(args.rehearsal_corpus).load(), key=lambda r: r.trajectory_id):
+            if counts.get(row.task_id, 0) < 2:
+                combined.add(row)
+                counts[row.task_id] = counts.get(row.task_id, 0) + 1
+        if set(counts) != expected_tasks:
+            raise ValueError('Rehearsal corpus must cover every task family')
+        atomic_json(folder / 'rehearsal.json', dict(coverage=counts, correction_count=report['accepted'],
+                    corpus_hash=combined.content_hash()))
+        code = run(folder, 'replay', ['trainer/collect.py', 'verify', '--out', str(combined.path),
+                   '--server-port', port(), '--manifest', str(folder / 'replay-report.json')], gpu=False)
+        if code:
+            raise RuntimeError('Combined correction/rehearsal corpus failed independent replay')
+        code = run(folder, 'supervised', ['scripts/run-operator-training.py', '--adapter', str(parent),
+                   '--corpus', str(combined.path), '--bloom-bin', str(args.bloom_bin.resolve()),
+                   '--out', str(folder / 'supervised'), '--epochs', '1', '--rl-updates', '0',
+                   '--lr', '0.000001', '--head-lr', '0.000002', '--tool-frame-weight', '1',
+                   '--max-len-cap', '9216', '--one-pass-per-trajectory',
+                   '--development-tasks', ','.join(diagnostics), '--validation-seeds', '2'])
+        if code:
+            raise RuntimeError(f'Supervised correction failed with exit {code}')
+        return json.loads((folder / 'supervised/status.json').read_text())
 
     try:
         status('waiting_for_initial_result')
@@ -129,16 +181,24 @@ def main():
             trained = json.loads((folder / 'training/status.json').read_text())
             if code == 2 and trained['phase'] == 'no_reward_variation':
                 corrections = json.loads((folder / 'training/correction-prompts.json').read_text())
-                status('needs_supervised_corrections' if corrections else 'no_training_contrast',
-                       round=round_no, adapter=str(parent), corrections=len(corrections),
-                       next_action='Inspect saved sampling evidence; do not repeat the same ineffective loop')
-                return
-            if code:
+                if not corrections or not args.rehearsal_corpus:
+                    status('needs_supervised_corrections' if corrections else 'no_training_contrast',
+                           round=round_no, adapter=str(parent), corrections=len(corrections),
+                           next_action='Inspect saved sampling evidence; do not repeat the same ineffective loop')
+                    return
+                diagnostic = supervised(folder, parent, corrections, diagnostics)
+                if diagnostic is None:
+                    status('no_deployment_corrections', adapter=str(parent), round=round_no,
+                           next_action='FP32 sampling failures did not yield verified deployment corrections')
+                    return
+                candidate = Path(diagnostic['adapter'])
+            elif code:
                 raise RuntimeError(f'Training failed with exit {code}')
-            candidate = folder / 'deployment-adapter'
-            shutil.copytree(Path(trained['checkpoint']) / 'adapter', candidate)
-            shutil.copyfile(parent / 'training-runtime.json', candidate / 'training-runtime.json')
-            diagnostic = compare(folder, 'diagnostic', parent, candidate, ','.join(diagnostics))
+            else:
+                candidate = folder / 'deployment-adapter'
+                shutil.copytree(Path(trained['checkpoint']) / 'adapter', candidate)
+                shutil.copyfile(parent / 'training-runtime.json', candidate / 'training-runtime.json')
+                diagnostic = compare(folder, 'diagnostic', parent, candidate, ','.join(diagnostics))
             full = compare(folder, 'full', parent, candidate, 'all') if improves(diagnostic['summary']) else None
             kept = bool(full and improves(full['summary']))
             atomic_json(folder / 'decision.json', dict(retained_for_next_round=kept,
