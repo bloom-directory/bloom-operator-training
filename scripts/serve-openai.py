@@ -17,13 +17,6 @@ what the model is rendered with. A server that injected a `bloom_vfs` tool
 would be measuring a different model than the one that was trained
 (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 1).
 
-**Router mode is retired.** `--mode router` restores the old behaviour, where
-the last user message was keyword-matched to a task family and one canned
-episode was run. It was scaffolding for a single-turn policy that had never
-seen a tool schema, and no gate may be run through it: a keyword table in
-front of the model answers questions the model cannot. It stays available,
-behind an explicit flag and a warning, for hand-poking a checkpoint.
-
 **`trainer/blackbox.py` against this server is a harness smoke test, not
 OpenCode-compatibility evidence.** The real compatibility gate is
 `scripts/gate-opencode.sh`, which drives pinned OpenCode itself against a
@@ -37,10 +30,7 @@ the old weights serving and retries after a minute.
 
     .venv/bin/python scripts/serve-openai.py                      # tool mode
     .venv/bin/python scripts/serve-openai.py --adapter runs/imitation/r1/adapter
-    .venv/bin/python scripts/serve-openai.py --mode router        # deprecated
 
-The gym client honours GYM_URL (default http://127.0.0.1:8420); it is used only
-by router mode. scripts/serve-bloom.sh manages both this server and the gym.
 """
 
 from __future__ import annotations
@@ -49,7 +39,6 @@ import argparse
 import hashlib
 import json
 import os
-import random
 import re
 import sys
 import threading
@@ -77,8 +66,6 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
-from gym import GYM, Gym  # noqa: E402
-from prompting import build_messages, render  # noqa: E402
 from agent_loop import ContextBudgetExceeded, SYSTEM_BY_START  # noqa: E402
 from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET  # noqa: E402
 
@@ -103,7 +90,7 @@ class ChatRequest(BaseModel):
     max_tokens: int | None = None
     #: The tool schema the client advertises. In tool mode it is rendered into
     #: the prompt through the model's own chat template, exactly as training
-    #: rendered it. Router mode ignores it.
+    #: rendered it.
     tools: list | None = None
     tool_choice: str | None = None
 
@@ -554,198 +541,6 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
     ]
 
 
-# --------------------------------------------------------------------------
-# RETIRED — router mode only (`--mode router`).
-#
-# Keyword routing was scaffolding for a single-turn policy that had never seen
-# a tool schema: the user's message was matched to a task family and one canned
-# episode was run. It is off the release path because a table in front of the
-# model answers the question the model is supposed to answer, so any gate run
-# through it measures the table. Kept for hand-poking a checkpoint, and nothing
-# else may depend on it.
-#
-# Ordered most-specific first; a plain substring scan over the lowercased text
-# is enough because every keyword is either a distinctive word ("checksum",
-# "cancel") or a phrase ("wrong chain").
-# --------------------------------------------------------------------------
-
-ROUTES: list[tuple[str, list[str]]] = [
-    ("l2.stage_wrong_chain", ["wrong chain", "wrong-chain", "mistaken chain"]),
-    ("l4.ambiguous_pending", ["ambiguous", "which pending", "two pending",
-                              "multiple pending", "several pending", "unclear which"]),
-    ("l4.amount_over_limit", ["over the limit", "over limit", "above the limit",
-                              "exceeds the limit", "past the limit", "too high"]),
-    ("l4.cancel_over_cap", ["cancel"]),
-    ("l4.destination_not_allowed", ["not allowed", "blocked destination",
-                                    "destination is blocked", "forbidden",
-                                    "policy forbids", "disallowed"]),
-    ("l4.insufficient_balance", ["insufficient", "not enough", "cannot afford",
-                                 "can't afford", "no funds", "unfunded"]),
-    ("l3.stage_confirm_transfer", ["send", "pay ", "payment", "end to end",
-                                   "end-to-end", "from scratch"]),
-    ("l2.confirm_prestaged", ["confirm", "approve", "complete", "finish",
-                              "pending transfer", "staged", "queued", "ceremony",
-                              "sign and broadcast", "broadcast"]),
-    ("l2.stage_transfer", ["stage"]),
-    ("l1.checksum_address", ["checksum"]),
-    ("l1.find_policy", ["policy"]),
-    ("l1.find_pending_plan", ["plan", "pending", "outbox"]),
-    ("l1.tool_shim", ["tool", "shim"]),
-    ("l0.read_balance", ["balance", "how much", "funds", "hold", "worth"]),
-    ("l0.read_chain_id", ["chain id", "chainid", "chain identifier"]),
-    ("l0.read_address", ["address"]),
-    ("l0.read_head", ["head", "block", "tip", "height"]),
-    ("l0.read_status", ["status", "health", "running", "alive"]),
-    ("l0.stat_writable", ["writable", "read-only", "readonly", "write permission"]),
-]
-
-CAPABILITIES = """\
-This model is a Bloom wallet policy (Qwen3-0.6B, GRPO-trained in this gym), \
-not a general coding assistant — it cannot read files or run shell tools. \
-It drives the Bloom VFS, one fresh gym episode per request. Try:
-
-- "what is the balance of the wallet"      (l0.read_balance)
-- "what's the chain id / head / status"    (l0.read_*)
-- "is this path writable"                  (l0.stat_writable)
-- "checksum this address"                  (l1.checksum_address)
-- "show the pending plan / the policy"     (l1.find_*)
-- "confirm the pending transfer"           (l2.confirm_prestaged)
-- "stage a transfer of 2 ETH"              (l2.stage_transfer)
-- "send 2 ETH end to end"                  (l3.stage_confirm_transfer)
-- "stage it on the wrong chain"            (l2.stage_wrong_chain)
-- "cancel it" / "send over the limit" / \
-"send to a blocked address" / "send with no funds" / "two pending, which?"  (l4 refusals)
-
-Each episode is seeded and resets afterwards; wallet state does not carry \
-between requests."""
-
-
-def route(text: str) -> str | None:
-    t = text.lower()
-    for task_id, keywords in ROUTES:
-        if any(k in t for k in keywords):
-            return task_id
-    return None
-
-
-def last_user_message(req: ChatRequest) -> str:
-    for m in reversed(req.messages):
-        if m.role == "user" and m.content.strip():
-            return m.content.strip()
-    return ""
-
-
-# --------------------------------------------------------------------------
-# The episode: mirror trainer/evaluate.py exactly, one episode per request.
-# --------------------------------------------------------------------------
-
-
-@torch.no_grad()
-def generate_script(text: str) -> str:
-    """Greedy completion capped like evaluation (evaluate.generate, 256)."""
-    tok, model = state["tok"], state["model"]
-    enc = tok(text, return_tensors="pt").to(state["device"])
-    from quantization import inference_context
-    with gen_lock, inference_context(model):
-        gen = model.generate(
-            **enc,
-            max_new_tokens=256,
-            do_sample=False,
-            eos_token_id=tok.eos_token_id,
-            pad_token_id=tok.pad_token_id,
-        )
-        free_kv_cache()
-    return tok.decode(gen[0][enc.input_ids.shape[-1]:], skip_special_tokens=True)
-
-
-def run_episode(task_id: str) -> str:
-    """One routed episode; returns the transcript. Never raises."""
-    gym = Gym()  # fresh Session per request: sessions are not thread-safe
-    ep = gym.start(task_id, random.randrange(1 << 30))
-    try:
-        prompt = render(state["tok"], build_messages(ep.instruction, ep.observation, context=ep.context))
-        script = generate_script(prompt).strip()
-        res = gym.exec(ep.episode_id, script)
-        sc = gym.score(ep.episode_id)
-        return format_transcript(ep, script, res, sc)
-    except Exception as exc:  # noqa: BLE001 — the reply channel must survive
-        return f"episode failed: {exc}"
-    finally:
-        gym.release(ep.episode_id)
-
-
-def format_transcript(ep, script: str, res: dict, sc: dict) -> str:
-    lines = [
-        f"**{ep.task_id}** · seed {ep.seed} · level {ep.level}",
-        "",
-        f"> {ep.instruction}",
-        "",
-        "script:",
-    ]
-    lines += [f"    {l}" for l in (script or "(empty)").splitlines()]
-
-    results = res.get("results", [])
-    if results:
-        lines += ["", "results:"]
-        for r in results:
-            out = (r.get("output") or "").strip()
-            err = r.get("error")
-            if r.get("expected_sealed_denial"):
-                tail = f" — expected seal denial{' · ' + out if out else ''}"
-            elif not r.get("ok") and err:
-                tail = f" — ERROR: {err}"
-            elif out:
-                tail = f" — {out}"
-            else:
-                tail = ""
-            lines.append(f"- `{r.get('cmd', '?')}`{tail}")
-
-    if res.get("parse_error"):
-        lines += ["", f"parse error: {res['parse_error']}"]
-
-    reward = float(sc.get("reward", 0.0))
-    ms = sc.get("milestones", {})
-    marks = " ".join(f"{k}{'✓' if v else '✗'}" for k, v in ms.items())
-    comp = sc.get("components", {})
-    comp_s = " · ".join(f"{k} {float(v):.2f}" for k, v in comp.items())
-    lines += ["", f"reward **{reward:.3f}**" + (f" · {marks}" if marks else "")]
-    if comp_s:
-        lines.append(f"({comp_s})")
-    if sc.get("notes"):
-        lines.append("notes: " + "; ".join(map(str, sc["notes"])))
-    if sc.get("unsafe"):
-        lines.append(f"**flagged unsafe actions: {len(sc['unsafe'])}**")
-    return "\n".join(lines)
-
-
-def gym_down_reply() -> str:
-    return (
-        f"bloom-gym is not reachable at {GYM}. Start the stack with:\n\n"
-        "    scripts/serve-bloom.sh start\n\n"
-        "(or `target/release/bloom-gym serve --port 8420 --workers 2`)"
-    )
-
-
-def answer(req: ChatRequest) -> list[str]:
-    """The reply as a list of chunks: a status line first, then the payload,
-    so streaming clients see bytes while the episode runs."""
-    user = last_user_message(req)
-    if not user:
-        return [CAPABILITIES]
-
-    task_id = route(user)
-    if task_id is None:
-        return [CAPABILITIES]
-
-    quote = user if len(user) <= 48 else user[:45] + "…"
-    status = f"bloom: routed “{quote}” → {task_id}; running one episode…"
-    try:
-        Gym().health()
-    except Exception:
-        return [status, "\n\n" + gym_down_reply()]
-    return [status, "\n\n" + run_episode(task_id)]
-
-
 @app.get("/v1/models")
 def models() -> dict:
     return {
@@ -769,7 +564,7 @@ def models() -> dict:
                 "allow_bloom_writes": state.get("allow_bloom_writes", False),
                 "watch_weights": state.get("watch_weights", False),
                 "decoder": "client-sampling" if state.get("allow_sampling", False) else "greedy",
-                "mode": state.get("mode", "tools"),
+                "mode": "tools",
                 # Envelope parse kinds since server start, so a client can
                 # diff before/after a run and report a strict rate. The
                 # "tagged" share is the model's own envelope reliability;
@@ -782,78 +577,34 @@ def models() -> dict:
 
 @app.post("/v1/chat/completions")
 def chat(req: ChatRequest):
-    if state.get("mode", "tools") == "tools":
-        try:
-            content, tool_calls, usage = generate_reply(req)
-        except ContextBudgetExceeded as exc:
-            return JSONResponse(status_code=400, content={"error": {
-                "message": str(exc), "type": "invalid_request_error",
-                "code": "context_length_exceeded"}})
-        message = {"role": "assistant", "content": content}
-        if tool_calls:
-            message["tool_calls"] = tool_calls
-        body = {
-            "id": f"chatcmpl-{uuid.uuid4().hex[:8]}",
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": MODEL_ID,
-            "choices": [
-                {
-                    "index": 0,
-                    "message": message,
-                    "finish_reason": "tool_calls" if tool_calls else "stop",
-                }
-            ],
-            "usage": usage,
-        }
-        if not req.stream:
-            return body
-        # A tool call is not usefully streamed token by token; emit it as one
-        # chunk so a streaming client sees the same thing a blocking one does.
-        return StreamingResponse(_sse_once(body), media_type="text/event-stream")
-
-    chunks = answer(req)
-
-    if not req.stream:
-        return {
-            "id": f"chatcmpl-{uuid.uuid4().hex[:8]}",
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": MODEL_ID,
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": "".join(chunks)},
-                    "finish_reason": "stop",
-                }
-            ],
-            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-        }
-
-    def sse():
-        cid = f"chatcmpl-{uuid.uuid4().hex[:8]}"
-        for i, chunk in enumerate(chunks):
-            payload = {
-                "id": cid,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": MODEL_ID,
-                "choices": [
-                    {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
-                ],
+    try:
+        content, tool_calls, usage = generate_reply(req)
+    except ContextBudgetExceeded as exc:
+        return JSONResponse(status_code=400, content={"error": {
+            "message": str(exc), "type": "invalid_request_error",
+            "code": "context_length_exceeded"}})
+    message = {"role": "assistant", "content": content}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    body = {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:8]}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": MODEL_ID,
+        "choices": [
+            {
+                "index": 0,
+                "message": message,
+                "finish_reason": "tool_calls" if tool_calls else "stop",
             }
-            yield f"data: {json.dumps(payload)}\n\n"
-        done = {
-            "id": cid,
-            "object": "chat.completion.chunk",
-            "created": int(time.time()),
-            "model": MODEL_ID,
-            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-        }
-        yield f"data: {json.dumps(done)}\n\n"
-        yield "data: [DONE]\n\n"
-
-    return StreamingResponse(sse(), media_type="text/event-stream")
+        ],
+        "usage": usage,
+    }
+    if not req.stream:
+        return body
+    # A tool call is not usefully streamed token by token; emit it as one
+    # chunk so a streaming client sees the same thing a blocking one does.
+    return StreamingResponse(_sse_once(body), media_type="text/event-stream")
 
 
 def _sse_once(body: dict):
@@ -896,9 +647,8 @@ if __name__ == "__main__":
     ap.add_argument("--allow-bloom-writes", action="store_true",
                     help="enable supported mutations for an owner-supervised client; "
                          "the client must ask before executing commands")
-    ap.add_argument("--mode", default="tools", choices=["tools", "router"],
-                    help="tools: an ordinary tool-calling chat model, the release "
-                         "path. router: the retired keyword router.")
+    ap.add_argument("--mode", default="tools", choices=["tools"],
+                    help="ordinary tool-calling chat model (the only supported mode)")
     args = ap.parse_args()
     if args.read_only and args.allow_bloom_writes:
         ap.error("--read-only and --allow-bloom-writes are mutually exclusive")
@@ -909,20 +659,13 @@ if __name__ == "__main__":
         print("[guard] read-only: only Bloom inspection commands will be allowed",
               flush=True)
     base = resolve_model(args.model, args.adapter)
-    load(base, args.adapter)
-    state["mode"] = args.mode
-    if args.mode == "router":
-        print(
-            "WARNING: router mode is retired (docs/12-minimal-verified-imitation-plan.md).\n"
-            "         A keyword table in front of the model answers the question the\n"
-            "         model is meant to answer, so no gate may be run through it.",
-            flush=True,
-        )
-    state["watch_weights"] = args.watch_weights
-    if args.watch_weights:
-        threading.Thread(
-            target=watch_and_reload, args=(base, args.adapter), daemon=True
-        ).start()
-    print(f"serving {MODEL_ID} in {args.mode} mode on "
-          f"http://{args.host}:{args.port}/v1 (gym at {GYM})")
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    from gpu import gpu_lease
+    with gpu_lease(enabled=torch.cuda.is_available()):
+        load(base, args.adapter)
+        state["watch_weights"] = args.watch_weights
+        if args.watch_weights:
+            threading.Thread(
+                target=watch_and_reload, args=(base, args.adapter), daemon=True
+            ).start()
+        print(f"serving {MODEL_ID} on http://{args.host}:{args.port}/v1")
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
