@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD = Path('/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions')
@@ -20,6 +21,20 @@ def status(phase, **extra):
     print(phase, flush=True)
 
 try:
+    sys.path.insert(0, str(ROOT / 'trainer'))
+    from gpu import gpu_lease
+    status('waiting_for_gpu')
+    while True:
+        try:
+            with gpu_lease():
+                pass
+            break
+        except BlockingIOError:
+            time.sleep(30)
+        except RuntimeError as exc:
+            if 'GPU is busy or unavailable' not in str(exc):
+                raise
+            time.sleep(30)
     comparison = OUT / 'deployment-check'
     if not (comparison / 'status.json').exists():
         status('deployment_comparison')
