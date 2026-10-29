@@ -27,6 +27,12 @@ def improves(summary):
                 and (summary['paired_command_delta'] < 0 or summary['paired_generated_token_delta'] < 0)))
 
 
+def diagnostic_families(priorities, requests):
+    failed = {r['task_id'] for r in requests if r.get('observed') and r['passed'] < r['samples']}
+    return sorted(set(priorities) | failed | {'l3.create_and_fund_bip39', 'l3.transfer_numbered_account',
+        'l3.ens_amount_followup', 'l4.polymarket_not_onboarded', 'l4.cancel_over_cap', 'l2.stage_transfer'})
+
+
 def wait_gpu():
     while True:
         try:
@@ -52,6 +58,7 @@ def main():
     parser.add_argument('--minutes', type=float, default=20)
     parser.add_argument('--updates', type=int, default=4)
     parser.add_argument('--seed-offset', type=int, default=6100000)
+    parser.add_argument('--fixture-candidates', type=int, default=8)
     parser.add_argument('--rehearsal-corpus', type=Path,
                         help='Verified broad corpus; two examples per family accompany targeted corrections')
     args = parser.parse_args()
@@ -168,19 +175,21 @@ def main():
                 return
             folder = out / f'round-{round_no:03d}'
             folder.mkdir()
-            diagnostics = sorted(set(priorities) | {'l3.create_and_fund_bip39', 'l3.transfer_numbered_account',
-                'l3.ens_amount_followup', 'l4.polymarket_not_onboarded', 'l4.cancel_over_cap', 'l2.stage_transfer'})
             atomic_json(folder / 'selection.json', dict(parent=str(parent), priority_families=priorities,
                 note='Only aggregate failure family names steer priority; fresh TRAIN seeds/seen wording supply all training.'))
             code = run(folder, 'training', ['trainer/rl.py', '--adapter', str(args.reference.resolve()),
                        '--policy-adapter', str(parent), '--out', str(folder / 'training'), '--tasks', 'all',
                        '--adaptive-curriculum', '--curriculum-priorities', ','.join(priorities),
+                       '--fixture-candidates', str(args.fixture_candidates),
                        '--seed-offset', str(args.seed_offset + (round_no - 1) * 1000000),
                        '--updates', str(args.updates), '--minutes', str(args.minutes),
                        '--prompts', '2', '--group', '2', '--lr', '0.000003', '--skip-development'])
             if code not in (0, 2):
                 raise RuntimeError(f'Training failed with exit {code}; inspect training.log')
             trained = json.loads((folder / 'training/status.json').read_text())
+            curriculum = json.loads((folder / 'training/curriculum.json').read_text())
+            diagnostics = diagnostic_families(priorities, curriculum['requests'])
+            atomic_json(folder / 'diagnostic-families.json', diagnostics)
             corrections = json.loads((folder / 'training/correction-prompts.json').read_text())
             rl_diagnostic = None
             if code == 2 and trained['phase'] == 'no_reward_variation':

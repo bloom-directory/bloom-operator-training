@@ -2,8 +2,10 @@
 import copy
 import unittest
 from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from curriculum import Curriculum
+from curriculum import Curriculum, preview_fixture
 from gym import TRAIN, split_of, wording_index
 
 
@@ -95,6 +97,46 @@ class CurriculumTests(unittest.TestCase):
         self.assertEqual(len({t for t, _ in p}), 2)
         for r in c.state['requests']:
             self.assertEqual(r['wording_index'], wording_index(r['task_id'], r['seed'], 3))
+
+    def test_preview_uses_only_train_and_releases_even_when_inspection_fails(self):
+        gym = Mock()
+        episode = SimpleNamespace(episode_id='preview', wallet='eth-long-12', chain='base',
+                                  instruction='Inspect the requested wallet.', context=[])
+        gym.start.return_value = episode
+        result = preview_fixture(gym, 'task', 6100001)
+        self.assertEqual(result['wallet_shape'], 'a-a-0')
+        gym.start.assert_called_once_with('task', 6100001, 'seen')
+        gym.release.assert_called_once_with('preview')
+        gym.step.assert_not_called()
+        for seed in (74018, 1240019):
+            with self.assertRaises(ValueError):
+                preview_fixture(gym, 'task', seed)
+        self.assertEqual(gym.start.call_count, 1)
+        with patch('agent_loop.normalise_observation', side_effect=RuntimeError('bad preview')):
+            with self.assertRaises(RuntimeError):
+                preview_fixture(gym, 'task', 6100002)
+        self.assertEqual(gym.release.call_count, 2)
+
+    def test_fixture_selection_reaches_rare_entity_shapes_without_model_hints(self):
+        def preview(task, seed):
+            numbered = seed % 10 == 7
+            return dict(wallet='vault-2' if numbered else 'alice', chain='anvil',
+                        wallet_shape='a-0' if numbered else 'a', request='numbered' if numbered else 'plain')
+        with patch('curriculum.training_wordings', return_value=['one']), \
+                patch('gym.training_wordings', return_value=['one']):
+            c = Curriculum(['task'], offset=6100000, fixture_candidates=8)
+            with self.assertRaises(ValueError):
+                c.choose(1)
+            first = c.choose(1, preview=preview)
+            c.observe(self.rows(first))
+            second = c.choose(1, preview=preview)
+            self.assertNotEqual(first, second)
+            self.assertEqual(c.state['requests'][0]['fixture']['wallet_shape'], 'a')
+            self.assertEqual(c.state['requests'][1]['fixture']['wallet_shape'], 'a-0')
+            self.assertEqual(len(c.state['requests'][1]['candidates']), 8)
+            self.assertTrue(all(split_of(r['seed']) == TRAIN for r in c.state['requests'][1]['candidates']))
+            restored = Curriculum(['task'], offset=6100000, fixture_candidates=8, state=copy.deepcopy(c.state))
+            self.assertEqual(c.choose(1, preview=preview), restored.choose(1, preview=preview))
 
 
 if __name__ == '__main__':

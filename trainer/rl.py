@@ -728,6 +728,8 @@ def main():
                     help="Select fresh TRAIN wordings from verified failures with continued exploration")
     ap.add_argument("--curriculum-priorities", default="",
                     help="Optional task names to probe first; no held-out text or seeds")
+    ap.add_argument('--fixture-candidates', type=int, default=1,
+                    help='Preview this many TRAIN fixtures per selected wording and favor uncovered entity shapes/values')
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
@@ -750,6 +752,8 @@ def main():
         ap.error("Adaptive sampling replaces a fixed prompt plan")
     if args.curriculum_priorities and not args.adaptive_curriculum:
         ap.error("Curriculum priorities require adaptive sampling")
+    if not 1 <= args.fixture_candidates <= 32 or (args.fixture_candidates > 1 and not args.adaptive_curriculum):
+        ap.error('Fixture candidates require adaptive sampling and a count from 1 to 32')
     try:
         group_overrides = parse_group_overrides(args.group_overrides)
     except ValueError as exc:
@@ -851,10 +855,11 @@ def main():
             prompt_pool = load_prompt_plan(args.prompt_plan, set(task_ids)) if args.prompt_plan else None
             curriculum = None
             if args.adaptive_curriculum:
-                from curriculum import Curriculum
+                from curriculum import Curriculum, preview_fixture
                 curriculum_path = out / 'curriculum.json'
                 saved_curriculum = Path(args.resume_training) / 'adapter/curriculum-state.json' if args.resume_training else None
                 curriculum = Curriculum(task_ids, offset=args.seed_offset, seed=args.seed,
+                    fixture_candidates=args.fixture_candidates,
                     priorities=args.curriculum_priorities.split(',') if args.curriculum_priorities else (),
                     state=json.loads(saved_curriculum.read_text()) if saved_curriculum else None)
             if prompt_pool and args.prompts > len(prompt_pool):
@@ -880,7 +885,8 @@ def main():
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
                 while True:
-                    prompts = (curriculum.choose(args.prompts) if curriculum else
+                    preview = (lambda task, seed: preview_fixture(gym, task, seed)) if args.fixture_candidates > 1 else None
+                    prompts = (curriculum.choose(args.prompts, preview=preview) if curriculum else
                                [prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
                                 for i in range(args.prompts)] if prompt_pool else
                                choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))

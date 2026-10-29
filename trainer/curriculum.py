@@ -1,22 +1,44 @@
 """Allocate fresh TRAIN requests using replay-verified outcome evidence."""
-from collections import defaultdict
+from collections import Counter, defaultdict
+import hashlib
+import json
 import random
+import re
 
 from gym import TRAIN, split_of, training_wordings, wording_balanced_seeds, wording_index
 
 
+def preview_fixture(gym, task, seed):
+    """Inspect an isolated TRAIN fixture without issuing any model commands."""
+    from agent_loop import normalise_observation
+    if split_of(seed) != TRAIN:
+        raise ValueError('Fixture previews must use TRAIN seeds')
+    episode = gym.start(task, seed, 'seen')
+    try:
+        text = normalise_observation([episode.instruction, episode.context])
+        shape = re.sub(r'\d+', '0', re.sub(r'[A-Za-z]+', 'a', episode.wallet))
+        return dict(wallet=episode.wallet, chain=episode.chain, wallet_shape=shape,
+                    request=hashlib.sha256(json.dumps(text, sort_keys=True).encode()).hexdigest())
+    finally:
+        gym.release(episode.episode_id)
+
+
 class Curriculum:
-    def __init__(self, tasks, *, offset, seed=42, priorities=(), state=None):
+    def __init__(self, tasks, *, offset, seed=42, priorities=(), state=None, fixture_candidates=1):
         self.tasks = sorted(tasks)
         self.offset = offset
         self.seed = seed
         self.priorities = set(priorities)
+        if type(fixture_candidates) is not int or not 1 <= fixture_candidates <= 32:
+            raise ValueError('Fixture candidate count must be between 1 and 32')
+        self.fixture_candidates = fixture_candidates
         if not self.tasks or len(set(self.tasks)) != len(self.tasks) or not self.priorities <= set(self.tasks):
             raise ValueError('Curriculum needs unique tasks and known priorities')
         self.wordings = {t: len(training_wordings(t)) for t in self.tasks}
         self.state = state or dict(version=1, selections=0, cells={}, requests=[], corrections=[])
         self.identity = dict(tasks=self.tasks, offset=offset, seed=seed,
-                             priorities=sorted(self.priorities), wordings=self.wordings)
+                             priorities=sorted(self.priorities), wordings=self.wordings,
+                             fixture_candidates=fixture_candidates)
         if state and state.get('identity') != self.identity:
             raise ValueError('Curriculum identity changed; start a fresh run')
         self.state['identity'] = self.identity
@@ -24,9 +46,11 @@ class Curriculum:
     def stats(self, task, index):
         return self.state['cells'].get(f'{task}/{index}', dict(groups=0, passed=0, failed=0))
 
-    def choose(self, count):
+    def choose(self, count, *, preview=None):
         if not 1 <= count <= len(self.tasks):
             raise ValueError('Curriculum batch must fit the available families')
+        if self.fixture_candidates > 1 and preview is None:
+            raise ValueError('Diverse fixture selection needs an actual fixture preview')
         chosen = []
         used = {(r['task_id'], r['seed']) for r in self.state['requests']}
         for _ in range(count):
@@ -61,13 +85,25 @@ class Curriculum:
                 index = max(indices, key=difficulty)
             offset = self.offset + step * 1000
             while True:
-                candidates = wording_balanced_seeds(task, 1, offset=offset)
-                seed = candidates[index]
-                if (task, seed) not in used:
+                bank = wording_balanced_seeds(task, self.fixture_candidates, offset=offset, depth=1)
+                candidates = [bank[i * self.wordings[task] + index] for i in range(self.fixture_candidates)]
+                candidates = [s for s in candidates if (task, s) not in used]
+                if candidates:
                     break
                 offset += 1000
-            self.state['requests'].append(dict(task_id=task, seed=seed, wording='seen',
-                                               wording_index=index, exploration=explore))
+            request = dict(task_id=task, wording='seen', wording_index=index, exploration=explore)
+            if preview:
+                observations = [(s, preview(task, s)) for s in candidates]
+                counts = Counter((key, value) for r in self.state['requests'] if r['task_id'] == task
+                                 for key, value in r.get('fixture', {}).items())
+                seed, features = max(observations, key=lambda pair:
+                    sum(1 / (1 + counts[(key, value)]) for key, value in pair[1].items()))
+                request['fixture'] = features
+                request['candidates'] = [dict(seed=s, fixture=f) for s, f in observations]
+            else:
+                seed = candidates[0]
+            request['seed'] = seed
+            self.state['requests'].append(request)
             self.state['selections'] += 1
             used.add((task, seed))
             chosen.append((task, seed))
