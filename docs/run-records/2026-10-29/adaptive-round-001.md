@@ -11,9 +11,13 @@ and Enso swap planning. One wrong-chain request failed both attempts; one
 attempt staged on Anvil despite a request for Zora or no change. Those failed
 attempts were excluded from RL updates and exported for correction.
 
-The two saved updates are not evidence of deployment improvement. A paired
-BF16 comparison is running on 12 families and two validation seeds, including
-every failure family discovered during training and the safety sentinels.
+The paired BF16 comparison completed on 12 families and two validation seeds,
+including every failure family discovered during training and the safety
+sentinels. Both adapters passed 21/24, with zero unsafe episodes and zero
+regressions. Successful pairs used the same command count; the candidate used
+five additional tokens. All three original failure cases remain failures.
+The candidate is rejected: two optimizer updates did not improve deployment
+behavior. A full-suite rerun is unnecessary for this rejected candidate.
 
 CPU replay of the existing reference solutions passed all three discovered
 TRAIN requests: pending status in three commands, wrong chain in one, and
@@ -28,3 +32,7 @@ Evidence (preserved local run artifacts):
 Fixture diversity selection is published at d0ba6fa but was not used for this
 first round. No TEST evaluation, normal OpenCode acceptance, or promotion is
 claimed here.
+
+The next fixed-incumbent experiment started with eight fixture candidates,
+fresh TRAIN offset 8100000, and automatic verified correction fallback.
+Its bounded driver records decisions under `runs/diverse-fixtures1029`.
