@@ -1,5 +1,10 @@
 # Targeted SFT continuation
 
+Fresh collection completed: 397 examples across 61 families, no rejects or
+collection errors. Independent replay reproduced all 397 with no divergence,
+incorrect verdicts or errors. The 2,648 labeled turns fit the serving budget:
+maximum reply476 tokens and full context7886. See `data-checks.json`.
+
 PR #17 landed as `feb3720f38596c0231f577f2a5db925525af1b0e`; cleanup #20
 landed as `5f47e40cdc99c74901eb8cc95b3f9a652a4719e4`. The latter passed
 promptscan and 363 CPU Python tests (two skipped). The release gym build passed.
