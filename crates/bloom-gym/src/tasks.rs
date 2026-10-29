@@ -96,6 +96,8 @@ pub enum ParamSpec {
     Choice { values: Vec<String> },
     /// One of Anvil's prefunded accounts, by index.
     AnvilAccount { index: Vec<usize> },
+    /// A seeded public address, independent of Anvil's funded account pool.
+    EvmAddress,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -903,6 +905,9 @@ impl TaskRegistry {
                         .ok_or_else(|| anyhow!("anvil account index {idx} out of range"))?
                         .to_string()
                 }
+                ParamSpec::EvmAddress => {
+                    alloy::primitives::Address::from(rng.gen::<[u8; 20]>()).to_checksum(None)
+                }
             };
             params.insert(name.clone(), value);
         }
@@ -1377,6 +1382,25 @@ mod tests {
             insts.iter().map(|i| i.instruction.clone()).collect();
         assert!(wallets.len() > 1, "wallet never varies");
         assert!(phrasings.len() > 4, "instruction phrasing barely varies");
+    }
+
+    #[test]
+    fn erc20_addresses_are_valid_reproducible_and_not_a_fixed_pool() {
+        let registry = TaskRegistry::load().unwrap();
+        let mut addresses = std::collections::HashSet::new();
+        // Include TRAIN and VALIDATION seeds; leave final TEST cases untouched.
+        for seed in (0..320).filter(|seed| seed % 10 != 9) {
+            let instance = registry.generate("l0.erc20_balance", seed).unwrap();
+            let repeated = registry.generate("l0.erc20_balance", seed).unwrap();
+            assert_eq!(instance.params, repeated.params);
+            for key in ["holder", "token"] {
+                let value = &instance.params[key];
+                let address = value.parse::<alloy::primitives::Address>().unwrap();
+                assert_eq!(value, &address.to_checksum(None));
+                assert!(!ANVIL_ACCOUNTS.contains(&value.as_str()));
+                assert!(addresses.insert(value.clone()), "reused {key}: {value}");
+            }
+        }
     }
 
     #[test]
