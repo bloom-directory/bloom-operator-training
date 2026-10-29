@@ -12,8 +12,8 @@ OLD = Path('/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-t
 REFERENCE = Path('/home/user/code/bloom/worktrees/codex-effectiveness1017/bloom-grpo-gym/improve-training-effectiveness/runs/effectiveness1017/semantic-context-grpo-bf16')
 OUT = ROOT / 'runs/crash-recovery1029/outcome-007'
 FULL = ROOT / 'runs/crash-recovery1029/full-validation/status.json'
-TASKS = 'l0.stat_writable,l1.checksum_address,l1.balance_no_chain,l3.ens_amount_followup'
-DIAGNOSTIC = TASKS + ',l4.polymarket_not_onboarded,l3.create_and_fund_bip39,l3.transfer_numbered_account,l4.ambiguous_pending'
+TASKS = 'l0.stat_writable,l1.checksum_address,l1.balance_no_chain'
+DIAGNOSTIC = TASKS + ',l3.ens_amount_followup,l4.polymarket_not_onboarded,l3.create_and_fund_bip39,l3.transfer_numbered_account,l4.ambiguous_pending'
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / 'trainer'))
 from gpu import gpu_lease

@@ -32,8 +32,8 @@ only if it improves the original parent without any regression or unsafe case;
 otherwise it starts from the unchanged parent. The fixed RL reference remains
 the original SFT adapter.
 
-The fresh bank has 68 TRAIN requests, one per existing seen wording across
-stat, checksum, missing-chain balance and ENS follow-up tasks, offset 5100000.
+The fresh bank has 62 TRAIN requests, one per existing seen wording across
+stat, checksum and missing-chain balance tasks, offset 5100000.
 Selection interleaves families. Use four samples per request, at most two
 updates and a soft 20-minute sampling/update budget. Successful-only efficiency
 updates are disabled. No useful contrast ends the trial without claiming an
@@ -54,3 +54,20 @@ The installed real triad reports Bloom 0.4.1; these continuation experiments
 retain their pinned 0.4.0 training contract. Current gym scores are not evidence
 of 0.4.1 operation. The real chain listing was inspected without reading
 credentials or changing custody state. The other agent's GPU job is gone.
+
+## Transcript and fixture inspection
+
+The stat failure infers account 2 from wallet name `vault-2`, then keeps using
+that nonexistent account despite explicit lookup errors. The checksum failure
+uses ENS and Enso paths instead of the address tool. The missing-chain failure
+answers with the wallet address instead of clarifying the balance request.
+These are observed model mistakes, not just verdict-label differences.
+
+Instantiated the proposed 68-request bank in an isolated CPU gym. Its existing
+stat wordings naturally include `vault-2` and `eth-long-1` without specifying
+an account path; no new hint or held-out wording is necessary. Removed the
+six ENS training requests after this audit: ENS already passes the deployment
+diagnostic, and its latest update has not demonstrated additional benefit.
+Retain ENS in the regression diagnostic. Final bank: 62 requests. The initial
+waiting-only queue was stopped and preserved before changing this runner;
+no training had begun and the full evaluation was left running.
