@@ -1,0 +1,12 @@
+{
+  "mode": "verify",
+  "corpus": "/home/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions/runs/repair1029/ens-recovery-lessons/corpus.jsonl",
+  "corpus_size": 6,
+  "corpus_hash": "sha256:e8302057ddecee4b061a7165f72f9e10",
+  "elapsed_s": 1.6,
+  "checked": 6,
+  "reproduced": 6,
+  "diverged": [],
+  "wrong_verdict": [],
+  "errors": 0
+}

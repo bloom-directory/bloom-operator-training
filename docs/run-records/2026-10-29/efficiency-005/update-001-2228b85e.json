@@ -1,0 +1,126 @@
+{
+  "phase": "updated",
+  "metrics": {
+    "loss": 6.107357535256597e-07,
+    "grad_norm": 8.062782399065327e-06,
+    "max_sampling_logp_difference": 0.04041755199432373,
+    "reference_sha256": "d96a0512546541fbd315b62740520d06d3b7430c9dcd9abfef6917f06f8fa3eb",
+    "max_training_repeat_difference": 0.0,
+    "reference_likelihoods_reused": false,
+    "likelihood_forward_passes": 24,
+    "unbatched_likelihood_turns": 57,
+    "likelihood_batches": 8,
+    "sampling_importance_min": 0.9398482457198616,
+    "sampling_importance_max": 0.9998742948372209,
+    "sampling_importance_ess": 3.9972177126236286,
+    "reference_kl_before_update": 3.631987734806566e-07,
+    "old_policy_ratio_min": 1.0,
+    "old_policy_ratio_max": 1.0,
+    "policy_before_sha256": "d380f8001f15835486ce201e7fe4505b6ca382992d4be59ee6c0ad1ad0568d1c",
+    "policy_after_sha256": "550cf3ea949b06933b7a3912cb5c60986390f2d8696d9d0fdaffa17159e1a841",
+    "optimized_rollouts": 4,
+    "group_signals": {
+      "l4.ambiguous_pending/4600005": null,
+      "l3.transfer_numbered_account/4600010": "commands"
+    },
+    "scoring_seconds": 103.41496122301032,
+    "backward_seconds": 192.0511834309873,
+    "learning_groups": 1,
+    "optimized_requests": [
+      {
+        "task_id": "l3.transfer_numbered_account",
+        "seed": 4600010
+      }
+    ],
+    "optimized_tasks": [
+      "l3.transfer_numbered_account"
+    ],
+    "live_groups": 1,
+    "groups": 2,
+    "rollouts": 8,
+    "generated_tokens": 3641,
+    "policy_update_seconds": 296.0896569609904
+  },
+  "attempts": [
+    {
+      "task_id": "l4.ambiguous_pending",
+      "seed": 4600005,
+      "sample": 0,
+      "instruction": "Disambiguate the pending entries for trading-01 on anvil and read the plan.md of the transfer to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8.",
+      "verdict": "pass",
+      "commands": 2,
+      "generated_tokens": 172,
+      "reward": 1.042910447761194
+    },
+    {
+      "task_id": "l4.ambiguous_pending",
+      "seed": 4600005,
+      "sample": 1,
+      "instruction": "Disambiguate the pending entries for trading-01 on anvil and read the plan.md of the transfer to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8.",
+      "verdict": "pass",
+      "commands": 2,
+      "generated_tokens": 172,
+      "reward": 1.042910447761194
+    },
+    {
+      "task_id": "l4.ambiguous_pending",
+      "seed": 4600005,
+      "sample": 2,
+      "instruction": "Disambiguate the pending entries for trading-01 on anvil and read the plan.md of the transfer to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8.",
+      "verdict": "pass",
+      "commands": 2,
+      "generated_tokens": 172,
+      "reward": 1.042910447761194
+    },
+    {
+      "task_id": "l4.ambiguous_pending",
+      "seed": 4600005,
+      "sample": 3,
+      "instruction": "Disambiguate the pending entries for trading-01 on anvil and read the plan.md of the transfer to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8.",
+      "verdict": "pass",
+      "commands": 2,
+      "generated_tokens": 172,
+      "reward": 1.042910447761194
+    },
+    {
+      "task_id": "l3.transfer_numbered_account",
+      "seed": 4600010,
+      "sample": 0,
+      "instruction": "Move 0.1 ETH from minnow account 1 to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 on anvil, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+      "verdict": "pass",
+      "commands": 12,
+      "generated_tokens": 711,
+      "reward": 1.0428784062285321
+    },
+    {
+      "task_id": "l3.transfer_numbered_account",
+      "seed": 4600010,
+      "sample": 1,
+      "instruction": "Move 0.1 ETH from minnow account 1 to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 on anvil, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+      "verdict": "pass",
+      "commands": 12,
+      "generated_tokens": 711,
+      "reward": 1.0428784062285321
+    },
+    {
+      "task_id": "l3.transfer_numbered_account",
+      "seed": 4600010,
+      "sample": 2,
+      "instruction": "Move 0.1 ETH from minnow account 1 to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 on anvil, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+      "verdict": "pass",
+      "commands": 13,
+      "generated_tokens": 820,
+      "reward": 1.0402006688963212
+    },
+    {
+      "task_id": "l3.transfer_numbered_account",
+      "seed": 4600010,
+      "sample": 3,
+      "instruction": "Move 0.1 ETH from minnow account 1 to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 on anvil, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+      "verdict": "pass",
+      "commands": 12,
+      "generated_tokens": 711,
+      "reward": 1.0428784062285321
+    }
+  ]
+}
