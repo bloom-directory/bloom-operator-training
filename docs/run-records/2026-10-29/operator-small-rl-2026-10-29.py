@@ -9,6 +9,7 @@ import time
 
 root = Path('/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions')
 os.chdir(root)
+os.environ['PATH'] = '/home/user/.config/.foundry/bin:' + os.environ.get('PATH', '')
 sys.path.insert(0, str(root / 'trainer'))
 os.environ.update(HF_HUB_OFFLINE='1', OMP_NUM_THREADS='4', MKL_NUM_THREADS='4',
                   GYM_TIMEOUT='600', GYM_BLOOM_BIN='/data/codex-scratch/grpo1017-release040/bloom-triad/bin/bloom',
@@ -16,7 +17,7 @@ os.environ.update(HF_HUB_OFFLINE='1', OMP_NUM_THREADS='4', MKL_NUM_THREADS='4',
 from gpu import gpu_lease
 from gym import wording_balanced_seeds, wording_index, training_wordings
 
-out = root / 'runs/repair1029/rl-001'
+out = root / 'runs/repair1029/rl-002'
 out.mkdir(exist_ok=False)
 
 def status(phase, **data):

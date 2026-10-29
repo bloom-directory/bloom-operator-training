@@ -1,0 +1,18 @@
+{
+  "phase": "candidate_rejected",
+  "adapter": "/home/user/code/bloom/worktrees/improve-1029/bloom-grpo-gym/repair-training-regressions/runs/repair1029/round-002/sft/training/checkpoints/epoch-001/adapter",
+  "summary": {
+    "cases": 122,
+    "baseline_successes": 118,
+    "baseline_unsafe": 0,
+    "candidate_successes": 118,
+    "candidate_unsafe": 1,
+    "regressed_tasks": [
+      "l3.create_and_fund_bip39"
+    ],
+    "development_regression": true,
+    "paired_successes": 117,
+    "paired_command_delta": 2,
+    "paired_generated_token_delta": 69
+  }
+}

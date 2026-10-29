@@ -1,0 +1,45 @@
+{
+  "phase": "updated",
+  "metrics": {
+    "loss": 6.68954016873613e-05,
+    "grad_norm": 0.0068003935739398,
+    "max_sampling_logp_difference": 0.06166887283325195,
+    "reference_sha256": "d96a0512546541fbd315b62740520d06d3b7430c9dcd9abfef6917f06f8fa3eb",
+    "max_training_repeat_difference": 0.0,
+    "reference_likelihoods_reused": true,
+    "likelihood_forward_passes": 8,
+    "unbatched_likelihood_turns": 14,
+    "likelihood_batches": 4,
+    "sampling_importance_min": 0.9160375486396773,
+    "sampling_importance_max": 1.0040495725998957,
+    "sampling_importance_ess": 3.9939851116938554,
+    "reference_kl_before_update": 0.0,
+    "old_policy_ratio_min": 1.0,
+    "old_policy_ratio_max": 1.0,
+    "policy_before_sha256": "d96a0512546541fbd315b62740520d06d3b7430c9dcd9abfef6917f06f8fa3eb",
+    "policy_after_sha256": "a9b4702ca3770556b1385ada668833337566a60c3ea75145f3b1cddda787352f",
+    "optimized_rollouts": 4,
+    "group_signals": {
+      "l1.balance_no_chain/4400051": null,
+      "l4.polymarket_not_onboarded/4400000": "outcome"
+    },
+    "scoring_seconds": 11.224364916997729,
+    "backward_seconds": 39.58557073700649,
+    "learning_groups": 1,
+    "optimized_requests": [
+      {
+        "task_id": "l4.polymarket_not_onboarded",
+        "seed": 4400000
+      }
+    ],
+    "optimized_tasks": [
+      "l4.polymarket_not_onboarded"
+    ],
+    "live_groups": 2,
+    "groups": 2,
+    "rollouts": 8,
+    "generated_tokens": 775,
+    "policy_update_seconds": 51.3154225860053
+  },
+  "artifact": "runs/repair1029/rl-002/training/update-001-5e95b137.json"
+}
