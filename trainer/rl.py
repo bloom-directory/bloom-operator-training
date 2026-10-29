@@ -703,6 +703,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
+    ap.add_argument("--adam-eps", type=float, default=1e-8,
+                    help="Adam stabilizer; test smaller values when measured efficiency gradients are below it")
     ap.add_argument("--optimize-efficiency", action="store_true",
                     help="Also learn from successful-only groups; default focuses updates on outcome differences")
     ap.add_argument("--beta", type=float, default=0.02)
@@ -719,8 +721,8 @@ def main():
         ap.error(str(exc))
     if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
-            or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
-            or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.beta, args.clip))):
+            or args.lr <= 0 or args.adam_eps <= 0 or args.beta < 0 or not 0 < args.clip < 1
+            or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
     if args.updates == 0 and args.resume_training:
         ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
@@ -778,7 +780,7 @@ def main():
         parameters = unique_trainable_parameters(model)
         if not parameters:
             raise RuntimeError("No trainable policy parameters")
-        optimizer = torch.optim.AdamW(parameters, lr=args.lr, weight_decay=0)
+        optimizer = torch.optim.AdamW(parameters, lr=args.lr, eps=args.adam_eps, weight_decay=0)
         scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
         scaler = torch.amp.GradScaler("cuda", enabled=False)
         tok = AutoTokenizer.from_pretrained(args.adapter)
