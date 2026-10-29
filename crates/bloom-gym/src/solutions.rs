@@ -418,7 +418,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l0.erc20_balance" => {
             let root = format!("/chains/{c}/addresses/{}/tokens", p(inst, "holder"));
             let token = p(inst, "token");
-            format!("cat {root}/README.md\ncat {root}/{token}/balance.json\ncat {root}/{token}/balance\ndone")
+            // The display leaf already applies the token's actual decimals
+            // and symbol; metadata and README reads are redundant here.
+            format!("cat {root}/{token}/balance\ndone")
         }
         "l0.read_chain_id" => format!("cat /chains/{c}/chain_id\ndone"),
         "l0.read_address" => format!("cat /wallets/{w}/0/address.evm\ndone"),

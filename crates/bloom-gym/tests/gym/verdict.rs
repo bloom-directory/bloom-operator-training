@@ -945,6 +945,14 @@ async fn all_chain_reports_preserve_unknowns_and_token_reads_preserve_decimals()
             report.contains(&format!("{value} {}", ep.inst.params["symbol"])),
             "{report}"
         );
+        assert_eq!(
+            ep.results
+                .iter()
+                .filter(|r| r.verb.as_deref() != Some("done"))
+                .count(),
+            1,
+            "formatted token balances need one public read"
+        );
         finish_episode(&mut ep, &report);
         assert_eq!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
