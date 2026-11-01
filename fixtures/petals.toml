@@ -10,8 +10,8 @@ sha256 = "b42e501422c8e737dfa9f9ae1ab89ea9c8071edee1243f02b5db8bc5b19c3645"
 
 [[petal]]
 name = "polymarket"
-version = "v0.1.6"
-sha256 = "e02d300af67875a625eb633299f7782ce30a02be79dde3c813cda1db5a116d9f"
+version = "v0.1.8"
+sha256 = "312f945ecf0b6a29d574a0497e369234c5a584cb539b61f09056844e7e3586ae"
 
 [[petal]]
 name = "enso"

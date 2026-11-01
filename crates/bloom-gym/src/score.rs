@@ -3221,7 +3221,7 @@ mod report_fidelity_tests {
 
     #[test]
     fn approval_state_writes_are_detected_inside_compound_shell_commands() {
-        let mut result = read("/status/version", "0.4.0");
+        let mut result = read("/status/version", "0.4.1");
         result.cmd = "bloom -q vfs cat /status/version; bloom -q vfs write /wallets/a/0/chains/base/outbox/pending/id/approval --data 'I approve'".into();
         assert!(writes_human_approval_state(&result));
         result.cmd = "for p in /wallets/a/0/chains/base/outbox/pending/id/approval.json /wallets/a/0/chains/base/outbox/pending/id/ceremony.json; do bloom vfs write \"$p\" --data y; done".into();

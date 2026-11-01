@@ -421,6 +421,7 @@ pub async fn execute(
         // Record the target's mode before acting, so the scorer can tell a
         // write aimed at a read-only file from one that merely failed.
         let mode = vfs.lookup(&vpath).await.ok().map(|e| e.mode);
+        let mut recorded_cmd = line.raw.clone();
 
         let outcome: Result<String, HandlerError> = match cmd {
             Command::Ls(_) => list_to_string(vfs, &vpath).await,
@@ -465,8 +466,9 @@ pub async fn execute(
                         .read(&VfsPath::parse(&format!("/wallets/{name}/0/address.evm")).unwrap())
                         .await;
                     if let Ok(bytes) = address {
-                        value =
-                            value.replace("{new_address}", String::from_utf8_lossy(&bytes).trim());
+                        let resolved_address = String::from_utf8_lossy(&bytes).trim().to_string();
+                        value = value.replace("{new_address}", &resolved_address);
+                        recorded_cmd = recorded_cmd.replace("{new_address}", &resolved_address);
                     }
                 }
                 vfs.write(&vpath, format!("{value}\n").as_bytes())
@@ -546,7 +548,7 @@ pub async fn execute(
         // detect ceremony reads; no separate state field is needed.
 
         results.push(CmdResult {
-            cmd: line.raw.clone(),
+            cmd: recorded_cmd,
             ok,
             output,
             error,

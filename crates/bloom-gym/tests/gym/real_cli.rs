@@ -1,5 +1,5 @@
 //! The production CLI against isolated gym Machines over production IPC.
-//! Run explicitly with GYM_BLOOM_BIN pointing to the released Bloom 0.4.0 binary.
+//! Run explicitly with GYM_BLOOM_BIN pointing to the released Bloom 0.4.1 binary.
 //! These tests do not need a kernel mount and never connect to the user's home.
 use bloom_daemon::ipc::IpcServer;
 use bloom_gym::{episode, server::build_state};
@@ -186,12 +186,12 @@ impl Drop for Client {
 impl Client {
     async fn start(vfs: bloom_vfs::Vfs) -> Self {
         let binary = PathBuf::from(
-            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the released 0.4.0 CLI"),
+            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the released 0.4.1 CLI"),
         );
         assert!(binary.is_absolute() && binary.is_file());
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("machine.sock");
-        let server = IpcServer::new(vfs, "0.4.0", vec!["anvil".into()]);
+        let server = IpcServer::new(vfs, "0.4.1", vec!["anvil".into()]);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ready = std::sync::Mutex::new(Some(tx));
         let server = server.with_ready_callback(std::sync::Arc::new(move || {
