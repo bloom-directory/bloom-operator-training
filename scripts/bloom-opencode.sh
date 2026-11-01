@@ -36,6 +36,11 @@ cd "$(dirname "$0")/.."
 export TMPDIR=${OPENCODE_TMPDIR:-"$PWD/runs/opencode-tmp"}
 mkdir -p "$TMPDIR"
 
+# Keep pinned OpenCode's local database isolated from any newer version of
+# OpenCode installed globally on the host.
+export XDG_DATA_HOME=${OPENCODE_DATA_HOME:-"$PWD/runs/opencode-data"}
+mkdir -p "$XDG_DATA_HOME"
+
 # The contract pins one OpenCode version; a system `opencode` installed through
 # a floating resolver is whatever npm published today. Same guard as gate 6.
 PINNED_OPENCODE_BIN="$PWD/.tools/opencode/node_modules/.bin"
