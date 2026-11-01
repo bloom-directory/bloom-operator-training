@@ -309,7 +309,7 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
             or joined == "help"
             or joined == "status"
             or joined == "wallet list"
-            or joined == "petals list"
+            or joined in ("petals list", "petals ls")
             or any(joined.startswith(f"vfs {verb} ") for verb in ("ls", "cat", "stat"))
             or joined == "vfs ls"
         )

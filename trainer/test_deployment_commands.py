@@ -106,3 +106,24 @@ class DeploymentCommands(unittest.TestCase):
         self.assertEqual(canonical_command("sleep 16.00"), "sleep 16.00")
         with self.assertRaises(Refused):
             canonical_command("sleep 999")
+
+    def test_petals_ls_and_loop_subpath(self):
+        self.assertEqual(canonical_command("bloom petals ls"), "bloom -q petals ls")
+        self.assertEqual(canonical_command("bloom petals list"), "bloom -q petals list")
+        subpath_cmd = (
+            'for p in /wallets/a/0/chains/anvil /wallets/b/0/chains/base; '
+            'do printf \'%s: \' "$p"; bloom vfs cat "$p/balance"; done'
+        )
+        canonical = canonical_command(subpath_cmd)
+        self.assertIn('bloom -q vfs cat "$p/balance"', canonical)
+        self.assertEqual(command_operations(subpath_cmd), 2)
+
+        # Wildcards rejected
+        with self.assertRaises(Refused) as ctx:
+            canonical_command('for p in /wallets/a/0/chains/*; do printf \'%s: \' "$p"; bloom vfs cat "$p/balance"; done')
+        self.assertIn("wildcards are not supported", str(ctx.exception))
+
+        # Direct loop passed to bloom CLI rejected
+        with self.assertRaises(Refused) as ctx:
+            canonical_command("bloom -q 'for p in /wallets/a/0/chains/anvil; do bloom vfs cat \"$p\"; done'")
+        self.assertIn("shell loops must be run directly", str(ctx.exception))
