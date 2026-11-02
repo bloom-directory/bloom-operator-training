@@ -255,7 +255,7 @@ def group_signal(members, *, optimize_efficiency=False):
     if len({r.get("commands") for r in members}) > 1:
         return "commands"
     tokens = [sum(len(t["generated_ids"]) for t in r["turns"]) for r in members]
-    if max(tokens) - min(tokens) >= max(4, math.ceil(0.1 * sum(tokens) / len(tokens))):
+    if max(tokens) - min(tokens) >= 4:
         return "tokens"
     return None
 
