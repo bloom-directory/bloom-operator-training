@@ -83,11 +83,12 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     mkdir -p runs/serve
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-1280} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
       nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
-    for _ in $(seq 1 300); do
+    for _ in $(seq 1 600); do
         curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1 && break
         sleep 1
     done
