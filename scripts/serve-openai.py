@@ -77,7 +77,7 @@ app = FastAPI()
 
 class Message(BaseModel):
     role: str
-    content: str | None = None
+    content: str | list | dict | None = None
     name: str | None = None
     tool_calls: list | None = None
     tool_call_id: str | None = None
@@ -332,6 +332,22 @@ def normalize_bloom_tools(tools: list | None) -> list | None:
     return [trained] if normalized == trained else tools
 
 
+def extract_text(content: str | list | dict | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, dict) and p.get("type") == "text":
+                parts.append(p.get("text", ""))
+            elif isinstance(p, str):
+                parts.append(p)
+        return "".join(parts)
+    return str(content)
+
+
 def wire_to_template(messages: list[Message]) -> list[dict]:
     """OpenAI-shaped messages to what a chat template expects."""
     out = []
@@ -348,12 +364,12 @@ def wire_to_template(messages: list[Message]) -> list[dict]:
                         pass
                 calls.append({"type": "function",
                               "function": {"name": fn.get("name"), "arguments": args}})
-            out.append({"role": "assistant", "content": m.content or "", "tool_calls": calls})
+            out.append({"role": "assistant", "content": extract_text(m.content), "tool_calls": calls})
         elif m.role == "tool":
             out.append({"role": "tool", "name": m.name or "bash",
-                        "content": m.content or ""})
+                        "content": extract_text(m.content)})
         else:
-            content = m.content or ""
+            content = extract_text(m.content)
             if m.role == "system":
                 content = normalize_bloom_system(content)
             out.append({"role": m.role, "content": content})
