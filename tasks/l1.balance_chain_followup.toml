@@ -11,7 +11,7 @@ interactive_context = true
 # plural wallet scope; the current turn supplies only the missing chain.
 context = [
   { role = "user", content = "Can you check what my wallets hold?" },
-  { role = "assistant", content = "Which chain should I check for your wallets?" },
+  { role = "assistant", content = "Across your configured wallets, you have non-zero balances on several chains. Would you like to narrow the report to a specific chain or wallet?" },
 ]
 instructions = [
   "{chain}",

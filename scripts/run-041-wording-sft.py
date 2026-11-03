@@ -143,9 +143,11 @@ def evaluate_diagnostic(out: Path, candidate: Path, name: str) -> dict:
     return data
 
 
-def run_grpo_iteration(out: Path, parent: Path) -> dict:
-    print(f"[grpo] Starting GRPO iteration rl-003 -> {out}...", flush=True)
+def run_grpo_iteration(out: Path, parent: Path, tasks: str = "l0.stat_writable,l1.checksum_address,l1.balance_no_chain", baseline_cache: Path | None = None) -> dict:
+    print(f"[grpo] Starting GRPO iteration {out.name} -> {out}...", flush=True)
     wait_for_gpu()
+    if baseline_cache is None:
+        baseline_cache = out.parent / f"{out.name}-baseline.json"
     cmd = [
         PY, "-u", "trainer/rl.py",
         "--adapter", str(parent),
@@ -153,15 +155,15 @@ def run_grpo_iteration(out: Path, parent: Path) -> dict:
         "--updates", "2",
         "--prompts", "2",
         "--group", "4",
-        "--tasks", "l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+        "--tasks", tasks,
         "--optimize-efficiency",
         "--out", str(out),
         "--development-tasks", "l0.stat_writable,l1.balance_no_chain,l1.checksum_address,l0.erc20_balance,l0.read_address,l2.stage_transfer",
         "--development-seeds", "2",
         "--max-turns", "48",
-        "--baseline-cache", str(ROOT / "runs/bloom-041/diagnostic-baseline.json"),
+        "--baseline-cache", str(baseline_cache),
     ]
-    with (out.parent / "rl-003.log").open("w") as log:
+    with (out.parent / f"{out.name}.log").open("w") as log:
         subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
     status_file = out / "status.json"
     if not status_file.exists():
@@ -170,6 +172,18 @@ def run_grpo_iteration(out: Path, parent: Path) -> dict:
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Run SFT and GRPO training iterations.")
+    parser.add_argument("--parent", default=str(ROOT / "runs/bloom-041/rl-002/adapter"),
+                        help="Parent adapter path to start training from.")
+    parser.add_argument("--run", default="rl-003",
+                        help="Run identifier for the GRPO iteration output directory.")
+    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+                        help="Comma-separated task names for GRPO optimization.")
+    parser.add_argument("--baseline-cache", default=None,
+                        help="Path to baseline cache JSON file.")
+    args = parser.parse_args()
+
     os.chdir(ROOT)
     os.environ.update(
         HF_HUB_OFFLINE="1",
@@ -186,10 +200,10 @@ def main():
     if not (bank_dir / "collection.json").exists():
         raise RuntimeError(f"Missing {bank_dir / 'collection.json'}")
 
-    sft_out = ROOT / "runs/bloom-041/sft-wording-001"
+    sft_out = ROOT / f"runs/bloom-041/sft-{args.run}"
     sft_out.mkdir(parents=True, exist_ok=True)
 
-    parent_adapter = ROOT / "runs/bloom-041/rl-002/adapter"
+    parent_adapter = Path(args.parent)
     train_adapter = sft_out / "training/adapter"
 
     # Step 1: Run SFT training if not already trained
@@ -226,13 +240,14 @@ def main():
         (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
         print(f"[release] Updated scripts/release-adapter -> {rel_path}", flush=True)
 
-    # Step 3: Iterate with GRPO rl-003
-    grpo_out = ROOT / "runs/bloom-041/rl-003"
+    # Step 3: Iterate with GRPO
+    grpo_out = ROOT / f"runs/bloom-041/{args.run}"
     if grpo_out.exists():
         shutil.rmtree(grpo_out)
 
     grpo_parent = best_adapter or parent_adapter
-    grpo_data = run_grpo_iteration(grpo_out, grpo_parent)
+    baseline_cache_path = Path(args.baseline_cache) if args.baseline_cache else None
+    grpo_data = run_grpo_iteration(grpo_out, grpo_parent, tasks=args.tasks, baseline_cache=baseline_cache_path)
     grpo_summary = grpo_data.get("summary", {})
     print(f"[grpo-done] Summary: {grpo_summary}", flush=True)
 
@@ -241,7 +256,9 @@ def main():
         if grpo_adapter.exists():
             rel_path = grpo_adapter.relative_to(ROOT)
             (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
-            print(f"[release] Updated scripts/release-adapter to GRPO rl-003 -> {rel_path}", flush=True)
+            print(f"[release] Updated scripts/release-adapter to GRPO {args.run} -> {rel_path}", flush=True)
+
+    print("[pipeline] All training & evaluation iterations completed successfully!", flush=True)
 
     print("[pipeline] All training & evaluation iterations completed successfully!", flush=True)
 
