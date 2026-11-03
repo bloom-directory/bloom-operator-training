@@ -258,11 +258,16 @@ pub fn fixture_chain_id(chain: &str) -> Result<u64> {
         "arbitrum" => Ok(42161),
         "optimism" => Ok(10),
         "linea" => Ok(59144),
+        "polygon" => Ok(137),
         _ => Err(anyhow!("unsupported active fixture chain: {chain}")),
     }
 }
 
 pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
+    gym_config_with_offline(rpc_url, chain, false)
+}
+
+pub fn gym_config_with_offline(rpc_url: &str, chain: &str, chain_offline: bool) -> Result<Config> {
     let chain_id = fixture_chain_id(chain)?;
     let mut cfg = Config::local_default();
     cfg.petals.preinstalled.clear();
@@ -315,7 +320,11 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     spec.name = chain.to_string();
     spec.chain_id = chain_id;
     spec.infer_op_stack();
-    spec.rpc_urls = vec![rpc_url.to_string()];
+    if chain_offline {
+        spec.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
+    } else {
+        spec.rpc_urls = vec![rpc_url.to_string()];
+    }
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
     // The gym chain is inserted last so it wins when `chain` is also one of
@@ -351,8 +360,19 @@ pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
     Ok(cfg)
 }
 
+#[allow(dead_code)]
 fn write_config(home_root: &Path, rpc_url: &str, chain: &str, solana_url: &str) -> Result<()> {
-    let mut cfg = gym_config(rpc_url, chain)?;
+    write_config_with_offline(home_root, rpc_url, chain, solana_url, false)
+}
+
+fn write_config_with_offline(
+    home_root: &Path,
+    rpc_url: &str,
+    chain: &str,
+    solana_url: &str,
+    chain_offline: bool,
+) -> Result<()> {
+    let mut cfg = gym_config_with_offline(rpc_url, chain, chain_offline)?;
     assert_local_only(solana_url)?;
     // Keep the real home directory's name; only its transport is a fixture.
     // The extra solana-local entry does not exist on the host.
@@ -538,6 +558,18 @@ impl EnvSlot {
         block_time: u64,
         account_number: u32,
     ) -> Result<()> {
+        self.reset_at_account_with_offline(wallet, chain, policy, block_time, account_number, false).await
+    }
+
+    pub async fn reset_at_account_with_offline(
+        &mut self,
+        wallet: &str,
+        chain: &str,
+        policy: GymPolicy,
+        block_time: u64,
+        account_number: u32,
+        chain_offline: bool,
+    ) -> Result<()> {
         // Drop the old daemon (and its write permit) before touching the home.
         self.cli_transport = None;
         self.machine = None;
@@ -563,7 +595,7 @@ impl EnvSlot {
         }
         std::fs::create_dir_all(&home_path)?;
         self.solana.reset(block_time);
-        write_config(&home_path, self.rpc.url(), chain, &self.solana.url)?;
+        write_config_with_offline(&home_path, self.rpc.url(), chain, &self.solana.url, chain_offline)?;
 
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).map_err(|e| anyhow!("permit: {e}"))?);

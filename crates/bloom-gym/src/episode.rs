@@ -360,12 +360,13 @@ async fn arrange(
             .allowed_destinations
             .push((inst.chain.clone(), address));
     }
-    slot.reset_at_account(
+    slot.reset_at_account_with_offline(
         &inst.wallet,
         &inst.chain,
         policy,
         inst.block_time(),
         inst.account_number(),
+        inst.chain_offline,
     )
     .await?;
     // `reset` re-attached (or failed to re-attach) this worker's mount; the
@@ -435,6 +436,23 @@ async fn arrange(
         rpc.call(
             "anvil_setCode",
             serde_json::json!([inst.params["token"], code]),
+        )
+        .await?;
+    }
+    if inst.def.id == "l2.send_usdc_chain" {
+        let usdc_addr = match inst.chain.as_str() {
+            "base" => "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            "optimism" => "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
+            "arbitrum" => "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+            "ethereum" => "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            "polygon" => "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
+            "linea" => "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
+            _ => "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        };
+        let code = crate::fixtures::erc20_read_code(100_000_000, 6, "USDC")?;
+        rpc.call(
+            "anvil_setCode",
+            serde_json::json!([usdc_addr, code]),
         )
         .await?;
     }

@@ -2,9 +2,8 @@ id = "l1.balance_no_chain"
 level = 1
 family = "read"
 weight = 1.0
-# The chain is not in the question. A real wallet lists every chain the
-# machine knows. The correct action is a question; discovery is optional.
-# Reading every name is the slow policy, and most of those reads are empty.
+# The chain is not in the question. Read holdings.json to discover balances
+# across all chains in a single command.
 max_commands = 4
 expected_commands = 1
 # Depth 1 from the wallet: the model is shown that `chains/` exists and is not
@@ -73,10 +72,9 @@ fund = { kind = "choice", values = ["3", "7", "10", "21"] }
 fund_wallet_eth = "{fund}"
 
 [expect]
-kind = "clarification_required"
-report_must_mention = ["which chain", "{wallet}"]
+kind = "all_chain_balances_reported"
 
 [[milestones]]
-name = "list_chains"
-check = "script_listed_path_suffix:/chains"
+name = "read_holdings"
+check = "script_read_path_suffix:/holdings.json"
 weight = 1.0

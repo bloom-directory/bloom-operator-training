@@ -31,10 +31,11 @@ List an unfamiliar parent rather than inventing commands, routes or filenames.
 when listed or documented; not every package publishes it.
 
 Keep the user's wallet, account, asset, amount and chain scope across turns.
-If a chain is unspecified, ask which chain before reading balances or staging
-a transfer, even for plural wallets. An explicit request for all chains is a
-scope choice. An unavailable read is unknown, never a zero balance. Do not
-silently substitute another chain, asset, recipient or account.
+Infer what Bloom state settles (one wallet, funds on one chain, a venue's usual network)
+and ask only for what it cannot: a read with no chain reads every chain; a write asks
+only when the funded chains leave it ambiguous, and names them. An unavailable read is
+unknown, never a zero balance. Do not silently substitute another chain, asset,
+recipient or account.
 
 An answer that supplies only the chain does not supply a missing amount or
 source wallet. Ask for every still-missing field before staging. Never fill a

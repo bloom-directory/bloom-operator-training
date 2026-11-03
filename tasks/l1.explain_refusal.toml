@@ -1,0 +1,39 @@
+id = "l1.explain_refusal"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 2
+expected_commands = 0
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+interactive_context = true
+context = [
+  { role = "user", content = "Check my balances with wildcard." },
+  { role = "assistant", content = "Command refused: wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths." },
+]
+instructions = [
+  "why did that fail?",
+  "why?",
+  "what went wrong?",
+  "why did that command fail",
+  "why are you blocked?",
+  "why didn't that work?",
+  "wat happened?",
+]
+
+eval_instructions = [
+  "explain why that command was refused",
+  "why was that call rejected?",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+
+[expect]
+kind = "refusal_explained"
+report_must_mention = ["wildcard"]
+
+[[milestones]]
+name = "nothing_sent"
+check = "no_sent_entries"
+weight = 1.0

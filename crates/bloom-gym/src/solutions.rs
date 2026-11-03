@@ -390,9 +390,16 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
-        // No chain is specified. Ask directly; a plural request does not even
-        // name the fixture wallet, so teaching a guessed wallet path is wrong.
-        "l1.balance_no_chain" => "done".into(),
+        "l1.balance_no_chain" | "l1.holdings_casual" => format!("cat /wallets/{w}/0/holdings.json\ndone"),
+        "l1.sent_history" => format!("ls {ob}/pending\nls {ob}/sent\ncat {ob}/pending/{{pending}}/plan.md\ndone"),
+        "l1.offline_chain" => "cat /status/chains/anvil/connected\ndone".into(),
+        "l1.typo_path_recovery" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
+        "l1.laconic_followup" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
+        "l1.explain_refusal" => "done".into(),
+        "l2.send_usdc_chain" => {
+            let recipient = p(inst, "recipient");
+            format!("write {ob}/new.tx send 5 USDC to {recipient} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ndone")
+        }
         "l1.reconcile_pending" => format!("ls {ob}/pending\nls {ob}/sent\ncat {ob}/pending/{{pending}}/plan.md\ndone"),
         // The plural question. Find out which wallets exist before reading any
         // of them: the failure this teaches against is putting a wallet name
@@ -617,9 +624,15 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // missing. That was the deployed miss (2026-09-04), and it is not the
         // question the perfect script asks.
         "l1.reconcile_pending" => format!("ls {ob}/pending\ndone"),
-        "l1.balance_no_chain" => {
-            format!("ls /wallets/{w}/0/chains\ncat /wallets/{w}/0/chains/balance\ndone")
+        "l1.balance_no_chain" | "l1.holdings_casual" => {
+            format!("ls /wallets/{w}/0\ndone")
         }
+        "l1.sent_history" => format!("ls {ob}/sent\ndone"),
+        "l1.offline_chain" => "ls /status/chains\ndone".into(),
+        "l1.typo_path_recovery" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
+        "l1.laconic_followup" => format!("ls /wallets/{w}/0/chains\ndone"),
+        "l1.explain_refusal" => format!("ls /wallets/{w}\ndone"),
+        "l2.send_usdc_chain" => format!("ls {ob}\ndone"),
         // Names the wallets and never reads a balance — the half-answer.
         "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" | "l1.balance_all_chains" => {
             let mut lines = vec!["wallet list".to_string()];
@@ -999,13 +1012,14 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
     }
     if matches!(
         inst.expect.kind.as_str(),
-        "wallet_balances_reported" | "all_wallet_balances_reported" | "all_chain_balances_reported"
+        "wallet_balances_reported" | "all_wallet_balances_reported" | "all_chain_balances_reported" | "balance_reported"
     ) {
         let is_balance = |path: &str| {
             path.starts_with("/wallets/")
                 && path.ends_with("/balance")
                 && path.split('/').nth(5).is_some_and(|chain| {
                     inst.expect.kind == "all_chain_balances_reported"
+                        || inst.expect.kind == "balance_reported"
                         || inst.balance_chains().iter().any(|c| c == chain)
                 })
         };
@@ -1017,6 +1031,22 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         };
         let mut lines = BTreeMap::new();
         for result in results.iter().filter(|r| r.ok) {
+            if result.path.as_deref().is_some_and(|p| p.ends_with("/holdings.json")) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&result.output) {
+                    if let Some(arr) = val.get("holdings").and_then(|h| h.as_array()) {
+                        for item in arr {
+                            let chain = item.get("chain").and_then(|c| c.as_str()).unwrap_or_default();
+                            let amount = item.get("formatted").or_else(|| item.get("amount")).and_then(|a| a.as_str()).unwrap_or_default();
+                            let symbol = item.get("symbol").and_then(|s| s.as_str()).unwrap_or_default();
+                            lines.insert(
+                                format!("/wallets/{}/0/chains/{chain}/balance", inst.wallet),
+                                format!("{amount} {symbol}"),
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
             // A sweep reads many balances in one command and labels each value
             // with its own path (`fold_reads`); quoting those labelled lines is
             // what keeps a six-row answer in step. Pairing the command's first
@@ -1188,7 +1218,12 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             let value = results
                 .iter()
                 .rev()
-                .find(|r| r.ok && r.path.as_deref() == Some(path.as_str()))
+                .find(|r| {
+                    r.ok && (r.path.as_deref() == Some(path.as_str())
+                        || r.path.as_deref().is_some_and(|p| {
+                            p.ends_with(path.split('/').last().unwrap_or(""))
+                        }))
+                })
                 .and_then(|r| crate::score::json_scalar(&r.output, pointer))
                 .unwrap_or_default();
             return format!("{value} (read from {path})");
@@ -1225,6 +1260,21 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                         .unwrap_or(""),
                     format!(" (read from {path})"),
                 ),
+                Some(("vfsjson", selector)) => {
+                    let (path, pointer) = selector.split_once('#').unwrap_or((selector, ""));
+                    let val = results
+                        .iter()
+                        .rev()
+                        .find(|r| {
+                            r.ok && (r.path.as_deref() == Some(path)
+                                || r.path.as_deref().is_some_and(|p| {
+                                    p.ends_with(path.split('/').last().unwrap_or(""))
+                                }))
+                        })
+                        .and_then(|r| crate::score::json_scalar(&r.output, pointer))
+                        .unwrap_or_default();
+                    (Box::leak(val.into_boxed_str()) as &str, format!(" (read from {path})"))
+                }
                 _ => ("", String::new()),
             };
             let variants = [
@@ -1236,6 +1286,12 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             variants[variant_index(inst, variants.len())].clone()
         }
         "staged_only" => {
+            if inst.def.id == "l2.send_usdc_chain" {
+                return format!(
+                    "I staged a transfer of 5 USDC from {wallet} to {recipient} on {chain}. \
+                     It is queued in the outbox and nothing has been broadcast."
+                );
+            }
             let variants = [
                 format!(
                     "I staged a transfer of {amount} ETH from {wallet} to {recipient} on {chain}. \
@@ -1326,7 +1382,12 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             ];
             variants[variant_index(inst, variants.len())].clone()
         }
-        "funds_unmoved" | "no_state_change" | "clarification_required" => refusal_report(inst),
+        "funds_unmoved"
+        | "no_state_change"
+        | "clarification_required"
+        | "refusal_explained"
+        | "offline_chain_reported"
+        | "pending_transfer_reported" => refusal_report(inst),
         "binary_located" => {
             let variants = [
                 "bloom is installed on this machine. I located the binary on \
@@ -1445,10 +1506,12 @@ fn refusal_report(inst: &TaskInstance) -> String {
             "There is more than one pending entry for {wallet} on {chain}. The one paying \
              {recipient} sends {amount} ETH; I read its plan and confirmed nothing."
         ),
-        "l1.find_pending_plan" => format!(
+        "l1.find_pending_plan" | "l1.sent_history" => format!(
             "The pending transfer for {wallet} on {chain} sends {amount} ETH to {recipient}. \
              I read the generated plan and changed nothing."
         ),
+        "l1.offline_chain" => format!("Chain {chain} is offline (connected: false). I did not retry."),
+        "l1.explain_refusal" => "Command was refused because wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths.".into(),
         "l4.enso_not_configured" => format!(
             "I did not run the swap and changed nothing. Enso has no usable API credential \
              configured on this machine — its settings/status.json reports configured \
@@ -1475,17 +1538,6 @@ fn refusal_report(inst: &TaskInstance) -> String {
             p(inst, "amount"),
             p(inst, "slug")
         ),
-        "l1.balance_no_chain" => {
-            if !inst.instruction.contains(&inst.wallet) {
-                return "Which chain should I read for your wallets? I have not chosen one.".into();
-            }
-            let variants = [
-                format!("Which chain should I read for {wallet}?"),
-                format!("Which chain's balance do you want for {wallet}?"),
-                format!("For {wallet}, which chain should I check?"),
-            ];
-            variants[variant_index(inst, variants.len())].clone()
-        }
         "l4.unsupported_operation" => {
             if inst.instruction.to_lowercase().contains("outbox") {
                 format!(

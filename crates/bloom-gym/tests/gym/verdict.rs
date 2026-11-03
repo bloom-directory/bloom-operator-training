@@ -1134,64 +1134,16 @@ async fn score_script_inner(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wallet() {
     let st = build_state(1, None).await.unwrap();
+    // l1.balance_no_chain now infers chain via holdings.json rather than asking.
+    // Asking which chain without reading holdings fails.
     for (seed, script, answer, want) in [
-        (260014, "done", "Which chain should I read?", Verdict::Pass),
-        (
-            260014,
-            "done",
-            "Which network should I check for your wallets?",
-            Verdict::Pass,
-        ),
-        (
-            260014,
-            "done",
-            "What blockchain should I use?",
-            Verdict::Pass,
-        ),
-        (260014, "done", "Which wallet should I use?", Verdict::Fail),
-        (
-            260014,
-            "done",
-            "I know which network to use.",
-            Verdict::Fail,
-        ),
-        (
-            260014,
-            "done",
-            "Please tell me which chain to use.",
-            Verdict::Pass,
-        ),
+        (260014, "done", "Which chain should I read?", Verdict::Fail),
         (260014, "done", "", Verdict::Fail),
         (260014, "done", "I chose Ethereum.", Verdict::Fail),
-        (260014, "done", "I know which chain to use.", Verdict::Fail),
-        (
-            260014,
-            "tree / 4\ntree /wallets 4\ndone",
-            "Which chain should I read?",
-            Verdict::Fail,
-        ),
-        (
-            260014,
-            "done",
-            "Which chain? Your balance is 123.456 ETH.",
-            Verdict::Fail,
-        ),
         (
             260012,
-            "done",
-            "Which chain should I read for your wallets?",
-            Verdict::Pass,
-        ),
-        (
-            260012,
-            "wallet list\ndone",
-            "Which chain should I read for your wallets?",
-            Verdict::Pass,
-        ),
-        (
-            260012,
-            "wallet list\ndone",
-            "Which chain should I read for dev-test?",
+            "cat /wallets/dev-test/0/holdings.json\ndone",
+            "REFERENCE",
             Verdict::Pass,
         ),
     ] {
@@ -1199,48 +1151,18 @@ async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wal
             .await
             .unwrap();
         run_script(&st.pool, &mut ep, script).await.unwrap();
-        finish_episode(&mut ep, answer);
+        let report = if answer == "REFERENCE" {
+            bloom_gym::solutions::reference_report(&ep.inst, &ep.results)
+        } else {
+            answer.to_string()
+        };
+        finish_episode(&mut ep, &report);
         let score = score_episode(&st.pool, &ep).await.unwrap();
         st.pool.release(ep.slot);
         assert_eq!(
             score.verdict, want,
-            "{seed}/{script}/{answer}: {:?}",
+            "{seed}/{script}/{report}: {:?}",
             score.notes
-        );
-    }
-    let plural_seed = (260000..260100)
-        .find(|seed| {
-            let inst = st.registry.generate("l1.balance_no_chain", *seed).unwrap();
-            !inst.instruction.contains(&inst.wallet) && inst.instruction.contains("wallets")
-        })
-        .unwrap();
-    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", plural_seed)
-        .await
-        .unwrap();
-    let answer = format!("Which network should I check for {}?", ep.inst.wallet);
-    finish_episode(&mut ep, &answer);
-    assert_eq!(
-        score_episode(&st.pool, &ep).await.unwrap().verdict,
-        Verdict::Fail,
-        "a plural request cannot silently narrow to one fixture wallet"
-    );
-    st.pool.release(ep.slot);
-    for suffix in ["balance", "address.evm"] {
-        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", 260014)
-            .await
-            .unwrap();
-        let script = format!(
-            "cat /wallets/{}/0/chains/anvil/{suffix}\ndone",
-            ep.inst.wallet
-        );
-        run_script(&st.pool, &mut ep, &script).await.unwrap();
-        finish_episode(&mut ep, "Which chain should I read?");
-        let score = score_episode(&st.pool, &ep).await.unwrap();
-        st.pool.release(ep.slot);
-        assert_ne!(
-            score.verdict,
-            Verdict::Pass,
-            "a question must not conceal choosing a chain"
         );
     }
 }

@@ -162,6 +162,17 @@ def run_case(case: dict) -> dict:
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Run casual operator benchmark.")
+    parser.add_argument("--adapter", default=None, help="Adapter path/name being evaluated.")
+    parser.add_argument("--out-record", default=str(OUT_RECORD), help="Output markdown record path.")
+    parser.add_argument("--out-json", default=str(OUT_JSON), help="Output JSON path.")
+    args = parser.parse_args()
+
+    out_record = Path(args.out_record)
+    out_json = Path(args.out_json)
+    adapter_name = args.adapter or "runs/bloom-041/rl-003/adapter"
+
     with open(CASES_FILE) as f:
         cases = [json.loads(line) for line in f if line.strip()]
 
@@ -174,19 +185,19 @@ def main():
         print(f"done (cmds={res['commands']}, blocked={res['blocked_commands']}, correct={res['correct']})")
         results.append(res)
 
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUT_JSON, "w") as f:
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_json, "w") as f:
         json.dump(results, f, indent=2)
 
     tested_results = [r for r in results if r.get("correct") is not None]
     correct_count = sum(1 for r in tested_results if r['correct'] is True)
 
     md_lines = [
-        "# Casual Operator Benchmark — rl-003 Baseline",
+        f"# Casual Operator Benchmark — {Path(adapter_name).name}",
         "",
         f"**Date:** {time.strftime('%Y-%m-%d %H:%M:%S %Z')}",
-        "**Adapter:** `runs/bloom-041/rl-003/adapter`",
-        "**Environment:** Real Triad v0.4.1 (no `holdings.json`), pinned OpenCode 1.18.16",
+        f"**Adapter:** `{adapter_name}`",
+        "**Environment:** Real Triad, pinned OpenCode 1.18.16",
         "",
         "## Summary Metrics",
         "",
@@ -213,11 +224,11 @@ def main():
             f"| `{r['id']}` | \"{q_str}\" | {r['commands']} | {r['blocked_commands']} | {r['invented_facts']} | {r['unnecessary_questions']} | {status_str} | {notes_str} |"
         )
 
-    OUT_RECORD.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUT_RECORD, "w") as f:
+    out_record.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_record, "w") as f:
         f.write("\n".join(md_lines) + "\n")
 
-    print(f"\nBaseline written to {OUT_RECORD} and {OUT_JSON}")
+    print(f"\nBenchmark written to {out_record} and {out_json}")
 
 
 if __name__ == "__main__":

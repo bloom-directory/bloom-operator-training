@@ -1096,7 +1096,7 @@ class VagueRequestCoverage(unittest.TestCase):
             "{chain}", block.group(1),
             "an instruction that names the chain defeats the point of the family",
         )
-        self.assertIn('kind = "clarification_required"', body)
+        self.assertIn('kind = "all_chain_balances_reported"', body)
         self.assertIn('expected_commands = 1', body)
 
     def test_the_plural_family_asks_about_more_than_one_wallet(self):
@@ -1123,7 +1123,7 @@ class VagueRequestCoverage(unittest.TestCase):
         for instruction in ['What are their balances?', 'show me all my balances',
                             'How much does each wallet hold?']:
             self.assertIn(instruction, ambiguous['instructions'])
-        self.assertEqual(ambiguous['expect']['kind'], 'clarification_required')
+        self.assertEqual(ambiguous['expect']['kind'], 'all_chain_balances_reported')
 
     def test_each_family_has_a_reference_solution(self):
         src = (pathlib.Path(__file__).resolve().parent.parent

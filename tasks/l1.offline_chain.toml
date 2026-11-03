@@ -1,0 +1,44 @@
+id = "l1.offline_chain"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 1
+observation_root = "/status/chains/anvil"
+instructions = [
+  "whats up with anvil",
+  "is anvil up",
+  "is anvil working rn",
+  "how much is in {wallet} on anvil",
+  "check my anvil balance in {wallet}",
+  "wat is my balance on anvil for {wallet}",
+  "anvil balance pls for {wallet}",
+  "check anvil status",
+  "is anvil online or what",
+  "wat is anvil doing",
+  "is anvil down?",
+]
+
+eval_instructions = [
+  "tell me the status of anvil",
+  "can i reach anvil right now",
+  "is the anvil network online",
+]
+
+[params]
+chain = { kind = "choice", values = ["anvil"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+
+[fixture]
+fund_wallet_eth = "5"
+chain_offline = true
+
+[expect]
+kind = "offline_chain_reported"
+report_must_mention = ["offline"]
+
+[[milestones]]
+name = "checked_status"
+check = "script_read_path_suffix:/connected"
+weight = 1.0

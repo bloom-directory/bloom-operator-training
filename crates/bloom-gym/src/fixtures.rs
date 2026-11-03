@@ -485,10 +485,30 @@ impl OfflinePetalHost {
             package_hash,
             route: context.route_id.clone(),
         };
-        let signer = bloom_vfs::BrokerExactPayloadSigner::new(
+        let mut signer = bloom_vfs::BrokerExactPayloadSigner::new(
             signing.broker.clone(),
             signing.catalog.clone(),
         );
+        if let Ok(token) = bloom_broker_api::Token::new(req.wallet.clone()) {
+            if let Ok(accounts) = signing.broker.wallet_accounts(token).await {
+                let key = accounts
+                    .accounts
+                    .iter()
+                    .find(|a| {
+                        a.lifecycle == bloom_broker_api::AccountLifecycleState::Active
+                            && a.supported_crypto_suites.contains(&crypto_suite)
+                            && (a.path.ends_with("/0/0") || a.path.contains("/0'/0/0"))
+                    })
+                    .or_else(|| {
+                        accounts.accounts.iter().find(|a| {
+                            a.lifecycle == bloom_broker_api::AccountLifecycleState::Active
+                                && a.supported_crypto_suites.contains(&crypto_suite)
+                        })
+                    })
+                    .map(|a| a.key_ref.clone());
+                signer = signer.with_account_key(key);
+            }
+        }
         let state_path = signing
             .state_root
             .join(".state")

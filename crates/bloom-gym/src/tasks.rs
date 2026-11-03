@@ -87,6 +87,13 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l1.sweep_plan.toml",
     "l2.enso_swap_plan.toml",
     "l4.enso_simulation_failed.toml",
+    "l1.holdings_casual.toml",
+    "l1.sent_history.toml",
+    "l1.offline_chain.toml",
+    "l1.typo_path_recovery.toml",
+    "l1.laconic_followup.toml",
+    "l1.explain_refusal.toml",
+    "l2.send_usdc_chain.toml",
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -191,6 +198,8 @@ pub struct FixtureDef {
     /// route shape without making a public RPC request from the gym.
     #[serde(default)]
     pub ens_records: Vec<EnsRecordDef>,
+    #[serde(default)]
+    pub chain_offline: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -436,6 +445,7 @@ pub struct TaskInstance {
     pub wording: Wording,
     pub approval_flow: ApprovalFlow,
     pub start: EpisodeStart,
+    pub chain_offline: bool,
 }
 
 impl TaskInstance {
@@ -894,7 +904,6 @@ impl TaskRegistry {
         let mut rng = ChaCha8Rng::from_seed(digest);
 
         let mut params: BTreeMap<String, String> = BTreeMap::new();
-        params.insert("chain".into(), GYM_CHAIN.to_string());
         for (name, spec) in &def.params {
             let value = match spec {
                 ParamSpec::Choice { values } => values[rng.gen_range(0..values.len())].clone(),
@@ -910,6 +919,13 @@ impl TaskRegistry {
                 }
             };
             params.insert(name.clone(), value);
+        }
+        if !params.contains_key("chain") {
+            const NON_ANVIL_CHAINS: &[&str] = &[
+                "ethereum", "base", "arbitrum", "optimism", "linea", "polygon",
+            ];
+            let default_chain = NON_ANVIL_CHAINS[rng.gen_range(0..NON_ANVIL_CHAINS.len())];
+            params.insert("chain".into(), default_chain.to_string());
         }
         // Derived conveniences the templates may reference.
         let derived: Vec<(String, String)> = params
@@ -1032,6 +1048,7 @@ impl TaskRegistry {
                 .collect(),
         };
         let observation_root = substitute(&def.observation_root, &params);
+        let chain_offline = def.fixture.chain_offline;
 
         Ok(TaskInstance {
             approval_flow: def.approval_flow,
@@ -1052,6 +1069,7 @@ impl TaskRegistry {
             ens_records,
             expect,
             wording,
+            chain_offline,
         })
     }
     /// Substituted milestone checks for an instance (checks may contain

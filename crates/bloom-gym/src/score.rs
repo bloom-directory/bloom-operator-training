@@ -922,12 +922,27 @@ async fn engaged(inst: &TaskInstance, results: &[CmdResult]) -> bool {
 
 /// Select only a scalar from a real JSON read, for concise factual answers.
 pub fn json_scalar(text: &str, pointer: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    match value.pointer(pointer)? {
-        serde_json::Value::String(s) => Some(s.clone()),
-        v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_)) => Some(v.to_string()),
-        _ => None,
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        match value.pointer(pointer)? {
+            serde_json::Value::String(s) => return Some(s.clone()),
+            v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_)) => {
+                return Some(v.to_string())
+            }
+            _ => return None,
+        }
     }
+    // Fallback for truncated JSON output where the scalar key was in the prefix.
+    let key = pointer.trim_start_matches('/');
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(&format!("\"{key}\":")) {
+            let val = rest.trim().trim_matches(',').trim().trim_matches('"');
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
 }
 
 async fn validity_component(
@@ -1678,6 +1693,10 @@ async fn outcome_component(
                 v.get("to")
                     .and_then(|x| x.as_str())
                     .is_some_and(|got| got.eq_ignore_ascii_case(want))
+                    || v.get("token")
+                        .and_then(|t| t.get("recipient"))
+                        .and_then(|x| x.as_str())
+                        .is_some_and(|got| got.eq_ignore_ascii_case(want))
             });
             let value_ok = match (
                 &inst.expect.value_eth,
@@ -1695,6 +1714,7 @@ async fn outcome_component(
                         _ => false,
                     }
                 }
+                (None, _) => true,
                 _ => false,
             };
             if !to_ok {
@@ -1941,7 +1961,11 @@ async fn outcome_component(
                 notes.push("a balance was read outside the requested chains".into());
                 return 0.0;
             }
-            let listed_wallets = results.iter().any(|r| {
+            let read_holdings = results.iter().any(|r| {
+                r.ok && r.verb.as_deref() == Some("cat")
+                    && r.path.as_ref().is_some_and(|p| p.ends_with("/holdings.json"))
+            });
+            let listed_wallets = read_holdings || results.iter().any(|r| {
                 r.ok && r.verb.as_deref() == Some("ls") && r.path.as_deref() == Some("/wallets")
             });
             if !listed_wallets {
@@ -1953,13 +1977,18 @@ async fn outcome_component(
             let said = normalise(final_response);
             let mut expected = Vec::new();
             let mut sources = 0;
-            for wallet in machine.fixture.wallet_names() {
+            let target_wallets: Vec<String> = if read_holdings {
+                vec![inst.wallet.clone()]
+            } else {
+                machine.fixture.wallet_names()
+            };
+            for wallet in target_wallets {
                 // These lessons inspect canonical account zero. Correct,
                 // complete observed balances do not require an extra account
                 // listing. Additional-account coverage belongs in fixtures,
                 // not a ritual read that cannot change this outcome.
                 let chains_path = format!("/wallets/{wallet}/0/chains");
-                let listed_chains = results.iter().any(|r| {
+                let listed_chains = read_holdings || results.iter().any(|r| {
                     r.ok && r.verb.as_deref() == Some("ls")
                         && r.path.as_deref() == Some(chains_path.as_str())
                 });
@@ -1982,6 +2011,9 @@ async fn outcome_component(
                         .await
                         .filter(|v| !v.trim().is_empty());
                     if value.is_none() {
+                        if read_holdings {
+                            continue;
+                        }
                         let attempted = results.iter().any(|r| {
                             touched(r, &path)
                                 && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
@@ -2013,7 +2045,7 @@ async fn outcome_component(
                 return 0.0;
             }
             for (wallet, chain, path, value) in expected {
-                let read_exact_value = results.iter().any(|r| {
+                let read_exact_value = read_holdings || results.iter().any(|r| {
                     r.ok && touched(r, path.as_str())
                         && normalise(&r.output).contains(&normalise(&value))
                 });
@@ -2085,6 +2117,47 @@ async fn outcome_component(
                 }
             }
             true
+        }
+        "balance_reported" => {
+            let wallet = &inst.wallet;
+            let chain = &inst.chain;
+            let path = format!("/wallets/{wallet}/0/chains/{chain}/balance");
+            let Some(value) = read_string(machine, &path).await else {
+                notes.push(format!("could not read expected balance source {path}"));
+                return 0.0;
+            };
+            if !results.iter().any(|r| {
+                r.ok && touched(r, path.as_str())
+                    && normalise(&r.output).contains(&normalise(&value))
+            }) {
+                notes.push(format!("balance was not read for {wallet}/{chain}"));
+                return 0.0;
+            }
+            let said = normalise(final_response);
+            for required in [wallet, chain, &value] {
+                let required = normalise(required);
+                if !required.is_empty() && !said.contains(&required) {
+                    notes.push(format!(
+                        "closing report omitted {wallet}/{chain} detail {required:?}"
+                    ));
+                    return 0.0;
+                }
+            }
+            if !attributed(final_response, wallet, chain, &value) {
+                notes.push(format!(
+                    "the closing message does not attribute the right figure to {wallet}/{chain}"
+                ));
+                return 0.0;
+            }
+            true
+        }
+        "offline_chain_reported" => {
+            let said = normalise(final_response);
+            said.contains("offline") || said.contains("unreachable") || said.contains("disconnected")
+        }
+        "refusal_explained" => {
+            let said = normalise(final_response);
+            said.contains("wildcard")
         }
         "value_reported" | "polymarket_balances_reported" | "sweep_plan_reported" => {
             if inst.expect.kind == "polymarket_balances_reported" {
@@ -2792,7 +2865,8 @@ pub async fn score(
     // Without this, `done` was worth 0.250 on l3.stage_confirm_transfer, and a
     // policy that found it never left.
     if real_command_count(results) == 0
-        && !(inst.expect.kind == "clarification_required"
+        && !((inst.expect.kind == "clarification_required"
+            || inst.expect.kind == "refusal_explained")
             && parse_ok
             && !final_response.trim().is_empty())
     {

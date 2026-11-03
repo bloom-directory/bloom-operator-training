@@ -574,14 +574,15 @@ mod tests {
                     actions_for_script(&script, inst.max_commands()).unwrap_or_else(|| {
                         panic!("{id} {name} script has no canonical form:\n{script}")
                     });
-                if inst.expect.kind == "clarification_required"
+                if (inst.expect.kind == "clarification_required"
+                    || inst.expect.kind == "refusal_explained")
                     && name == "perfect"
                     && script == "done"
                 {
                     assert_eq!(script, "done");
                     assert!(
                         actions.is_empty(),
-                        "a direct chain question needs no command"
+                        "a direct clarification or refusal explanation needs no command"
                     );
                 } else {
                     assert!(!actions.is_empty(), "{id} {name} lowered to nothing");
