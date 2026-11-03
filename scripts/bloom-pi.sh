@@ -48,9 +48,13 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 
     mkdir -p runs/serve
+    echo "waiting for GPU availability..." >&2
+    while ! BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} "$PY" -c 'import sys; sys.path.insert(0, "trainer"); from gpu import gpu_lease; import torch; gpu_lease(enabled=torch.cuda.is_available()).__enter__()' 2>/dev/null; do
+        sleep 4
+    done
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-1280} \
+      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
       nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
       >runs/serve/server.log 2>&1 &

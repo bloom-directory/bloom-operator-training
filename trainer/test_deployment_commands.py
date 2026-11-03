@@ -142,10 +142,11 @@ class DeploymentCommands(unittest.TestCase):
                     canonical_command(cmd, allow_writes=True)
                 self.assertEqual(str(ctx.exception), expected_msg)
 
-    def test_wildcard_refusal_suggests_holdings(self):
+    def test_wildcard_refusal_suggests_list_parent(self):
         with self.assertRaises(Refused) as ctx:
-            canonical_command("bloom vfs cat /wallets/*/holdings.json", allow_writes=True)
-        self.assertIn("For balances read wallets/<w>/<n>/holdings.json.", str(ctx.exception))
+            canonical_command("bloom vfs cat /wallets/*/balance", allow_writes=True)
+        self.assertIn("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths.", str(ctx.exception))
+        self.assertNotIn("holdings.json", str(ctx.exception))
 
     def test_generic_refusal_lists_accepted_forms(self):
         with self.assertRaises(Refused) as ctx:

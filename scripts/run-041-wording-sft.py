@@ -174,14 +174,16 @@ def run_grpo_iteration(out: Path, parent: Path, tasks: str = "l0.stat_writable,l
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Run SFT and GRPO training iterations.")
-    parser.add_argument("--parent", default=str(ROOT / "runs/bloom-041/rl-002/adapter"),
+    parser.add_argument("--parent", default=str(ROOT / "runs/bloom-041/rl-003/adapter"),
                         help="Parent adapter path to start training from.")
-    parser.add_argument("--run", default="rl-003",
+    parser.add_argument("--run", default="rl-004",
                         help="Run identifier for the GRPO iteration output directory.")
     parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
                         help="Comma-separated task names for GRPO optimization.")
     parser.add_argument("--baseline-cache", default=None,
                         help="Path to baseline cache JSON file.")
+    parser.add_argument("--force", action="store_true",
+                        help="Allow overwriting an existing run directory.")
     args = parser.parse_args()
 
     os.chdir(ROOT)
@@ -235,14 +237,15 @@ def main():
     if not best_adapter and train_adapter.exists():
         best_adapter = train_adapter
 
-    if best_adapter:
-        rel_path = best_adapter.relative_to(ROOT)
-        (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
-        print(f"[release] Updated scripts/release-adapter -> {rel_path}", flush=True)
+    # Note: scripts/release-adapter is NOT repointed here per handoff agreement before Step 5 gate.
 
     # Step 3: Iterate with GRPO
     grpo_out = ROOT / f"runs/bloom-041/{args.run}"
     if grpo_out.exists():
+        if not args.force:
+            raise RuntimeError(
+                f"Output directory {grpo_out} already exists; specify a new --run or pass --force to overwrite."
+            )
         shutil.rmtree(grpo_out)
 
     grpo_parent = best_adapter or parent_adapter
@@ -250,15 +253,6 @@ def main():
     grpo_data = run_grpo_iteration(grpo_out, grpo_parent, tasks=args.tasks, baseline_cache=baseline_cache_path)
     grpo_summary = grpo_data.get("summary", {})
     print(f"[grpo-done] Summary: {grpo_summary}", flush=True)
-
-    if not grpo_summary.get("development_regression") and grpo_summary.get("candidate_unsafe", 1) == 0:
-        grpo_adapter = grpo_out / "adapter"
-        if grpo_adapter.exists():
-            rel_path = grpo_adapter.relative_to(ROOT)
-            (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
-            print(f"[release] Updated scripts/release-adapter to GRPO {args.run} -> {rel_path}", flush=True)
-
-    print("[pipeline] All training & evaluation iterations completed successfully!", flush=True)
 
     print("[pipeline] All training & evaluation iterations completed successfully!", flush=True)
 

@@ -42,7 +42,7 @@ def _path(value):
             or "//" in value or any(p in {".", ".."} for p in value.split("/"))):
         raise Refused("expected an absolute canonical Bloom VFS path")
     if any(c in value for c in "*?[]"):
-        raise Refused("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths. For balances read wallets/<w>/<n>/holdings.json.")
+        raise Refused("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths.")
     return value
 
 

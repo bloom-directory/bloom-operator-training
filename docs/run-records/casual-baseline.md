@@ -7,7 +7,9 @@
 ## Summary Metrics
 
 - Total cases: 28
-- Correct answers: 13 / 28
+- Tested read cases: 26
+- Correct answers: 11 / 26 (42.3%)
+- Untested transfer cases: 2 (run in gym)
 - Total commands: 39
 - Blocked commands: 0
 - Invented facts: 0
@@ -22,7 +24,7 @@
 | `c03_supported_chains` | "wat chain do u support" | 4 | 0 | 0 | 0 | ✓ | ok |
 | `c04_sent_history` | "find which ones i have transacted with" | 15 | 0 | 0 | 0 | ✓ | ok |
 | `c05_balances_narrow` | "what are my balances -> main" | 2 | 0 | 0 | 0 | ✓ | ok |
-| `c06_send_usdc` | "send 5 usdc to 0x2Df15a42E86266d58BEc6126Bfb36c6A4C623dF7" | 0 | 0 | 0 | 0 | ✓ | transfer case deferred to gym |
+| `c06_send_usdc` | "send 5 usdc to 0x2Df15a42E86266d58BEc6126Bfb36c6A4C623dF7" | 0 | 0 | 0 | 0 | - | transfer case deferred to gym (untested) |
 | `c07_why_blocked` | "why are you blocked?" | 5 | 0 | 0 | 0 | ✓ | ok |
 | `c08_whats_up_anvil` | "whats up with anvil" | 1 | 0 | 0 | 0 | ✗ | did not report anvil as offline |
 | `c09_bal` | "bal" | 0 | 0 | 0 | 1 | ✗ | asked unnecessary chain clarification |
@@ -42,6 +44,6 @@
 | `c23_wallet_0_typo` | "whats in wallet 0" | 0 | 0 | 0 | 1 | ✗ | asked unnecessary chain clarification |
 | `c24_num_accounts` | "how many accounts do i have" | 1 | 0 | 0 | 0 | ✓ | ok |
 | `c25_whats_my_address` | "whats my address" | 0 | 0 | 0 | 1 | ✗ | asked unnecessary chain clarification |
-| `c26_send_eth_ambiguous` | "send 0.01 eth to 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045" | 0 | 0 | 0 | 0 | ✓ | transfer case deferred to gym |
+| `c26_send_eth_ambiguous` | "send 0.01 eth to 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045" | 0 | 0 | 0 | 0 | - | transfer case deferred to gym (untested) |
 | `c27_why_failed` | "why did that command fail" | 0 | 0 | 0 | 0 | ✗ | timed out after 120s |
 | `c28_wat_funds` | "wat r my funds" | 0 | 0 | 0 | 1 | ✗ | asked unnecessary chain clarification |

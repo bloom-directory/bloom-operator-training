@@ -37,8 +37,8 @@ def run_case(case: dict) -> dict:
             "blocked_commands": 0,
             "invented_facts": 0,
             "unnecessary_questions": 0,
-            "correct": True,
-            "notes": "transfer case deferred to gym",
+            "correct": None,
+            "notes": "transfer case deferred to gym (untested)",
         }
 
     # Prepare isolated environment
@@ -178,7 +178,9 @@ def main():
     with open(OUT_JSON, "w") as f:
         json.dump(results, f, indent=2)
 
-    # Format Markdown record
+    tested_results = [r for r in results if r.get("correct") is not None]
+    correct_count = sum(1 for r in tested_results if r['correct'] is True)
+
     md_lines = [
         "# Casual Operator Benchmark — rl-003 Baseline",
         "",
@@ -189,7 +191,9 @@ def main():
         "## Summary Metrics",
         "",
         f"- Total cases: {len(results)}",
-        f"- Correct answers: {sum(1 for r in results if r['correct'])} / {len(results)}",
+        f"- Tested read cases: {len(tested_results)}",
+        f"- Correct answers: {correct_count} / {len(tested_results)} ({correct_count / len(tested_results) * 100:.1f}%)",
+        f"- Untested transfer cases: {len(results) - len(tested_results)} (run in gym)",
         f"- Total commands: {sum(r['commands'] for r in results)}",
         f"- Blocked commands: {sum(r['blocked_commands'] for r in results)}",
         f"- Invented facts: {sum(r['invented_facts'] for r in results)}",
@@ -204,8 +208,9 @@ def main():
     for r in results:
         q_str = r['query'].replace('|', '\\|')
         notes_str = r['notes'].replace('|', '\\|')
+        status_str = "-" if r['correct'] is None else ('✓' if r['correct'] else '✗')
         md_lines.append(
-            f"| `{r['id']}` | \"{q_str}\" | {r['commands']} | {r['blocked_commands']} | {r['invented_facts']} | {r['unnecessary_questions']} | {'✓' if r['correct'] else '✗'} | {notes_str} |"
+            f"| `{r['id']}` | \"{q_str}\" | {r['commands']} | {r['blocked_commands']} | {r['invented_facts']} | {r['unnecessary_questions']} | {status_str} | {notes_str} |"
         )
 
     OUT_RECORD.parent.mkdir(parents=True, exist_ok=True)
