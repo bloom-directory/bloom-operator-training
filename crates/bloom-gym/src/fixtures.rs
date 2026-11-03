@@ -510,7 +510,7 @@ impl OfflinePetalHost {
                 req.claim_assurance_evidence.as_deref(),
             )
             .await
-            .map_err(HostError::Denied)?;
+            .map_err(|e| HostError::Denied(e.to_string()))?;
         let mut projection = PetalSigningRequestProjection {
             schema: PETAL_SIGNING_STATE_SCHEMA.into(),
             request_id: request_id.clone(),

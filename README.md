@@ -184,7 +184,7 @@ these fixtures for evaluation. This measures fixture generalization, not unseen
 task families. Normal OpenCode use against the real triad remains the practical
 completion test.
 
-The release training contract is pinned to Bloom 0.4.1 (`eab33bf5`), Broker
+The release training contract is pinned to Bloom PR #375 (`151a5284`), Broker
 `5a09d5ed`, Signer `c157444a`, and the v0.4.1 Petal releases. Collect and replay
 fresh data against this release; do not present 0.4.0 corpus certificates or
 scores as 0.4.1 evidence.
