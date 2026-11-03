@@ -42,7 +42,7 @@ def _path(value):
             or "//" in value or any(p in {".", ".."} for p in value.split("/"))):
         raise Refused("expected an absolute canonical Bloom VFS path")
     if any(c in value for c in "*?[]"):
-        raise Refused("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths")
+        raise Refused("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths. For balances read wallets/<w>/<n>/holdings.json.")
     return value
 
 
@@ -99,9 +99,12 @@ def canonical_command(command, *, allow_writes=False):
     inspection = argv in [["status"], ["--help"], ["-h"], ["--version"],
                           ["wallet", "list"], ["petals", "list"], ["petals", "ls"],
                           ["wallet", "--help"], ["petals", "--help"], ["vfs", "--help"]]
-    if len(argv) == 3 and argv[0] == "vfs" and argv[1] in {"ls", "cat", "stat"}:
-        _path(argv[2])
-        inspection = True
+    if argv and argv[0] == "vfs" and len(argv) > 1 and argv[1] in {"ls", "cat", "stat"}:
+        if len(argv) > 3:
+            raise Refused('VFS paths contain no spaces; did you mean one path? Run "bloom vfs ls <parent>" to see exact names.')
+        if len(argv) == 3:
+            _path(argv[2])
+            inspection = True
     mutation = False
     # Any absolute VFS write reaches Bloom. The daemon accepts or rejects the
     # route, and a fund movement still waits for the owner's ceremony. A
@@ -112,8 +115,10 @@ def canonical_command(command, *, allow_writes=False):
     if len(argv) == 3 and argv[:2] == ["wallet", "import"]:
         mutation = bool(argv[2]) and not argv[2].startswith("-")
     if not inspection and not (allow_writes and mutation):
-        raise Refused("command is outside the permitted inspection profile" if not allow_writes
-                      else "command is outside the supported Bloom command surface")
+        accepted = "accepted forms: bloom vfs ls|cat|stat <path>, bloom wallet list, bloom status, the inspection loop"
+        if not allow_writes:
+            raise Refused(f"command is outside the permitted inspection profile; {accepted}")
+        raise Refused(f"command not supported; {accepted}")
     canonical = shlex.join(["bloom", "-q", *argv])
     check_command(canonical, read_only=not allow_writes)
     return canonical
