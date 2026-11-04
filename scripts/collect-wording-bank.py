@@ -13,7 +13,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'trainer'))
 from collect import verify
-from gym import Gym, TRAIN, split_of, training_wordings, wording_index
+from gym import Gym, TRAIN, split_of, training_tasks, training_wordings, wording_index
 from supervisor import GymServer
 from trajectory import Corpus
 
@@ -36,7 +36,7 @@ def main():
     with GymServer(port=port, workers=2, startup_timeout=180, server_log=out / 'gym.log') as server:
         os.environ['GYM_URL'] = server.url
         gym = Gym(server.url)
-        tasks = sorted(row['id'] for row in gym.tasks())
+        tasks = sorted(row['id'] for row in training_tasks(gym.tasks()))
         path = out / 'corpus.jsonl'
         subprocess.run([sys.executable, '-u', 'trainer/collect.py', 'demonstrate', '--teacher', 'reference',
                         '--tasks', ','.join(tasks), '--per-wording', '1', '--seed-offset', str(args.seed_offset),

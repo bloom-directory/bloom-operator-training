@@ -26,7 +26,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
-from gym import Gym, TRAIN, split_of, wording_balanced_seeds
+from gym import Gym, TRAIN, split_of, training_tasks, wording_balanced_seeds
 from rollout import CachedStudentPolicy
 from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
@@ -837,7 +837,8 @@ def main():
             contract = gym.opencode_contract()
             health = gym.health()
             available_tasks = {t["id"] for t in gym.tasks()}
-            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
+            task_ids = (sorted(t["id"] for t in training_tasks(gym.tasks())) if args.tasks == "all"
+                        else args.tasks.split(","))
             if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
                 raise ValueError("Unknown or duplicate training tasks")
             if set(group_overrides) - set(task_ids):

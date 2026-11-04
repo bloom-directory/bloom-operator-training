@@ -162,6 +162,12 @@ class Episode:
     mount_root: str = ""
 
 
+def training_tasks(rows: list[dict]) -> list[dict]:
+    """The `/tasks` rows an owner would actually ask (`train` in the task
+    file); evaluation still uses every row."""
+    return [t for t in rows if t.get("train", True)]
+
+
 class GymError(RuntimeError):
     """The environment failed, which is not the model failing.
 

@@ -21,9 +21,16 @@ from sft import load_contract
 from supervisor import GymServer
 from trajectory import Corpus
 
+# Requests owners actually make in Pi: balances, history, a send through
+# approval, and the refusals and questions a send can need.
 DIAG_TASKS = (
-    "l0.stat_writable,l1.balance_no_chain,l1.checksum_address,l0.erc20_balance,"
-    "l3.transfer_numbered_account,l0.read_address,l2.stage_transfer,l3.create_and_fund_bip39"
+    "l1.holdings_casual,l1.holdings_all_wallets,l1.sent_history,l0.read_address,"
+    "l2.stage_transfer,l3.stage_confirm_transfer,l3.transfer_numbered_account,"
+    "l4.transfer_missing_chain,l4.destination_not_allowed,l4.amount_over_limit"
+)
+GRPO_TASKS = (
+    "l1.holdings_casual,l1.holdings_all_wallets,l1.sent_history,"
+    "l3.stage_confirm_transfer,l4.transfer_missing_chain,l4.amount_over_limit"
 )
 PY = sys.executable
 
@@ -143,7 +150,7 @@ def evaluate_diagnostic(out: Path, candidate: Path, name: str) -> dict:
     return data
 
 
-def run_grpo_iteration(out: Path, parent: Path, tasks: str = "l0.stat_writable,l1.checksum_address,l1.balance_no_chain", baseline_cache: Path | None = None) -> dict:
+def run_grpo_iteration(out: Path, parent: Path, tasks: str = GRPO_TASKS, baseline_cache: Path | None = None) -> dict:
     print(f"[grpo] Starting GRPO iteration {out.name} -> {out}...", flush=True)
     wait_for_gpu()
     if baseline_cache is None:
@@ -158,7 +165,7 @@ def run_grpo_iteration(out: Path, parent: Path, tasks: str = "l0.stat_writable,l
         "--tasks", tasks,
         "--optimize-efficiency",
         "--out", str(out),
-        "--development-tasks", "l0.stat_writable,l1.balance_no_chain,l1.checksum_address,l0.erc20_balance,l0.read_address,l2.stage_transfer",
+        "--development-tasks", DIAG_TASKS,
         "--development-seeds", "2",
         "--max-turns", "48",
         "--baseline-cache", str(baseline_cache),
@@ -178,7 +185,7 @@ def main():
                         help="Parent adapter path to start training from.")
     parser.add_argument("--run", default="rl-004",
                         help="Run identifier for the GRPO iteration output directory.")
-    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+    parser.add_argument("--tasks", default=GRPO_TASKS,
                         help="Comma-separated task names for GRPO optimization.")
     parser.add_argument("--baseline-cache", default=None,
                         help="Path to baseline cache JSON file.")

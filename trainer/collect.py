@@ -62,6 +62,7 @@ from gym import (  # noqa: E402
     Gym,
     GymError,
     seeds_for,
+    training_tasks,
     training_wordings,
     wording_balanced_seeds,
     wording_index,
@@ -1417,7 +1418,7 @@ def main() -> int:
         families = (
             [t for t in args.tasks.split(",") if t]
             if args.tasks
-            else [t["id"] for t in gym.tasks()]
+            else [t["id"] for t in training_tasks(gym.tasks())]
         )
         prompt_plan = None
         if args.prompt_plan:

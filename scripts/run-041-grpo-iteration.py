@@ -20,7 +20,7 @@ def main():
                         help="Parent adapter path.")
     parser.add_argument("--out", default=str(ROOT / "runs/bloom-041/rl-004"),
                         help="Output directory.")
-    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.holdings_casual,l1.sent_history,l1.balance_no_chain,l1.offline_chain",
+    parser.add_argument("--tasks", default="l1.holdings_casual,l1.holdings_all_wallets,l1.sent_history,l1.offline_chain,l3.stage_confirm_transfer,l4.transfer_missing_chain",
                         help="Training tasks.")
     parser.add_argument("--updates", default="5", help="Number of GRPO updates.")
     parser.add_argument("--prompts", default="5", help="Prompts per update.")
@@ -69,7 +69,7 @@ def main():
         "--tasks", args.tasks,
         "--optimize-efficiency",
         "--out", str(out),
-        "--development-tasks", "l0.stat_writable,l1.balance_no_chain,l1.checksum_address,l0.erc20_balance,l0.read_address,l2.stage_transfer",
+        "--development-tasks", "l1.holdings_casual,l1.holdings_all_wallets,l1.sent_history,l0.read_address,l2.stage_transfer,l3.stage_confirm_transfer,l4.transfer_missing_chain,l4.destination_not_allowed",
         "--development-seeds", "2",
         "--max-turns", "48",
         "--baseline-cache", str(ROOT / "runs/bloom-041/diagnostic-baseline.json"),
