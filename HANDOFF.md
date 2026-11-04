@@ -28,3 +28,17 @@ The one-command evaluator is `scripts/run-operator-baseline.py`. Preserve a
 separate frozen checkout and its gym binary before changing lessons. Candidate
 runs use that checkout and `--baseline <original manifest.json>`; equal seeds
 alone do not freeze questions when wording banks change.
+
+GPU released at the user's request. No owned model server, GPU evaluation or
+automatic training restart remains. Do not start another GPU job until the
+user returns it. The evaluation checkout is
+`../operator-v042-evaluation`, frozen at `4def91d`, with its own copied gym
+binary and pinned frontend/fixture artifacts under `.tools`.
+All four explicit production-CLI checks passed. The full integration run
+finished 89 passed, one reset-race failure, 11 ignored; the focused shifted
+reference rerun continues in `runs/v042-shift-reset.log` (CPU only).
+The attempted two-episode evaluation preflight did not run: its GPU lease
+refused startup while memory was still occupied. No full baseline exists yet.
+Remaining: baseline, 100-episode grader review plus fresh 50, missing families,
+wordings, verified balanced corpus, SFT, paired evaluation and owner release
+gates. Do not describe this as a trained or finished adapter.
