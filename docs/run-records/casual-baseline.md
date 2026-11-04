@@ -1,5 +1,7 @@
 # Casual Operator Benchmark — rl-003 Baseline
 
+> **Void (2026-11-04).** Graded by an earlier `run-casual-eval.py` that passed by default or used hard-coded balances, and (for rl-004) run against a stopped development Triad. Do not compare against these numbers; rerun with the current runner.
+
 **Date:** 2026-11-02 23:40:02 -03
 **Adapter:** `runs/bloom-041/rl-003/adapter`
 **Environment:** Real Triad v0.4.1 (no `holdings.json`), pinned OpenCode 1.18.16

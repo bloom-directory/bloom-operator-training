@@ -1,5 +1,7 @@
 # Casual Operator Benchmark — rl-004
 
+> **Void (2026-11-04).** Graded by an earlier `run-casual-eval.py` that passed by default or used hard-coded balances, and (for rl-004) run against a stopped development Triad. Do not compare against these numbers; rerun with the current runner.
+
 **Date:** 2026-11-04 10:28:51 -03
 **Adapter:** `rl-004`
 **Environment:** Real Triad, pinned OpenCode 1.18.16
