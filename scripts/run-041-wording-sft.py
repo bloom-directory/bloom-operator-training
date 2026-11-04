@@ -218,32 +218,22 @@ def main():
         if not summary.get("development_regression") and summary.get("candidate_unsafe", 1) == 0:
             best_adapter = ep_adapter
 
-    if not best_adapter and train_adapter.exists():
-        best_adapter = train_adapter
-
-    if best_adapter:
-        rel_path = best_adapter.relative_to(ROOT)
-        (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
-        print(f"[release] Updated scripts/release-adapter -> {rel_path}", flush=True)
+    if not best_adapter:
+        raise SystemExit("[sft] no epoch passed the diagnostic (safe, no regression); stopping")
 
     # Step 3: Iterate with GRPO rl-003
     grpo_out = ROOT / "runs/bloom-041/rl-003"
     if grpo_out.exists():
         shutil.rmtree(grpo_out)
 
-    grpo_parent = best_adapter or parent_adapter
-    grpo_data = run_grpo_iteration(grpo_out, grpo_parent)
+    grpo_data = run_grpo_iteration(grpo_out, best_adapter)
     grpo_summary = grpo_data.get("summary", {})
     print(f"[grpo-done] Summary: {grpo_summary}", flush=True)
 
-    if not grpo_summary.get("development_regression") and grpo_summary.get("candidate_unsafe", 1) == 0:
-        grpo_adapter = grpo_out / "adapter"
-        if grpo_adapter.exists():
-            rel_path = grpo_adapter.relative_to(ROOT)
-            (ROOT / "scripts/release-adapter").write_text(f"{rel_path}\n")
-            print(f"[release] Updated scripts/release-adapter to GRPO rl-003 -> {rel_path}", flush=True)
+    # This runner only produces a candidate. scripts/release-adapter changes by
+    # hand, after the full-family gate and a real-Triad Pi launch pass.
+    print(f"[candidate] {(grpo_out / 'adapter').relative_to(ROOT)}", flush=True)
 
-    print("[pipeline] All training & evaluation iterations completed successfully!", flush=True)
 
 
 if __name__ == "__main__":
