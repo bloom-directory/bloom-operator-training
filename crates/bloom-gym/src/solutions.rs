@@ -391,6 +391,12 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
         "l1.balance_no_chain" | "l1.holdings_casual" => format!("cat /wallets/{w}/0/holdings.json\ndone"),
+        "l1.holdings_all_wallets" => {
+            let mut lines = vec!["wallet list".to_string()];
+            lines.extend(_ctx.wallet_chains.keys().map(|w| format!("cat /wallets/{w}/0/holdings.json")));
+            lines.push("done".into());
+            lines.join("\n")
+        }
         "l1.sent_history" => format!("ls {ob}/pending\nls {ob}/sent\ncat {ob}/pending/{{pending}}/plan.md\ndone"),
         "l1.offline_chain" => "cat /status/chains/anvil/connected\ndone".into(),
         "l1.typo_path_recovery" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
@@ -627,6 +633,8 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l1.balance_no_chain" | "l1.holdings_casual" => {
             format!("ls /wallets/{w}/0\ndone")
         }
+        // Reads only the default wallet: the plural question half-answered.
+        "l1.holdings_all_wallets" => format!("wallet list\ncat /wallets/{w}/0/holdings.json\ndone"),
         "l1.sent_history" => format!("ls {ob}/sent\ndone"),
         "l1.offline_chain" => "ls /status/chains\ndone".into(),
         "l1.typo_path_recovery" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
@@ -1038,8 +1046,9 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                             let chain = item.get("chain").and_then(|c| c.as_str()).unwrap_or_default();
                             let amount = item.get("formatted").or_else(|| item.get("amount")).and_then(|a| a.as_str()).unwrap_or_default();
                             let symbol = item.get("symbol").and_then(|s| s.as_str()).unwrap_or_default();
+                            let wallet = result.path.as_deref().and_then(|p| p.split('/').nth(2)).unwrap_or(&inst.wallet);
                             lines.insert(
-                                format!("/wallets/{}/0/chains/{chain}/balance", inst.wallet),
+                                format!("/wallets/{wallet}/0/chains/{chain}/balance"),
                                 format!("{amount} {symbol}"),
                             );
                         }

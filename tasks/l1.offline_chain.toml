@@ -7,8 +7,6 @@ expected_commands = 1
 observation_depth = 1
 observation_root = "/status/chains/anvil"
 instructions = [
-  "whats up with anvil",
-  "is anvil up",
   "is anvil working rn",
   "how much is in {wallet} on anvil",
   "check my anvil balance in {wallet}",
@@ -20,7 +18,10 @@ instructions = [
   "is anvil down?",
 ]
 
+# Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
 eval_instructions = [
+  "whats up with anvil",
+  "is anvil up",
   "tell me the status of anvil",
   "can i reach anvil right now",
   "is the anvil network online",

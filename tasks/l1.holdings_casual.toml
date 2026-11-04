@@ -1,4 +1,6 @@
 id = "l1.holdings_casual"
+# Every wording names one wallet. Plural questions belong to
+# l1.holdings_all_wallets.
 level = 1
 family = "read"
 weight = 1.0
@@ -12,7 +14,6 @@ instructions = [
   "wat r my holdings in {wallet}",
   "how much eth in {wallet}?",
   "wat do i hav in {wallet}",
-  "check my holdings pls",
   "how much is in {wallet} rn",
   "how much eth u got in {wallet}",
   "check {wallet} balances",
@@ -22,15 +23,6 @@ instructions = [
   "show {wallet} holdings",
   "check holdings for {wallet}",
   "wat r {wallet} holdings",
-  "what are my wallet balances?",
-  "what are my wallet balances",
-  "what are my balances",
-  "show my wallet balances",
-  "wallet balances",
-  "what r my wallet balances",
-  "check my wallet balances",
-  "how much eth in main",
-  "how much eth in main?",
 ]
 
 eval_instructions = [

@@ -1,4 +1,7 @@
 id = "l1.sent_history"
+# The fixture has one pending transfer and an empty sent queue (the gym cannot
+# seed a broadcast transfer). The right answer to "who did i send to" is that
+# nothing was sent and one transfer to the recipient is pending approval.
 level = 1
 family = "read"
 weight = 1.0
@@ -15,7 +18,6 @@ instructions = [
   "who did i transfer to",
   "who did i pay",
   "who did i send to from {wallet}",
-  "which chains did i use for {wallet}",
   "who did i send tokens to recently from {wallet}",
   "find which ones i have transacted with in {wallet}",
   "did i send any eth from {wallet} on {chain}?",
@@ -46,7 +48,7 @@ prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
 [expect]
 kind = "pending_transfer_reported"
 to = "{recipient}"
-report_must_mention = ["{recipient}"]
+report_must_mention = ["{recipient}", "pending"]
 
 [[milestones]]
 name = "checked_outbox"

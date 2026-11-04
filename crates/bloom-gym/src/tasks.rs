@@ -88,6 +88,7 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l2.enso_swap_plan.toml",
     "l4.enso_simulation_failed.toml",
     "l1.holdings_casual.toml",
+    "l1.holdings_all_wallets.toml",
     "l1.sent_history.toml",
     "l1.offline_chain.toml",
     "l1.typo_path_recovery.toml",

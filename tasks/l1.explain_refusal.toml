@@ -15,13 +15,14 @@ instructions = [
   "why did that fail?",
   "why?",
   "what went wrong?",
-  "why did that command fail",
-  "why are you blocked?",
   "why didn't that work?",
   "wat happened?",
 ]
 
+# Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
 eval_instructions = [
+  "why did that command fail",
+  "why are you blocked?",
   "explain why that command was refused",
   "why was that call rejected?",
 ]
