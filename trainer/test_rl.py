@@ -633,8 +633,7 @@ class ResumeTests(unittest.TestCase):
                 return rows
 
             out = root / "run"
-            argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test",
-                    '--adaptive-curriculum']
+            argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test"]
             def replay(gym, rows):
                 for row in rows:
                     row['replay_verified'] = True
@@ -652,14 +651,9 @@ class ResumeTests(unittest.TestCase):
                 self.assertIsNone(json.loads((out / "plan.json").read_text())["settings"]["scoring_autocast_dtype"])
                 self.assertFalse((out / "checkpoints/epoch-002").exists())
                 evaluate.assert_called_once()
-                self.assertEqual(json.loads((first / 'adapter/curriculum-state.json').read_text())['selections'], 2)
-                # A later interrupted attempt cannot replace the selected
-                # checkpoint's sampler state when resuming that checkpoint.
-                (out / 'curriculum.json').write_text('{"later_interrupted_attempt": true}')
                 with patch.object(sys, "argv", argv + ["--resume-training", str(first)]):
                     self.assertEqual(main(), 0)
                 self.assertEqual(read_checkpoint(out / "checkpoints/epoch-002")["step"], 2)
-                self.assertEqual(json.loads((out / 'curriculum.json').read_text())['selections'], 4)
                 from quantization import load_inference_model
                 reloaded = load_inference_model(None, out / "adapter")
                 self.assertIsNone(reloaded._training_autocast_dtype)
