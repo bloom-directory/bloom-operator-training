@@ -59,7 +59,7 @@ class GymServer:
     ):
         self.port = port
         self.workers = workers
-        self.binary = Path(binary or DEFAULT_BIN)
+        self.binary = Path(binary or os.environ.get("GYM_BIN", DEFAULT_BIN))
         self.log_dir = Path(log_dir) if log_dir else None
         self.threshold_mib = threshold_mib
         self.startup_timeout = startup_timeout

@@ -100,16 +100,23 @@ struct CachedPackage {
     meta: bloom_petals::meta::PetalMeta,
 }
 
-fn copy_public_store(source: &std::path::Path, destination: &std::path::Path) -> Result<()> {
+fn copy_public_store(source: &std::path::Path, destination: &std::path::Path, immutable: bool) -> Result<()> {
     std::fs::create_dir_all(destination)?;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;
         let target = destination.join(entry.file_name());
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            copy_public_store(&entry.path(), &target)?;
+            copy_public_store(&entry.path(), &target, immutable)?;
         } else if kind.is_file() {
-            std::fs::copy(entry.path(), target)?;
+            // Objects and package artifacts are immutable by content hash.
+            // Metadata/owners and every guest's private store remain copies.
+            if immutable && target.exists() {
+                continue;
+            }
+            if !immutable || std::fs::hard_link(entry.path(), &target).is_err() {
+                std::fs::copy(entry.path(), target)?;
+            }
         } else {
             bail!("nonregular file in verified fixture package store");
         }
@@ -163,6 +170,7 @@ fn install_cached_package(
         copy_public_store(
             &package.store.base().join(directory),
             &destination.base().join(directory),
+            matches!(directory, "objects" | "packages"),
         )?;
     }
     Ok(package.meta.clone())
