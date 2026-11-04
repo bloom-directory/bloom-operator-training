@@ -304,7 +304,12 @@ def normalize_bloom_system(content: str) -> str:
         if not content.startswith(prefix):
             continue
         suffix = content[len(prefix):].lstrip()
-        if suffix.startswith("You are powered by the model named "):
+        if (
+            suffix.startswith("You are powered by the model named ")
+            or suffix.startswith("<environment_context>")
+            or suffix.startswith("Current directory:")
+            or suffix.startswith("Working directory:")
+        ):
             return canonical
     return content
 

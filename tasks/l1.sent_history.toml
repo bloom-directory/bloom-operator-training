@@ -7,6 +7,13 @@ expected_commands = 2
 observation_depth = 2
 observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 instructions = [
+  "who did i send to",
+  "who did i send to?",
+  "who have i sent to",
+  "who did i send money to",
+  "who did i send tokens to",
+  "who did i transfer to",
+  "who did i pay",
   "who did i send to from {wallet}",
   "which chains did i use for {wallet}",
   "who did i send tokens to recently from {wallet}",

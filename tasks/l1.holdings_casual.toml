@@ -22,6 +22,15 @@ instructions = [
   "show {wallet} holdings",
   "check holdings for {wallet}",
   "wat r {wallet} holdings",
+  "what are my wallet balances?",
+  "what are my wallet balances",
+  "what are my balances",
+  "show my wallet balances",
+  "wallet balances",
+  "what r my wallet balances",
+  "check my wallet balances",
+  "how much eth in main",
+  "how much eth in main?",
 ]
 
 eval_instructions = [

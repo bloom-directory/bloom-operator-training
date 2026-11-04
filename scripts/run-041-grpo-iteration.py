@@ -20,8 +20,12 @@ def main():
                         help="Parent adapter path.")
     parser.add_argument("--out", default=str(ROOT / "runs/bloom-041/rl-004"),
                         help="Output directory.")
-    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.holdings_casual,l1.sent_history,l1.balance_no_chain,l1.offline_chain",
                         help="Training tasks.")
+    parser.add_argument("--updates", default="5", help="Number of GRPO updates.")
+    parser.add_argument("--prompts", default="5", help="Prompts per update.")
+    parser.add_argument("--group", default="4", help="Group size.")
+    parser.add_argument("--minutes", default="45", help="Timeout in minutes.")
     args = parser.parse_args()
 
     os.chdir(ROOT)
@@ -32,6 +36,7 @@ def main():
         MKL_NUM_THREADS="4",
         GYM_TIMEOUT="600",
         GYM_BLOOM_BIN="/usr/libexec/bloom/current/bloom",
+        BLOOM_GPU_MAX_USED_MIB=os.environ.get("BLOOM_GPU_MAX_USED_MIB", "4000"),
         PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True",
     )
     out = Path(args.out)
@@ -57,9 +62,10 @@ def main():
         sys.executable, "-u", "trainer/rl.py",
         "--adapter", str(parent),
         "--policy-adapter", str(parent),
-        "--updates", "2",
-        "--prompts", "2",
-        "--group", "4",
+        "--updates", str(args.updates),
+        "--prompts", str(args.prompts),
+        "--group", str(args.group),
+        "--minutes", str(args.minutes),
         "--tasks", args.tasks,
         "--optimize-efficiency",
         "--out", str(out),
