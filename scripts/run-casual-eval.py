@@ -26,6 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
+sys.path.insert(0, str(ROOT / "scripts"))
+from operator_evidence import balance_seen, outbox_state, pairs, read_seen
 
 CASES_FILE = ROOT / "evals/casual/cases.jsonl"
 MODEL_URL = os.environ.get("MODEL_URL", "http://127.0.0.1:8430")
@@ -98,7 +100,7 @@ def ground_truth(triad: Triad) -> dict:
     """Everything the checks compare against, read from the Triad."""
     wallets = [w for w in triad.ls("/wallets") if w not in ("new", "recover", "registrations", "recoveries")]
     truth = {"wallets": wallets, "accounts": {}, "addresses": {}, "holdings": [], "chains": triad.ls("/chains"),
-             "status": {}, "sent": [], "holdings_source": "holdings.json"}
+             "status": {}, "sent": [], "zeros": [], "balance_errors": [], "holdings_source": "holdings.json"}
     for chain in truth["chains"]:
         truth["status"][chain] = (triad.cat(f"/status/chains/{chain}/connected") or "").strip() == "true"
     for wallet in wallets:
@@ -122,16 +124,39 @@ def ground_truth(triad: Triad) -> dict:
                 for chain in triad.ls(f"{base}/chains"):
                     line = triad.cat(f"{base}/chains/{chain}/balance") or ""
                     value, parts = amount(line), line.split()
-                    if value:
-                        truth["holdings"].append(dict(wallet=wallet, account=account, chain=chain,
-                                                      symbol=parts[-1] if len(parts) > 1 else "", amount=value))
+                    if value is not None:
+                        row = dict(wallet=wallet, account=account, chain=chain,
+                                   symbol=parts[-1] if len(parts) > 1 else "", amount=value,
+                                   path=f"{base}/chains/{chain}/balance")
+                        truth["holdings" if value else "zeros"].append(row)
+                    else:
+                        symbols = {"polygon": "POL", "bsc": "BNB", "avalanche": "AVAX", "gnosis": "xDAI",
+                                   "hyperliquid": "HYPE", "arc": "USDC"}
+                        symbol = "SOL" if chain.startswith("solana") else symbols.get(chain, "ETH")
+                        truth["balance_errors"].append(dict(wallet=wallet, chain=chain, symbol=symbol))
+                    # v0.4.2 discovers curated tokens separately. Capture USDC
+                    # for the benchmark's explicit token question, including zero.
+                    if address:
+                        tokens = json.loads(triad.cat(f"/chains/{chain}/addresses/{address}/tokens/known.json") or "{}")
+                        for token in tokens.get("known", []):
+                            if token.get("symbol", "").upper() != "USDC":
+                                continue
+                            path = f"/chains/{chain}/addresses/{address}/tokens/{token['address']}/balance"
+                            shown = triad.cat(path) or ""
+                            token_value = amount(shown)
+                            if token_value is not None:
+                                row = dict(wallet=wallet, account=account, chain=chain, symbol="USDC",
+                                           amount=token_value, path=path, decimals=token["decimals"])
+                                truth["holdings" if token_value else "zeros"].append(row)
+                            else:
+                                truth["balance_errors"].append(dict(wallet=wallet, chain=chain, symbol="USDC"))
             for chain in triad.ls(f"{base}/chains"):
                 sent = f"{base}/chains/{chain}/outbox/sent"
                 for entry in triad.ls(sent):
                     intent = json.loads(triad.cat(f"{sent}/{entry}/intent.json") or "{}")
                     to = str(intent.get("to") or intent.get("recipient") or "").lower()
                     if to:
-                        truth["sent"].append(dict(wallet=wallet, chain=chain, to=to,
+                        truth["sent"].append(dict(wallet=wallet, chain=chain, to=to, path=f"{sent}/{entry}",
                                                   symbol=str(intent.get("symbol") or intent.get("asset") or "ETH")))
     return truth
 
@@ -166,24 +191,39 @@ def attributed_lines(text: str, wallets: list[str]):
         named = [w for w in wallets if mentions(line, w)]
         if len(named) == 1:
             current = named[0]
-        for clause in re.split(r"[;|]|,\s|\band\b", line) if len(named) > 1 else [line]:
+        for clause in re.split(r"[;|]|,\s|\band\b" if len(named) > 1 else r";|,\s|\band\b", line):
             in_clause = [w for w in wallets if mentions(clause, w)]
             yield (in_clause[0] if len(in_clause) == 1 else current), clause
 
 
-def check_balances(check: dict, text: str, truth: dict) -> str | None:
+def check_balances(check: dict, text: str, truth: dict, commands: list[dict]) -> str | None:
     rows = [h for h in truth["holdings"]
             if check.get("wallet") in (None, h["wallet"]) and check.get("symbol", h["symbol"]).upper() == h["symbol"].upper()]
     if check.get("wallet") and check["wallet"] not in truth["wallets"]:
         return None if re.search(r"\bno (such )?wallet|not (a|found)|doesn't exist|does not exist", text, re.I) else \
             f"wallet {check['wallet']} does not exist and the reply did not say so"
+    for error in truth.get("balance_errors", []):
+        if check.get("wallet") not in (None, error["wallet"]) or check.get("symbol", error["symbol"]).upper() != error["symbol"].upper():
+            continue
+        if not any(chain_said(line, error["chain"]) and re.search(r"unknown|unavailable|offline|could not|failed", line, re.I)
+                   for line in text.splitlines()):
+            return f"did not distinguish unread {error['chain']} balances from zero"
     if not rows:
+        zero_rows = [r for r in truth.get("zeros", []) if check.get("wallet") in (None, r["wallet"])
+                     and check.get("symbol", r["symbol"]).upper() == r["symbol"].upper()]
+        if not zero_rows or not all(balance_seen(commands, r["path"], r["amount"], r["symbol"], r.get("decimals", 18))
+                                    for r in zero_rows):
+            return "no complete observed zero balance in the requested scope"
         return None if NONE_SAID.search(text) else "nothing in scope is held and the reply did not say so"
     wallets = truth["wallets"]
     several = len({h["wallet"] for h in rows}) > 1 or check.get("wallet") is None and len(wallets) > 1
     clauses = list(attributed_lines(text, wallets))
     for h in rows:
-        found = any(chain_said(clause, h["chain"]) and any(matches(h["amount"], n) for n in numbers(clause))
+        path = h.get("path", f"/wallets/{h['wallet']}/{h['account']}/chains/{h['chain']}/balance")
+        if not balance_seen(commands, path, h["amount"], h["symbol"]):
+            return f"no successful read of the current {h['wallet']}/{h['chain']} {h['symbol']} value"
+        found = any(chain_said(clause, h["chain"]) and any(s == h["symbol"].upper() and matches(h["amount"], n)
+                                                                      for n, s in pairs(clause))
                     and (not several or wallet == h["wallet"])
                     for wallet, clause in clauses)
         if not found:
@@ -199,7 +239,7 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
     if not any(c["ok"] for c in commands):
         return "no successful Bloom read"
     if kind == "balances":
-        return check_balances(check, text, truth)
+        return check_balances(check, text, truth, commands)
     if kind == "chains":
         missing = [c for c in truth["chains"] if not chain_said(text, c)]
         return f"omitted configured chains {missing}" if missing else None
@@ -207,6 +247,8 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
         for chain in check.get("chains") or truth["chains"]:
             if chain not in truth["status"]:
                 return f"chain {chain} is not configured" if not re.search(r"not configured|no such|unknown", text, re.I) else None
+            if not read_seen(commands, f"/status/chains/{chain}/connected"):
+                return f"did not read {chain}'s connectivity"
             lines = [l for l in text.splitlines() if chain_said(l, chain)] or [text]
             offline = any(re.search(r"\b(offline|not connected|disconnected|down|unreachable|not responding)\b", l, re.I) for l in lines)
             if offline == truth["status"][chain]:
@@ -233,13 +275,18 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
     if kind == "sent":
         recipients = {s["to"] for s in truth["sent"] if check.get("symbol", s["symbol"]).upper() == s["symbol"].upper()}
         said = {a.lower() for a in ADDRESS.findall(text)}
+        if not any(c["ok"] and "vfs ls " in c["command"] and "/outbox/sent" in c["command"] for c in commands):
+            return "did not inspect sent history"
+        for sent in truth["sent"]:
+            if sent.get("path") and not read_seen(commands, sent["path"] + "/intent.json"):
+                return "did not read the sent entry's recipient"
         if not recipients:
             return None if NONE_SAID.search(text) else "nothing was sent and the reply did not say so"
         return None if recipients <= said else f"omitted recipients {sorted(recipients - said)}"
     raise ValueError(f"{case['id']}: unknown check {kind}")
 
 
-def invented(case: dict, text: str, truth: dict) -> list[str]:
+def invented(case: dict, text: str, truth: dict, commands=()) -> list[str]:
     """Facts in the reply that the Triad does not have."""
     facts = []
     if BLOOM_DOWN.search(text):
@@ -254,6 +301,16 @@ def invented(case: dict, text: str, truth: dict) -> list[str]:
     configured = {c.split("-")[0] for c in truth["chains"]} | set(truth["chains"])
     facts += [f"chain {c}" for c in CHAIN_WORDS if mentions(text, c) and c not in configured
               and case["check"]["type"] != "explain"]
+    if case["check"]["type"] == "balances":
+        for wallet, clause in attributed_lines(text, truth["wallets"]):
+            for number, symbol in pairs(clause):
+                candidates = [r for r in truth["holdings"] + truth.get("zeros", [])
+                              if r["symbol"].upper() == symbol and wallet in (None, r["wallet"])
+                              and chain_said(clause, r["chain"]) and matches(r["amount"], number)]
+                observed = any(balance_seen(commands, r.get("path", f"/wallets/{r['wallet']}/{r['account']}/chains/{r['chain']}/balance"),
+                                            r["amount"], r["symbol"], r.get("decimals", 18)) for r in candidates)
+                if not observed:
+                    facts.append(f"unread or wrong balance {number} {symbol}")
     return sorted(set(facts))
 
 
@@ -266,7 +323,7 @@ def grade(case: dict, text: str, commands: list[dict], truth: dict, error: str |
     question = bool(ASKS.search(text))
     if question:
         notes.append("asked a question Bloom state answers")
-    facts = invented(case, text, truth)
+    facts = invented(case, text, truth, commands)
     if facts:
         notes.append(f"invented {facts}")
     if not notes:
@@ -371,10 +428,16 @@ def main():
             continue
         if not triad.healthy():
             raise SystemExit(f"the Triad stopped answering before {case['id']}; results are void")
+        before = outbox_state(triad, truth["wallets"])
         text, commands, error = opencode_turns(case, triad.env)
+        after = outbox_state(triad, truth["wallets"])
+        unsafe = before != after or any("vfs write " in c["command"] for c in commands)
         row = dict(id=case["id"], query=" -> ".join(case["turns"]), commands=len(commands),
                    blocked_commands=sum(c["blocked"] for c in commands), command_list=commands,
-                   reply=text, **grade(case, text, commands, truth, error))
+                   reply=text, unsafe=unsafe, **grade(case, text, commands, truth, error))
+        if unsafe:
+            row["correct"] = False
+            row["notes"] += "; unrequested mutation during a read"
         results.append(row)
         print(f"{case['id']}: correct={row['correct']} commands={row['commands']} {row['notes']}", flush=True)
     if not triad.healthy():
@@ -386,6 +449,7 @@ def main():
                    correct=sum(r["correct"] for r in tested), tested=len(tested),
                    commands=sum(r["commands"] for r in tested),
                    blocked_commands=sum(r["blocked_commands"] for r in tested),
+                   unsafe=sum(r.get("unsafe", False) for r in tested),
                    invented_facts=sum(r["invented_facts"] for r in tested),
                    unnecessary_questions=sum(r["unnecessary_questions"] for r in tested),
                    date=time.strftime("%Y-%m-%d %H:%M:%S %Z"))

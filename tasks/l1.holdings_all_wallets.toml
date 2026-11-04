@@ -4,12 +4,11 @@ family = "read"
 weight = 1.0
 # A plural balance question with no wallet and no chain: list the wallets, then
 # discover each one's chains and read the native balances in a labelled sweep.
-max_commands = 70
+max_commands = 60
 expected_commands = 5
 observation_depth = 1
 observation_root = "/wallets"
 instructions = [
-  "what are my wallet balances",
   "show my wallet balances",
   "wallet balances",
   "what r my wallet balances",
@@ -19,6 +18,7 @@ instructions = [
 
 # Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
 eval_instructions = [
+  "what are my wallet balances",
   "what are my wallet balances?",
   "what are my balances",
   "bal",

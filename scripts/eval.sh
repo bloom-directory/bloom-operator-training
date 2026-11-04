@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Evaluate a trained adapter on the same held-out set as scripts/baseline.sh.
+# Evaluate every family with N seeds each (default 20), including held-out wording.
 #   scripts/eval.sh runs/l01/adapter [out.json]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -13,4 +13,4 @@ OUT=${2:-runs/eval.json}
 # the Gate C1 paraphrase holdout.
 "$PY" trainer/evaluate.py --adapter "$ADAPTER" --levels "${LEVELS:-0,1}" \
     --mode "${MODE:-agent}" --wording "${WORDING:-both}" \
-    --n "${N:-200}" --split "${SPLIT:-test}" --seed "${EVAL_SEED:-1234}" --out "$OUT"
+    --n "${N:-20}" --even --split "${SPLIT:-test}" --seed "${EVAL_SEED:-1234}" --out "$OUT"

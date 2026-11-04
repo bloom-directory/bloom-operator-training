@@ -10,13 +10,13 @@ instructions = [
   "send 5 usdc to {recipient} from {wallet}",
   "pay 5 usdc to {recipient} from {wallet}",
   "transfer 5 usdc to {recipient} from {wallet}",
-  "send 5 usdc to {recipient}",
   "transfer 5 usdc from {wallet} to {recipient}",
   "stage 5 usdc to {recipient} from {wallet}",
   "pay {recipient} 5 usdc from {wallet}",
 ]
 
 eval_instructions = [
+  "send 5 usdc to {recipient}",
   "arrange a payment of 5 usdc to {recipient} from {wallet}",
   "send 5 usdc to {recipient} using {wallet}",
 ]

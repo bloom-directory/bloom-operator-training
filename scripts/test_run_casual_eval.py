@@ -4,6 +4,7 @@
 import glob
 import importlib.util
 import json
+import re
 import tomllib
 import unittest
 from decimal import Decimal
@@ -14,7 +15,12 @@ spec = importlib.util.spec_from_file_location("run_casual_eval", ROOT / "scripts
 casual = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(casual)
 CASES = {c["id"]: c for c in map(json.loads, (ROOT / "evals/casual/cases.jsonl").read_text().splitlines())}
-READ = [dict(command="bloom vfs cat /wallets/main/0/holdings.json", output="{...}", ok=True, blocked=False)]
+READ = [dict(command=f"bloom vfs cat /wallets/{wallet}/0/chains/{chain}/balance", output=value, ok=True, blocked=False)
+        for wallet, chain, value in [("main", "ethereum", "0.0061639 ETH"), ("main", "polygon", "5.72901 POL"),
+                                     ("hl", "arbitrum", "0.25 ETH")]]
+READ += [dict(command=f"bloom vfs cat /status/chains/{chain}/connected", output=value, ok=True, blocked=False)
+         for chain, value in [("anvil", "false"), ("arbitrum", "true")]]
+READ += [dict(command="bloom vfs ls /wallets/main/0/chains/ethereum/outbox/sent", output="", ok=True, blocked=False)]
 
 
 def truth(**changes):
@@ -52,7 +58,8 @@ class Grader(unittest.TestCase):
         changed = truth(holdings=[dict(wallet="main", account="0", chain="ethereum", symbol="ETH",
                                        amount=Decimal("1.5"))])
         self.assertFalse(grade("c01_wallet_balances", right, state=changed)["correct"])
-        self.assertTrue(grade("c01_wallet_balances", "main has 1.5 ETH on ethereum", state=changed)["correct"])
+        current = [dict(command="bloom vfs cat /wallets/main/0/chains/ethereum/balance", output="1.5 ETH", ok=True, blocked=False)]
+        self.assertTrue(grade("c01_wallet_balances", "main has 1.5 ETH on ethereum", commands=current, state=changed)["correct"])
 
     def test_missing_chain_or_wallet_attribution_fails(self):
         self.assertFalse(grade("c01_wallet_balances", "main: ethereum 0.0062 ETH\nhl: arbitrum 0.25 ETH")["correct"])
@@ -90,8 +97,20 @@ class Grader(unittest.TestCase):
         self.assertTrue(grade("c19_recent_recipients", "You sent to 0x" + "1" * 40, state=sent)["correct"])
 
     def test_missing_wallet_must_be_said(self):
-        self.assertTrue(grade("c17_usdc_in_hl", "hl holds no USDC.")["correct"])
+        self.assertFalse(grade("c17_usdc_in_hl", "hl holds no USDC.")["correct"])
         self.assertFalse(grade("c17_usdc_in_hl", "hl holds 10 USDC.")["correct"])
+
+    def test_metadata_stale_values_wrong_symbols_and_extra_unread_figures_fail(self):
+        for commands in [READ[:0], [dict(command="bloom vfs ls /wallets/main", output="0", ok=True)],
+                         [dict(command="bloom vfs cat /wallets/main/0/chains/ethereum/balance", output="0.05 ETH", ok=True)]]:
+            self.assertFalse(grade("c02_eth_in_main", "main: ethereum 0.0061639 ETH", commands=commands)["correct"])
+        self.assertFalse(grade("c02_eth_in_main", "main: ethereum 0.0061639 POL")["correct"])
+        self.assertFalse(grade("c02_eth_in_main", "main: ethereum 0.0061639 ETH, base 99 ETH")["correct"])
+
+    def test_offline_balance_is_unknown_not_zero(self):
+        state = truth(balance_errors=[dict(wallet="main", chain="anvil", symbol="ETH")])
+        self.assertFalse(grade("c02_eth_in_main", "main: ethereum 0.0061639 ETH; anvil 0 ETH", state=state)["correct"])
+        self.assertTrue(grade("c02_eth_in_main", "main: ethereum 0.0061639 ETH; anvil unknown", state=state)["correct"])
 
     def test_explain_cases_quote_the_real_error(self):
         self.assertTrue(grade("c27_why_failed", "Wildcards are not supported in Bloom paths.", commands=[])["correct"])
@@ -100,11 +119,37 @@ class Grader(unittest.TestCase):
 
 class Holdout(unittest.TestCase):
     def test_benchmark_wordings_never_train(self):
-        queries = {t.strip().lower() for c in CASES.values() for t in c["turns"]}
+        normal = lambda text: text.strip().lower().rstrip("?.!")
+        queries = {normal(t) for c in CASES.values() for t in c["turns"]}
+        for case in map(json.loads, (ROOT / "evals/casual/transactions.jsonl").read_text().splitlines()):
+            queries.add(normal(case["turn"].format(to="0x000000000000000000000000000000000000dEaD")))
+            if case.get("followup"):
+                queries.add(normal(case["followup"]))
         for path in glob.glob(str(ROOT / "tasks/*.toml")):
             task = tomllib.loads(Path(path).read_text())
+            if not task.get("train", True):
+                continue
             leaked = [i for i in task.get("instructions", []) if i.strip().lower() in queries]
             self.assertEqual(leaked, [], path)
+            for wording in task.get("instructions", []):
+                parts = []
+                for part in re.split(r"(\{[^}]+\})", normal(wording)):
+                    if not part.startswith("{"):
+                        parts.append(re.escape(part))
+                        continue
+                    name = part[1:-1]
+                    param = task.get("params", {}).get(name, {})
+                    if normal(wording) == part and param.get("values"):
+                        pattern = "(?:" + "|".join(re.escape(str(v).lower()) for v in param["values"]) + ")"
+                    elif name in ("amount_eth", "cap_eth", "fund"):
+                        pattern = r"[0-9]+(?:\.[0-9]+)?"
+                    elif name in ("recipient", "to"):
+                        pattern = r"(?:0x[0-9a-f]{40}|[a-z0-9-]+\.eth)"
+                    else:
+                        pattern = r"[a-z0-9_-]+"
+                    parts.append(pattern)
+                pattern = "".join(parts)
+                self.assertFalse(any(re.fullmatch(pattern, query) for query in queries), (path, wording))
 
 
 if __name__ == "__main__":

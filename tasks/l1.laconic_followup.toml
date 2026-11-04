@@ -12,7 +12,6 @@ context = [
   { role = "assistant", content = "Across your wallets, {wallet} holds {fund} ETH on {chain}. Would you like details on {wallet}?" },
 ]
 instructions = [
-  "{wallet}",
   "just {wallet}",
   "{wallet} pls",
   "yes, {wallet}",
@@ -22,6 +21,7 @@ instructions = [
 ]
 
 eval_instructions = [
+  "{wallet}",
   "narrow it down to {wallet}",
   "{wallet} please",
 ]

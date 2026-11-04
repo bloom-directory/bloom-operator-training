@@ -4,15 +4,13 @@ id = "l1.holdings_casual"
 level = 1
 family = "read"
 weight = 1.0
-max_commands = 70
+max_commands = 60
 expected_commands = 3
 observation_depth = 1
 observation_root = "/wallets/{wallet}"
 instructions = [
-  "how much eth in {wallet}",
   "wat do i have in {wallet}",
   "wat r my holdings in {wallet}",
-  "how much eth in {wallet}?",
   "wat do i hav in {wallet}",
   "how much is in {wallet} rn",
   "how much eth u got in {wallet}",
@@ -26,6 +24,8 @@ instructions = [
 ]
 
 eval_instructions = [
+  "how much eth in {wallet}",
+  "how much eth in {wallet}?",
   "what's the balance in {wallet} right now?",
   "wat holdings do i have in {wallet}",
   "show {wallet} holdings pls",

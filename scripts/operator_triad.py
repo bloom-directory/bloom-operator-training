@@ -153,13 +153,36 @@ class DevTriad:
                       'expected_genesis_base58 = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"'])
         (self.root / "local.toml").write_text("\n".join(lines))
 
+    def tokens(self):
+        address = self.cli("wallet", "address", "main").strip()
+        for chain in CHAINS:
+            self.rpc(chain, "eth_chainId", [])
+            known = json.loads(self.cat(f"/chains/{chain}/addresses/{address}/tokens/known.json"))["known"]
+            for token in known:
+                symbol = token["symbol"]
+                if not re.fullmatch(r"[A-Za-z0-9.]{1,16}", symbol):
+                    raise ValueError("invalid curated fixture symbol")
+                encoded = symbol.encode().hex()
+                replies = ["0" * 64, f'{token["decimals"]:064x}', f'{32:064x}{len(symbol):064x}{encoded:0<64}']
+                dispatch, bodies, data = "", "", ""
+                offset, data_offset = 53, 95
+                for selector, response in zip(("70a08231", "313ce567", "95d89b41"), replies):
+                    length = len(response) // 2
+                    dispatch += f"63{selector}60003560e01c1461{offset:04x}57"
+                    bodies += f"5b60{length:02x}61{data_offset:04x}60003960{length:02x}6000f3"
+                    data += response
+                    offset += 14
+                    data_offset += length
+                self.rpc(chain, "anvil_setCode", [token["address"], f"0x{dispatch}60006000fd{bodies}{data}"])
+        print("curated tokens return real zero-balance ERC-20 reads on local nodes", flush=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--triad-env", required=True)
     parser.add_argument("--root", required=True)
     parser.add_argument("--driver", required=True)
-    parser.add_argument("action", choices=["init", "config"])
+    parser.add_argument("action", choices=["init", "config", "tokens"])
     args = parser.parse_args()
     getattr(DevTriad(args.triad_env, args.root, args.driver), args.action)()
 
