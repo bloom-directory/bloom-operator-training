@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Wait for GPU lease cooperatively and run Bloom 0.4.1 GRPO rl-002 update."""
+"""Wait for GPU lease cooperatively and run Bloom 0.4.1 GRPO update."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,15 @@ from gpu import gpu_lease
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Run GRPO iteration.")
+    parser.add_argument("--parent", default=str(ROOT / "runs/bloom-041/sft-rl-004/training/checkpoints/epoch-001/adapter"),
+                        help="Parent adapter path.")
+    parser.add_argument("--out", default=str(ROOT / "runs/bloom-041/rl-004"),
+                        help="Output directory.")
+    parser.add_argument("--tasks", default="l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+                        help="Training tasks.")
+    args = parser.parse_args()
+
     os.chdir(ROOT)
     os.environ.update(
         HF_HUB_OFFLINE="1",
@@ -24,17 +34,17 @@ def main():
         GYM_BLOOM_BIN="/usr/libexec/bloom/current/bloom",
         PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True",
     )
-    out = ROOT / "runs/bloom-041/rl-002"
+    out = Path(args.out)
     if out.exists():
         shutil.rmtree(out)
 
-    parent = ROOT / "runs/bloom-041/sft-repair-006/training/checkpoints/epoch-002/adapter"
+    parent = Path(args.parent)
 
-    print("[grpo-wait] Waiting cooperatively for GPU lease...", flush=True)
+    print(f"[grpo-wait] Waiting cooperatively for GPU lease for {out.name}...", flush=True)
     while True:
         try:
             with gpu_lease():
-                print("[grpo-lease] GPU lease acquired! Starting GRPO rl-002...", flush=True)
+                print(f"[grpo-lease] GPU lease acquired! Starting GRPO {out.name}...", flush=True)
                 break
         except BlockingIOError:
             time.sleep(10)
@@ -50,7 +60,7 @@ def main():
         "--updates", "2",
         "--prompts", "2",
         "--group", "4",
-        "--tasks", "l0.stat_writable,l1.checksum_address,l1.balance_no_chain",
+        "--tasks", args.tasks,
         "--optimize-efficiency",
         "--out", str(out),
         "--development-tasks", "l0.stat_writable,l1.balance_no_chain,l1.checksum_address,l0.erc20_balance,l0.read_address,l2.stage_transfer",
@@ -58,7 +68,7 @@ def main():
         "--max-turns", "48",
         "--baseline-cache", str(ROOT / "runs/bloom-041/diagnostic-baseline.json"),
     ]
-    log_path = ROOT / "runs/bloom-041/rl-002.log"
+    log_path = out.parent / f"{out.name}.log"
     with log_path.open("w") as log:
         p = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
         if p.returncode != 0:
