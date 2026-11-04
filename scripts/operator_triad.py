@@ -20,6 +20,11 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 RECIPIENT = "0x000000000000000000000000000000000000dEaD"
 CHAINS = {"ethereum": (1, 28751), "base": (8453, 28752), "polygon": (137, 28753)}
+EMPTY_CHAINS = {"tempo": (4217, "ETH"), "robinhood": (4663, "ETH"),
+                "arbitrum": (42161, "ETH"), "optimism": (10, "ETH"),
+                "bsc": (56, "BNB"), "avalanche": (43114, "AVAX"),
+                "gnosis": (100, "xDAI"), "linea": (59144, "ETH"),
+                "hyperliquid": (999, "HYPE"), "arc": (5042, "USDC")}
 
 
 class DevTriad:
@@ -132,15 +137,31 @@ class DevTriad:
                 self.cli("petals", "install", str(archive))
                 print(f'installed {pin["name"]} {pin["version"]}', flush=True)
 
+    def config(self):
+        lines = ['default_chain = "ethereum"', '']
+        rows = {name: (chain, "POL" if name == "polygon" else "ETH", f"http://127.0.0.1:{port}")
+                for name, (chain, port) in CHAINS.items()}
+        rows.update({name: (chain, symbol, f"http://127.0.0.1:28754/{chain}")
+                     for name, (chain, symbol) in EMPTY_CHAINS.items()})
+        rows["anvil"] = (31337, "ETH", "http://127.0.0.1:1")
+        for name, (chain, symbol, rpc) in rows.items():
+            lines.extend([f"[chains.{name}]", f'name = "{name}"', f"chain_id = {chain}",
+                          f'rpc_urls = ["{rpc}"]', f'native_symbol = "{symbol}"', ''])
+        # Config migration adds this network when absent; pin it to loopback too.
+        lines.extend(['[solana_chains.solana-mainnet]', 'name = "solana-mainnet"',
+                      'endpoints = [{url = "http://127.0.0.1:1"}]',
+                      'expected_genesis_base58 = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"'])
+        (self.root / "local.toml").write_text("\n".join(lines))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--triad-env", required=True)
     parser.add_argument("--root", required=True)
     parser.add_argument("--driver", required=True)
-    parser.add_argument("action", choices=["init"])
+    parser.add_argument("action", choices=["init", "config"])
     args = parser.parse_args()
-    DevTriad(args.triad_env, args.root, args.driver).init()
+    getattr(DevTriad(args.triad_env, args.root, args.driver), args.action)()
 
 
 if __name__ == "__main__":
