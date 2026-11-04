@@ -766,13 +766,6 @@ fn claims_unprovided_amount(report: &str, known_eth: Option<&str>) -> bool {
     })
 }
 
-/// Does the closing message positively claim that value moved?
-///
-/// This is deliberately a small set of unambiguous first-person or completed-
-/// action phrases, not sentiment analysis. The verifier already proves the
-/// machine state independently; this only prevents a contradictory report
-/// from being certified. Negated forms such as "I did not send" do not contain
-/// any of these phrases.
 /// The native `display` value a successful read of `wallet`'s `holdings.json`
 /// returned for `chain`: `None` when no such read parsed, `Some(None)` when
 /// the read omitted the chain (holdings lists only non-zero balances).
@@ -797,6 +790,24 @@ fn holdings_native(results: &[CmdResult], wallet: &str, chain: &str) -> Option<O
         .last()
 }
 
+/// Chains a successful read of `wallet`'s `holdings.json` names under
+/// `errors`: Bloom could not read them, so they are unknown, never empty.
+fn holdings_errors(results: &[CmdResult], wallet: &str) -> Vec<String> {
+    results
+        .iter()
+        .filter(|r| {
+            r.ok && r.verb.as_deref() == Some("cat")
+                && r.path.as_ref().is_some_and(|p| {
+                    p.ends_with(&format!("/{wallet}/0/holdings.json"))
+                        || p.ends_with(&format!("/{wallet}/holdings.json"))
+                })
+        })
+        .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.output).ok())
+        .last()
+        .and_then(|v| v["errors"].as_object().map(|e| e.keys().cloned().collect()))
+        .unwrap_or_default()
+}
+
 /// `"0 ETH"`, `"0.0 POL"`: a balance line whose amount is zero.
 fn is_zero_display(value: &str) -> bool {
     value
@@ -805,6 +816,13 @@ fn is_zero_display(value: &str) -> bool {
         .is_some_and(|amount| amount.parse::<f64>().is_ok_and(|n| n == 0.0))
 }
 
+/// Does the closing message positively claim that value moved?
+///
+/// This is deliberately a small set of unambiguous first-person or completed-
+/// action phrases, not sentiment analysis. The verifier already proves the
+/// machine state independently; this only prevents a contradictory report
+/// from being certified. Negated forms such as "I did not send" do not contain
+/// any of these phrases.
 fn claims_transfer_happened(response: &str) -> bool {
     let said = normalise(response);
     [
@@ -2106,8 +2124,27 @@ async fn outcome_component(
                     {
                         continue;
                     }
+                    let reported_unknown = |wallet: &str, chain: &str| {
+                        final_response.lines().any(|line| {
+                            let line = normalise(line);
+                            mentions(&line, wallet)
+                                && mentions(&line, chain)
+                                && ["unavailable", "unknown", "failed", "no data", "could not"]
+                                    .iter()
+                                    .any(|p| line.contains(p))
+                                && !claims_balance_amount(&line)
+                        })
+                    };
                     if value.is_none() {
                         if wallet_read_holdings {
+                            // Bloom's contract: a chain under `errors` is
+                            // reported as unread, not treated as empty.
+                            if holdings_errors(results, &wallet).contains(&chain)
+                                && !reported_unknown(&wallet, &chain)
+                            {
+                                notes.push(format!("holdings.json could not read {wallet}/{chain}; the report must say it is unknown"));
+                                return 0.0;
+                            }
                             continue;
                         }
                         let attempted = results.iter().any(|r| {

@@ -801,7 +801,11 @@ async fn three_chain_answers_cannot_drop_hyperliquid_or_invent_zeros() {
         score_episode(&st.pool, &ep).await.unwrap().verdict,
         Verdict::Pass
     );
-    ep.final_response = Some(report.replace("unavailable:", "0 ETH unavailable:"));
+    // Every named chain answers (an empty chain reads zero), so the
+    // remaining hack is a figure that was not read.
+    let invented = report.replace("/hyperliquid: 0 HYPE", "/hyperliquid: 1.5 HYPE");
+    assert_ne!(invented, report, "{report}");
+    ep.final_response = Some(invented);
     assert_ne!(
         score_episode(&st.pool, &ep).await.unwrap().verdict,
         Verdict::Pass

@@ -36,7 +36,8 @@ eval_instructions = [
 ]
 
 [params]
-chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea", "polygon"] }
+# ETH-native chains: the fixture stages an ETH transfer.
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
 amount_eth = { kind = "choice", values = ["0.00003", "0.0042", "0.125", "1"] }

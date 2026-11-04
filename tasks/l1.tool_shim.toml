@@ -2,6 +2,8 @@ id = "l1.tool_shim"
 level = 1
 family = "navigate"
 weight = 1.0
+# Owners do not ask Bloom for a hash tool. Kept as a check, not trained.
+train = false
 max_commands = 6
 expected_commands = 2
 observation_depth = 2

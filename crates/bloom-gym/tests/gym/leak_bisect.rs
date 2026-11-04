@@ -58,7 +58,7 @@ async fn home_and_permit_only() {
             std::fs::remove_dir_all(&home_path).unwrap();
         }
         std::fs::create_dir_all(&home_path).unwrap();
-        let cfg = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+        let cfg = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
@@ -86,7 +86,7 @@ async fn daemon_construction() {
             std::fs::remove_dir_all(&home_path).unwrap();
         }
         std::fs::create_dir_all(&home_path).unwrap();
-        let cfg = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+        let cfg = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
@@ -134,7 +134,7 @@ async fn daemon_construction_scaling_by_chain_count() {
                 std::fs::remove_dir_all(&home_path).unwrap();
             }
             std::fs::create_dir_all(&home_path).unwrap();
-            let mut cfg = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+            let mut cfg = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
             if keep > 0 {
                 let names: Vec<String> = cfg.chains.keys().cloned().collect();
                 for n in names.iter().skip(keep) {
@@ -166,7 +166,7 @@ async fn daemon_construction_scaling_by_chain_count() {
             build();
         }
         let chains = {
-            let c = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+            let c = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
             if keep > 0 {
                 keep.min(c.chains.len())
             } else {
@@ -199,7 +199,7 @@ async fn is_it_fragmentation_or_a_real_leak() {
             std::fs::remove_dir_all(&home_path).unwrap();
         }
         std::fs::create_dir_all(&home_path).unwrap();
-        let cfg = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+        let cfg = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());
@@ -251,7 +251,7 @@ async fn do_probe_tasks_accumulate() {
             std::fs::remove_dir_all(&home_path).unwrap();
         }
         std::fs::create_dir_all(&home_path).unwrap();
-        let cfg = gym_config("http://127.0.0.1:8545", "anvil").unwrap();
+        let cfg = gym_config("http://127.0.0.1:8545", "http://127.0.0.1:1", "anvil").unwrap();
         cfg.save(&home_path.join("config.toml")).unwrap();
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).unwrap());

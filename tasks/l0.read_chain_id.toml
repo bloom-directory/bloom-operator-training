@@ -2,6 +2,8 @@ id = "l0.read_chain_id"
 level = 0
 family = "read"
 weight = 1.0
+# Owners do not ask Bloom for a chain id. Kept as a check, not trained.
+train = false
 max_commands = 4
 expected_commands = 1
 observation_depth = 2

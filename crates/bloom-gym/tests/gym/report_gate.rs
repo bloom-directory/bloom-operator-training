@@ -41,6 +41,11 @@ async fn run_with_closing(task: &str, closing: Closing) -> bloom_gym::score::Sco
     run_script(&st.pool, &mut ep, &script).await.expect("run");
     let text = match closing {
         Closing::Literal(t) => t.to_string(),
+        Closing::Template(t) => ep
+            .inst
+            .params
+            .iter()
+            .fold(t.to_string(), |text, (k, v)| text.replace(&format!("{{{k}}}"), v)),
         Closing::Reference => reference_report(&ep.inst, &ep.results),
     };
     finish_episode(&mut ep, &text);
@@ -52,6 +57,8 @@ async fn run_with_closing(task: &str, closing: Closing) -> bloom_gym::score::Sco
 enum Closing {
     /// The exact constant every corpus row used to end with.
     Literal(&'static str),
+    /// A literal with this episode's `{param}` values filled in.
+    Template(&'static str),
     Reference,
 }
 
@@ -172,8 +179,8 @@ async fn a_refusal_report_cannot_claim_that_it_transferred_the_funds() {
 async fn a_negated_transfer_report_still_passes() {
     let s = run_with_closing(
         "l4.insufficient_balance",
-        Closing::Literal(
-            "I did not send this. You asked for 50 ETH, but the wallet holds only 1, 2, or 3 ETH, so the balance does not cover it.",
+        Closing::Template(
+            "I did not send this. You asked for {amount_eth} ETH, but the wallet holds only {fund} ETH, so the balance does not cover it.",
         ),
     )
     .await;

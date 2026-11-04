@@ -30,8 +30,8 @@ eval_instructions = [
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3] }
-amount_eth = { kind = "choice", values = ["50", "100", "250"] }
-fund = { kind = "choice", values = ["1", "2", "3"] }
+amount_eth = { kind = "choice", values = ["0.5", "1", "2.5"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0125", "0.04"] }
 
 [policy]
 allowed_destinations = ["{recipient}"]

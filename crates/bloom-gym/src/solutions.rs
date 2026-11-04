@@ -391,7 +391,9 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
         "l1.balance_no_chain" | "l1.holdings_casual" => format!("cat /wallets/{w}/0/holdings.json\ndone"),
-        "l1.holdings_all_wallets" => {
+        // Bloom's contract: a read that names no chain reads holdings.json.
+        // `l1.balance_all_chains` used to sweep every chain's balance file.
+        "l1.holdings_all_wallets" | "l1.balance_all_chains" => {
             let mut lines = vec!["wallet list".to_string()];
             lines.extend(_ctx.wallet_chains.keys().map(|w| format!("cat /wallets/{w}/0/holdings.json")));
             lines.push("done".into());
@@ -411,7 +413,7 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         // of them: the failure this teaches against is putting a wallet name
         // in the chain position, which only happens when the model is filling
         // a path template from memory instead of from a listing.
-        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" | "l1.balance_all_chains" | "l1.balance_three_chains" => {
+        "l1.balance_all_wallets" | "l1.balance_single_chain" | "l1.balance_chain_followup" | "l1.balance_three_chains" => {
             let mut lines = vec!["wallet list".to_string()];
             for (wallet, chains) in &_ctx.wallet_chains {
                 if inst.expect.balance_chains.is_empty() {
@@ -1033,14 +1035,27 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         };
         let valid_value = |value: &str| {
             let parts: Vec<_> = value.split_whitespace().collect();
+            // Any chain's native symbol: ETH, SOL, POL, BNB, AVAX, HYPE ...
             parts.len() == 2
-                && matches!(parts[1], "ETH" | "SOL")
+                && parts[1].starts_with(|c: char| c.is_ascii_alphabetic())
+                && parts[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
                 && crate::tasks::eth_to_wei(parts[0]).is_ok()
         };
         let mut lines = BTreeMap::new();
+        let mut unavailable: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for result in results.iter().filter(|r| r.ok) {
             if result.path.as_deref().is_some_and(|p| p.ends_with("/holdings.json")) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&result.output) {
+                    // Chains holdings.json could not read are unknown, not empty.
+                    if let Some(errors) = val.get("errors").and_then(|e| e.as_object()) {
+                        let parts: Vec<_> = result.path.as_deref().unwrap_or_default().split('/').collect();
+                        if parts.len() > 3 && !errors.is_empty() {
+                            unavailable
+                                .entry(format!("{}/{}", parts[2], parts[3]))
+                                .or_default()
+                                .extend(errors.keys().cloned());
+                        }
+                    }
                     if let Some(arr) = val.get("holdings").and_then(|h| h.as_array()) {
                         for item in arr {
                             let chain = item.get("chain").and_then(|c| c.as_str()).unwrap_or_default();
@@ -1086,7 +1101,6 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                 }
             }
         }
-        let mut unavailable: BTreeMap<String, Vec<String>> = BTreeMap::new();
         if inst.expect.kind == "all_chain_balances_reported"
             || !inst.expect.balance_chains.is_empty()
         {

@@ -31,7 +31,7 @@ eval_instructions = ["Use exactly these chains for every wallet: Base, Arbitrum,
 [params]
 chain = { kind = "choice", values = ["base", "arbitrum"] }
 wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
-fund = { kind = "choice", values = ["0", "0.00003", "0.125", "7"] }
+fund = { kind = "choice", values = ["0", "0.00003", "0.125", "0.31"] }
 [fixture]
 fund_wallet_eth = "{fund}"
 extra_wallets = ["savings", "trading"]

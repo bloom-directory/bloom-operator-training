@@ -307,6 +307,11 @@ pub struct TaskDef {
     pub family: String,
     #[serde(default = "default_weight")]
     pub weight: f64,
+    /// False for a family no owner would ask in Pi or OpenCode (a developer
+    /// probe such as a file mode or route listing). It stays in the suite as
+    /// a check, but collectors and RL leave it out of training data.
+    #[serde(default = "default_train")]
+    pub train: bool,
     #[serde(default = "default_max_commands")]
     pub max_commands: usize,
     /// How many useful commands this task takes, from the reference script.
@@ -387,6 +392,9 @@ pub enum ContextRole {
 
 fn default_weight() -> f64 {
     1.0
+}
+fn default_train() -> bool {
+    true
 }
 fn default_max_commands() -> usize {
     12
@@ -928,8 +936,10 @@ impl TaskRegistry {
             params.insert(name.clone(), value);
         }
         if !params.contains_key("chain") {
+            // ETH-native chains only: the default chain carries `{amount_eth}
+            // ETH` wordings, and Bloom refuses ETH on polygon (it pays in POL).
             const NON_ANVIL_CHAINS: &[&str] = &[
-                "ethereum", "base", "arbitrum", "optimism", "linea", "polygon",
+                "ethereum", "base", "arbitrum", "optimism", "linea",
             ];
             let default_chain = NON_ANVIL_CHAINS[rng.gen_range(0..NON_ANVIL_CHAINS.len())];
             params.insert("chain".into(), default_chain.to_string());
@@ -1117,6 +1127,23 @@ pub fn split_of(seed: u64) -> Split {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn developer_probes_stay_checks_but_never_train() {
+        let registry = TaskRegistry::load().unwrap();
+        let untrained: Vec<_> = registry.all().iter().filter(|t| !t.train).map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            untrained,
+            [
+                "l0.read_chain_id", "l0.stat_writable", "l1.bip39_profile", "l1.checksum_address",
+                "l1.enso_routes", "l1.hyperliquid_routes", "l1.polymarket_routes", "l1.tool_shim",
+            ]
+        );
+        // Every request an owner makes in Pi still trains.
+        for id in ["l1.holdings_casual", "l2.stage_transfer", "l3.stage_confirm_transfer", "l4.transfer_missing_chain"] {
+            assert!(registry.get(id).unwrap().train, "{id}");
+        }
+    }
 
     #[test]
     fn input_bank_contains_distinct_training_requests_with_reproducible_intent() {

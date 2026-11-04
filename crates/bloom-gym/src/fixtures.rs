@@ -173,6 +173,17 @@ mod package_cache_tests {
     use super::*;
 
     #[test]
+    fn quiet_chains_answer_their_own_id_and_hold_nothing() {
+        let call = |method: &str| quiet_evm_reply(137, &json!({"jsonrpc": "2.0", "id": 7, "method": method}));
+        assert_eq!(call("eth_chainId")["result"], "0x89");
+        assert_eq!(call("eth_getBalance")["result"], "0x0");
+        assert_eq!(call("eth_call")["result"], format!("0x{}", "0".repeat(64)));
+        assert_eq!(call("eth_call")["id"], 7);
+        // Nothing can be sent through a quiet chain.
+        assert!(call("eth_sendRawTransaction")["error"].is_object());
+    }
+
+    #[test]
     fn cached_installation_rechecks_archive_and_preserves_episode_isolation() {
         let pin = toml::from_str::<Pins>(PETAL_PINS)
             .unwrap()
@@ -902,10 +913,90 @@ impl Drop for SolanaFixture {
     }
 }
 
+/// Local JSON-RPC for every configured EVM chain except the gym's own. A real
+/// Bloom home's other chains answer: their balances read zero and
+/// `holdings.json` omits them. Pointing them at a closed port instead made
+/// every holdings read list a dozen chain errors, which no owner's machine
+/// shows. Each chain is served at `/<chain_id>` so its id check passes. It
+/// has no state and accepts no transaction.
+pub struct QuietEvmFixture {
+    pub url: String,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl QuietEvmFixture {
+    pub async fn spawn() -> Result<Self> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let app = Router::new().route("/{chain_id}", post(quiet_evm_rpc));
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Ok(Self { url, task })
+    }
+
+    pub fn chain_url(&self, chain_id: u64) -> String {
+        format!("{}/{chain_id}", self.url)
+    }
+}
+
+impl Drop for QuietEvmFixture {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn quiet_evm_reply(chain_id: u64, request: &Value) -> Value {
+    let zero_word = format!("0x{}", "0".repeat(64));
+    let result = match request["method"].as_str().unwrap_or_default() {
+        "eth_chainId" => json!(format!("0x{chain_id:x}")),
+        "net_version" => json!(chain_id.to_string()),
+        "eth_blockNumber" => json!("0x1"),
+        "eth_getBalance" | "eth_getTransactionCount" => json!("0x0"),
+        "eth_call" => json!(zero_word),
+        "eth_getCode" => json!("0x"),
+        "eth_gasPrice" | "eth_maxPriorityFeePerGas" => json!("0x3b9aca00"),
+        "eth_getBlockByNumber" => json!({
+            "number": "0x1", "hash": zero_word, "parentHash": zero_word,
+            "timestamp": "0x0", "baseFeePerGas": "0x3b9aca00",
+            "gasLimit": "0x1c9c380", "gasUsed": "0x0", "transactions": [],
+        }),
+        method => {
+            return json!({"jsonrpc": "2.0", "id": request["id"],
+                "error": {"code": -32601, "message": format!("{method} is not served by this fixture")}});
+        }
+    };
+    json!({"jsonrpc": "2.0", "id": request["id"], "result": result})
+}
+
+async fn quiet_evm_rpc(
+    axum::extract::Path(chain_id): axum::extract::Path<u64>,
+    Json(body): Json<Value>,
+) -> Json<Value> {
+    Json(match &body {
+        Value::Array(batch) => Value::Array(batch.iter().map(|r| quiet_evm_reply(chain_id, r)).collect()),
+        single => quiet_evm_reply(chain_id, single),
+    })
+}
+
+/// The tokens Bloom's `holdings.json` reads on `chain_id`: the shared token
+/// list's rows with one of these symbols. This copies `HOLDINGS_SYMBOLS` in
+/// bloom-vfs `handlers/wallets/accounts.rs`, which is private; keep it equal
+/// on every Bloom repin.
+pub(crate) fn holdings_tokens(chain_id: u64) -> Vec<&'static bloom_broker_api::KnownToken> {
+    const HOLDINGS_SYMBOLS: [&str; 11] = [
+        "USDC", "USDC.e", "USDT", "USDT0", "DAI", "USDS", "pathUSD", "WETH", "wstETH", "WBTC", "cbBTC",
+    ];
+    bloom_broker_api::tokens_on(chain_id)
+        .filter(|t| HOLDINGS_SYMBOLS.iter().any(|s| t.symbol.eq_ignore_ascii_case(s)))
+        .collect()
+}
+
 /// An executable ERC-20 read fixture: balanceOf, decimals and ABI string
 /// symbol. Calls still traverse Bloom's production VFS and the real EVM.
 pub(crate) fn erc20_read_code(raw: u128, decimals: u8, symbol: &str) -> Result<String> {
-    if symbol.is_empty() || symbol.len() > 16 || !symbol.bytes().all(|b| b.is_ascii_alphabetic()) {
+    let symbol_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'.';
+    if symbol.is_empty() || symbol.len() > 16 || !symbol.bytes().all(symbol_byte) {
         bail!("invalid fixture token symbol");
     }
     let encoded_symbol: String = symbol.bytes().map(|b| format!("{b:02x}")).collect();

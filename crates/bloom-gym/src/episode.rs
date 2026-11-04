@@ -389,6 +389,15 @@ async fn arrange(
     let rpc = slot.rpc.clone();
     let machine = slot.machine()?;
 
+    // On a real chain the major tokens are contracts and an unfunded holder
+    // reads zero. Without code at those addresses every `holdings.json` on
+    // the gym chain reported its tokens as unreadable. Fixtures below that
+    // fund a token overwrite its code.
+    for token in crate::fixtures::holdings_tokens(crate::env::fixture_chain_id(&inst.chain)?) {
+        let code = crate::fixtures::erc20_read_code(0, token.decimals, &token.symbol)?;
+        rpc.call("anvil_setCode", serde_json::json!([&token.address, code])).await?;
+    }
+
     if inst.def.fixture.enso_configured {
         machine
             .vfs()
@@ -487,7 +496,7 @@ async fn arrange(
         let intent = serde_json::json!({
             "kind": "send",
             "to": to,
-            "value": format!("{eth} eth"),
+            "value": format!("{eth} {}", crate::env::native_symbol(&inst.chain)),
             "chain": inst.chain,
         });
         let p = VfsPath::parse(&format!("{}/new.tx", inst.outbox()))

@@ -37,7 +37,7 @@ eval_instructions = [
 [params]
 chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
-fund = { kind = "choice", values = ["3", "7", "10", "21"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
 
 [fixture]
 fund_wallet_eth = "{fund}"

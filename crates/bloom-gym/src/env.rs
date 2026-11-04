@@ -165,6 +165,7 @@ impl Machine {
 pub struct EnvSlot {
     pub cli_transport: Option<crate::cli_transport::CliTransport>,
     solana: crate::fixtures::SolanaFixture,
+    quiet: crate::fixtures::QuietEvmFixture,
     #[allow(dead_code)]
     anvil: AnvilGuard,
     pub rpc: AnvilRpc,
@@ -231,25 +232,17 @@ pub fn host_can_mount() -> bool {
 /// leaving the gym waiting on a network that must not be reached.
 const UNREACHABLE_LOOPBACK: &str = "http://127.0.0.1:1";
 
-/// One chain from Bloom's `Config::local_default`, pointed at a closed port.
-///
-/// The names match `default_chains` in the pinned bloom-proto. The public
-/// RPC URLs are not copied: a projected chain must fail on this machine, not
-/// answer with Anvil's balance and not dial the network.
-fn unreachable_known_chain(name: &str, chain_id: u64, op_stack: bool) -> ChainSpec {
-    let mut spec = ChainSpec::anvil_default();
-    spec.name = name.to_string();
-    spec.chain_id = chain_id;
-    spec.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
+/// Point a chain spec at one local endpoint and drop its public ones.
+fn local_only(mut spec: ChainSpec, url: &str) -> ChainSpec {
+    spec.rpc_urls = vec![url.to_string()];
     spec.rpc_endpoints.clear();
     spec.etherscan_api_url = None;
-    spec.display_name = Some(name.to_string());
-    spec.op_stack = op_stack;
     spec
 }
 
-/// ETH-denominated fixtures. These exercise chain selection and EIP-155
-/// signing locally; they do not reproduce rollup fees or public settlement.
+/// Chains the gym's Anvil can impersonate. These exercise chain selection
+/// and EIP-155 signing locally; they do not reproduce rollup fees or public
+/// settlement. Each keeps its real native symbol (POL on polygon).
 pub fn fixture_chain_id(chain: &str) -> Result<u64> {
     match chain {
         "anvil" => Ok(31337),
@@ -263,76 +256,72 @@ pub fn fixture_chain_id(chain: &str) -> Result<u64> {
     }
 }
 
-pub fn gym_config(rpc_url: &str, chain: &str) -> Result<Config> {
-    gym_config_with_offline(rpc_url, chain, false)
+/// The native asset symbol Bloom uses for `chain` (POL on polygon).
+pub fn native_symbol(chain: &str) -> String {
+    Config::local_default()
+        .chains
+        .get(chain)
+        .map_or_else(|| "ETH".into(), |spec| spec.native_symbol.clone())
 }
 
-pub fn gym_config_with_offline(rpc_url: &str, chain: &str, chain_offline: bool) -> Result<Config> {
+pub fn gym_config(rpc_url: &str, quiet_url: &str, chain: &str) -> Result<Config> {
+    gym_config_with_offline(rpc_url, quiet_url, chain, false)
+}
+
+/// `quiet_url` serves every other public chain at `/<chain_id>`
+/// (`fixtures::QuietEvmFixture`): reachable, empty, never this gym's Anvil.
+pub fn gym_config_with_offline(
+    rpc_url: &str,
+    quiet_url: &str,
+    chain: &str,
+    chain_offline: bool,
+) -> Result<Config> {
     let chain_id = fixture_chain_id(chain)?;
     let mut cfg = Config::local_default();
+    let defaults = std::mem::take(&mut cfg.chains);
     cfg.petals.preinstalled.clear();
     cfg.petals.runtime.clear();
     cfg.solana_chains.clear();
-    cfg.chains.clear();
     cfg.default_chain = chain.to_string();
 
-    // A normal Bloom home lists every chain `Config::local_default` knows.
-    // Deleting those names taught the student a two-chain directory. On the
-    // real machine `bloom vfs ls .../chains` returns this set, and the student
-    // re-listed it instead of acting. Project the names. Point them at a
-    // closed port, never at a public RPC and never at this gym's Anvil: a
-    // read must fail locally rather than return another chain's balance.
-    // `reachable_chains` still ignores them, so a reference that should read
-    // a balance does not treat that failure as a figure.
+    // A normal Bloom home lists every chain `Config::local_default` knows, with
+    // its real native symbol and display name, and those chains answer.
+    // Deleting the names taught the student a two-chain directory; pointing
+    // them at a closed port made every `holdings.json` list a dozen chain
+    // errors. So every default chain keeps its spec and is served by the
+    // quiet fixture: reachable, empty, never a public RPC and never this
+    // gym's Anvil. `reachable_chains` still ignores them, so a reference
+    // reads balances only where the fixture put funds.
     //
-    // `arc` and `solana-mainnet` are also the names v0.3.1's post-load
-    // migration fills in with public RPCs when the saved config lacks them
-    // (measured 2026-09-23: `scripts/smoke-reward.sh` hung on
-    // `rpc.arc-scan.org`). Claiming them is what keeps the daemon off the
-    // network. A future release that adds a chain belongs in this list; the
-    // config test fails until it is there.
-    for (name, chain_id, op_stack) in [
-        ("anvil", 31337_u64, false),
-        ("ethereum", 1_u64, false),
-        ("base", 8453, true),
-        ("tempo", 4217, false),
-        ("robinhood", 4663, false),
-        ("arbitrum", 42161, false),
-        ("optimism", 10, true),
-        ("polygon", 137, false),
-        ("bsc", 56, false),
-        ("avalanche", 43114, false),
-        ("gnosis", 100, false),
-        ("linea", 59144, false),
-        ("hyperliquid", 999, false),
-        ("arc", 5042, false),
-    ] {
-        if name == chain {
-            continue;
-        }
-        cfg.chains.insert(
-            name.to_string(),
-            unreachable_known_chain(name, chain_id, op_stack),
-        );
+    // `arc` and `solana-mainnet` are also names an older post-load migration
+    // filled in with public RPCs when the saved config lacked them (measured
+    // 2026-09-23: `scripts/smoke-reward.sh` hung on `rpc.arc-scan.org`).
+    // Claiming every default name is what keeps the daemon off the network.
+    for (name, spec) in defaults.iter().filter(|(name, _)| *name != chain) {
+        let url = format!("{quiet_url}/{}", spec.chain_id);
+        cfg.chains.insert(name.clone(), local_only(spec.clone(), &url));
+    }
+    // The owner's own machine also configures a local `anvil` that is
+    // usually not running; the offline-chain lessons depend on it.
+    if chain != "anvil" {
+        let mut anvil = ChainSpec::anvil_default();
+        anvil.name = "anvil".into();
+        cfg.chains.insert("anvil".into(), local_only(anvil, UNREACHABLE_LOOPBACK));
     }
 
-    let mut spec = ChainSpec::anvil_default();
-    spec.name = chain.to_string();
+    // The gym chain: Bloom's own spec for that name (native symbol, display
+    // name, rollup kind), served by this gym's Anvil. What keeps this gym off
+    // a real chain is the loopback assertion below. A broadcast is authorised
+    // by the Sealed Approval ceremony, not by a per-chain flag.
+    let mut spec = defaults.get(chain).cloned().unwrap_or_else(|| {
+        let mut spec = ChainSpec::anvil_default();
+        spec.name = chain.to_string();
+        spec.infer_op_stack();
+        spec
+    });
     spec.chain_id = chain_id;
-    spec.infer_op_stack();
-    if chain_offline {
-        spec.rpc_urls = vec![UNREACHABLE_LOOPBACK.to_string()];
-    } else {
-        spec.rpc_urls = vec![rpc_url.to_string()];
-    }
-    spec.rpc_endpoints.clear();
-    spec.etherscan_api_url = None;
-    // The gym chain is inserted last so it wins when `chain` is also one of
-    // the projected names. What keeps this gym off a real chain is the
-    // loopback assertion below. A broadcast is authorised by the Sealed
-    // Approval ceremony, not by a per-chain flag (Bloom v0.3.1 ignores the
-    // old `allow_broadcast` key).
-    cfg.chains.insert(chain.to_string(), spec);
+    let url = if chain_offline { UNREACHABLE_LOOPBACK } else { rpc_url };
+    cfg.chains.insert(chain.to_string(), local_only(spec, url));
     cfg.solana_chains.insert(
         "solana-mainnet".into(),
         bloom_proto::SolanaSpec {
@@ -361,18 +350,19 @@ pub fn gym_config_with_offline(rpc_url: &str, chain: &str, chain_offline: bool) 
 }
 
 #[allow(dead_code)]
-fn write_config(home_root: &Path, rpc_url: &str, chain: &str, solana_url: &str) -> Result<()> {
-    write_config_with_offline(home_root, rpc_url, chain, solana_url, false)
+fn write_config(home_root: &Path, rpc_url: &str, quiet_url: &str, chain: &str, solana_url: &str) -> Result<()> {
+    write_config_with_offline(home_root, rpc_url, quiet_url, chain, solana_url, false)
 }
 
 fn write_config_with_offline(
     home_root: &Path,
     rpc_url: &str,
+    quiet_url: &str,
     chain: &str,
     solana_url: &str,
     chain_offline: bool,
 ) -> Result<()> {
-    let mut cfg = gym_config_with_offline(rpc_url, chain, chain_offline)?;
+    let mut cfg = gym_config_with_offline(rpc_url, quiet_url, chain, chain_offline)?;
     assert_local_only(solana_url)?;
     // Keep the real home directory's name; only its transport is a fixture.
     // The extra solana-local entry does not exist on the host.
@@ -463,6 +453,7 @@ impl EnvSlot {
         Ok(Self {
             cli_transport: None,
             solana: crate::fixtures::SolanaFixture::spawn().await?,
+            quiet: crate::fixtures::QuietEvmFixture::spawn().await?,
             anvil,
             rpc,
             home_root,
@@ -595,7 +586,14 @@ impl EnvSlot {
         }
         std::fs::create_dir_all(&home_path)?;
         self.solana.reset(block_time);
-        write_config_with_offline(&home_path, self.rpc.url(), chain, &self.solana.url, chain_offline)?;
+        write_config_with_offline(
+            &home_path,
+            self.rpc.url(),
+            &self.quiet.url,
+            chain,
+            &self.solana.url,
+            chain_offline,
+        )?;
 
         let home = HomeDir::at(&home_path);
         let permit = Arc::new(HomeWritePermit::acquire(&home).map_err(|e| anyhow!("permit: {e}"))?);
@@ -713,38 +711,41 @@ mod tests {
     /// docs/08-risks.md rule 1, as a test rather than a hope: nothing the gym
     /// writes may name a non-local endpoint, before or after a round trip
     /// through the config file.
+    const QUIET: &str = "http://127.0.0.1:9998";
+
     #[test]
-    fn active_chain_ids_are_distinct_and_other_rpcs_stay_unreachable() {
-        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
-            let cfg = super::gym_config("http://127.0.0.1:9999", chain).unwrap();
-            assert_eq!(cfg.chains.len(), 14);
-            assert_eq!(
-                cfg.chains[chain].chain_id,
-                super::fixture_chain_id(chain).unwrap()
-            );
+    fn the_gym_chain_uses_anvil_and_every_other_default_chain_is_quiet() {
+        let defaults = bloom_proto::Config::local_default().chains;
+        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea", "polygon"] {
+            let cfg = super::gym_config("http://127.0.0.1:9999", QUIET, chain).unwrap();
+            assert_eq!(cfg.chains.len(), defaults.len() + 1, "{chain}");
+            assert_eq!(cfg.chains[chain].chain_id, super::fixture_chain_id(chain).unwrap());
             for (name, spec) in &cfg.chains {
-                assert_eq!(
-                    spec.rpc_urls,
-                    vec![if name == chain {
-                        "http://127.0.0.1:9999"
-                    } else {
-                        super::UNREACHABLE_LOOPBACK
-                    }]
-                );
+                let expected = if name == chain {
+                    "http://127.0.0.1:9999".to_string()
+                } else if name == "anvil" {
+                    super::UNREACHABLE_LOOPBACK.to_string()
+                } else {
+                    format!("{QUIET}/{}", spec.chain_id)
+                };
+                assert_eq!(spec.rpc_urls, vec![expected], "{chain}: {name}");
+                if let Some(default) = defaults.get(name) {
+                    assert_eq!(spec.native_symbol, default.native_symbol, "{name}");
+                }
             }
         }
-        assert!(super::gym_config("http://127.0.0.1:9999", "unknown").is_err());
+        let polygon = super::gym_config("http://127.0.0.1:9999", QUIET, "polygon").unwrap();
+        assert_eq!(polygon.chains["polygon"].native_symbol, "POL");
+        assert!(super::gym_config("http://127.0.0.1:9999", QUIET, "unknown").is_err());
     }
 
     #[test]
     fn the_generated_config_names_no_remote_endpoint() {
-        let cfg = super::gym_config("http://127.0.0.1:9999", "anvil").expect("config builds");
+        let cfg = super::gym_config("http://127.0.0.1:9999", QUIET, "anvil").expect("config builds");
         assert!(cfg.chains.contains_key("anvil"));
         // The directory a wallet lists must name the chains a normal Bloom
-        // home lists. Exactly one of them answers: the gym's own. The rest
-        // are projected so the student sees the production listing, and each
-        // must be unreachable — a claimed name that answered would teach the
-        // wrong balance.
+        // home lists. Only the gym's own answers with funds; the rest are the
+        // empty local fixture, never a public RPC.
         for name in [
             "ethereum",
             "base",
@@ -776,8 +777,8 @@ mod tests {
             }
             assert_eq!(
                 spec.rpc_urls,
-                vec![super::UNREACHABLE_LOOPBACK.to_string()],
-                "claimed chain {name} must be unreachable, not merely local"
+                vec![format!("{QUIET}/{}", spec.chain_id)],
+                "claimed chain {name} must be the empty local fixture"
             );
         }
         for (name, spec) in &cfg.chains {
@@ -787,11 +788,9 @@ mod tests {
             for ep in &spec.rpc_endpoints {
                 assert!(ep.url.contains("127.0.0.1"), "{name} endpoint {}", ep.url);
             }
-            // This used to read `spec.allow_broadcast == (name == "anvil")`.
-            // Bloom v0.3.1 removed the per-chain broadcast gate, so the
-            // invariant is carried by reachability instead, asserted above:
-            // only the gym's own chain has an endpoint that can answer, so
-            // only it can broadcast.
+            // Bloom v0.3.1 removed the per-chain broadcast gate. Only the
+            // gym's own chain can broadcast: the quiet fixture refuses every
+            // transaction method.
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -837,6 +836,7 @@ mod tests {
         super::write_config(
             dir.path(),
             "http://127.0.0.1:9999",
+            QUIET,
             "anvil",
             "http://127.0.0.1:18899",
         )
