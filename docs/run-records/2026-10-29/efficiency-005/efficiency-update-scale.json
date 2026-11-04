@@ -1,6 +1,0 @@
-{
-  "efficiency_gradient_rms": 1.416545209532872e-09,
-  "adam_epsilon": 1e-08,
-  "gradient_fraction_below_epsilon": 0.9971072908764776,
-  "weight_update_rms": 2.4535589989090515e-07
-}

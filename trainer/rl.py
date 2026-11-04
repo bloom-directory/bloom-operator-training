@@ -726,12 +726,6 @@ def main():
                     help="task=count pairs; spend more samples on cheap uncertain intents")
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
-    ap.add_argument("--adaptive-curriculum", action="store_true",
-                    help="Select fresh TRAIN wordings from verified failures with continued exploration")
-    ap.add_argument("--curriculum-priorities", default="",
-                    help="Optional task names to probe first; no held-out text or seeds")
-    ap.add_argument('--fixture-candidates', type=int, default=1,
-                    help='Preview this many TRAIN fixtures per selected wording and favor uncovered entity shapes/values')
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task")
     ap.add_argument('--development-seed-offset', type=int, default=74000,
@@ -756,12 +750,6 @@ def main():
     args = ap.parse_args()
     if args.development_seed_offset < 0:
         ap.error('Development seed offset must be nonnegative')
-    if args.adaptive_curriculum and args.prompt_plan:
-        ap.error("Adaptive sampling replaces a fixed prompt plan")
-    if args.curriculum_priorities and not args.adaptive_curriculum:
-        ap.error("Curriculum priorities require adaptive sampling")
-    if not 1 <= args.fixture_candidates <= 32 or (args.fixture_candidates > 1 and not args.adaptive_curriculum):
-        ap.error('Fixture candidates require adaptive sampling and a count from 1 to 32')
     try:
         group_overrides = parse_group_overrides(args.group_overrides)
     except ValueError as exc:
@@ -861,15 +849,6 @@ def main():
                     or len(set(development_tasks)) != len(development_tasks)):
                 raise ValueError("Unknown, empty or duplicate development tasks")
             prompt_pool = load_prompt_plan(args.prompt_plan, set(task_ids)) if args.prompt_plan else None
-            curriculum = None
-            if args.adaptive_curriculum:
-                from curriculum import Curriculum, preview_fixture
-                curriculum_path = out / 'curriculum.json'
-                saved_curriculum = Path(args.resume_training) / 'adapter/curriculum-state.json' if args.resume_training else None
-                curriculum = Curriculum(task_ids, offset=args.seed_offset, seed=args.seed,
-                    fixture_candidates=args.fixture_candidates,
-                    priorities=args.curriculum_priorities.split(',') if args.curriculum_priorities else (),
-                    state=json.loads(saved_curriculum.read_text()) if saved_curriculum else None)
             if prompt_pool and args.prompts > len(prompt_pool):
                 raise ValueError("Prompt count exceeds the measured training pool")
             settings["prompt_pool"] = prompt_pool
@@ -893,13 +872,9 @@ def main():
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
                 while True:
-                    preview = (lambda task, seed: preview_fixture(gym, task, seed)) if args.fixture_candidates > 1 else None
-                    prompts = (curriculum.choose(args.prompts, preview=preview) if curriculum else
-                               [prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
+                    prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
                                 for i in range(args.prompts)] if prompt_pool else
                                choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
-                    if curriculum:
-                        atomic_json(curriculum_path, curriculum.state)
                     selection += 1
                     expected = sum(group_overrides.get(task, args.group) for task, _ in prompts)
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
@@ -923,10 +898,6 @@ def main():
                     atomic_json(destination, dict(phase="collected", **evidence))
                     replay_started = time.perf_counter()
                     verify_rows(gym, rows)
-                    if curriculum:
-                        curriculum.observe(rows)
-                        atomic_json(curriculum_path, curriculum.state)
-                        atomic_json(out / 'correction-prompts.json', curriculum.state['corrections'])
                     evidence['replay_seconds'] = time.perf_counter() - replay_started
                     atomic_json(destination, dict(phase="replay_verified", **evidence))
                     try:
@@ -958,8 +929,6 @@ def main():
 
                 def save_adapter(path):
                     model.save_pretrained(path, selected_adapters=["default"], save_embedding_layers=False)
-                    if curriculum:
-                        atomic_json(Path(path) / 'curriculum-state.json', curriculum.state)
                     tok.save_pretrained(path)
                     for name in ("base-quantization.json", "training-runtime.json"):
                         original = Path(args.adapter) / name

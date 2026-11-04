@@ -35,19 +35,7 @@ if [[ -z ${PY:-} ]]; then
     fi
 fi
 
-if model_json=$(curl -sf "${MODEL_URL}/v1/models" 2>/dev/null); then
-    server_mode=$(echo "$model_json" | "$PY" -c 'import sys, json
-try:
-    data = json.load(sys.stdin).get("data", [{}])[0]
-    print(data.get("operator_mode") or data.get("mode") or ("supervised" if data.get("allow_bloom_writes") else "inspection"))
-except Exception:
-    print("unknown")
-')
-    if [[ "$server_mode" != "$OPERATOR_MODE" ]]; then
-        echo "server at ${MODEL_URL} is running in ${server_mode} mode, but ${OPERATOR_MODE} was requested." >&2
-        exit 1
-    fi
-else
+if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     if [[ "$MODEL_URL" != "http://127.0.0.1:8430" || "${BLOOM_AUTOSTART:-1}" == "0" ]]; then
         echo "no model server at ${MODEL_URL}." >&2
         echo "Set MODEL_URL to a running endpoint, or leave the default URL and enable BLOOM_AUTOSTART." >&2
@@ -80,6 +68,28 @@ else
         tail -n 30 runs/serve/server.log >&2 || true
         exit 1
     fi
+fi
+
+# A reused or fresh server must serve exactly this adapter, operator runtime
+# and write mode. Anything else fails closed.
+if ! "$PY" - "$MODEL_URL" "$ADAPTER" "$OPERATOR_MODE" <<'PY'
+import json
+import sys
+import urllib.request
+sys.path.insert(0, "trainer")
+from release_evidence import adapter_identity, check_server_identity, operator_identity
+url, adapter, mode = sys.argv[1:]
+with urllib.request.urlopen(url.rstrip("/") + "/v1/models", timeout=10) as reply:
+    advertised = json.load(reply).get("data", [])
+if not check_server_identity(advertised, adapter_identity(adapter), operator_identity(), mode):
+    served = advertised[0] if len(advertised) == 1 else {}
+    print(f"server at {url} does not serve {adapter} in {mode} mode "
+          f"(allow_bloom_writes={served.get('allow_bloom_writes')}); stop it or set MODEL_URL.",
+          file=sys.stderr)
+    sys.exit(1)
+PY
+then
+    exit 1
 fi
 
 PI_CONFIG_DIR="$PWD/runs/pi-config"
