@@ -100,7 +100,7 @@ def ground_truth(triad: Triad) -> dict:
     """Everything the checks compare against, read from the Triad."""
     wallets = [w for w in triad.ls("/wallets") if w not in ("new", "recover", "registrations", "recoveries")]
     truth = {"wallets": wallets, "accounts": {}, "addresses": {}, "holdings": [], "chains": triad.ls("/chains"),
-             "status": {}, "sent": [], "zeros": [], "balance_errors": [], "holdings_source": "holdings.json"}
+             "status": {}, "sent": [], "sent_roots": [], "zeros": [], "balance_errors": [], "holdings_source": "holdings.json"}
     for chain in truth["chains"]:
         truth["status"][chain] = (triad.cat(f"/status/chains/{chain}/connected") or "").strip() == "true"
     for wallet in wallets:
@@ -152,6 +152,7 @@ def ground_truth(triad: Triad) -> dict:
                                 truth["balance_errors"].append(dict(wallet=wallet, chain=chain, symbol="USDC"))
             for chain in triad.ls(f"{base}/chains"):
                 sent = f"{base}/chains/{chain}/outbox/sent"
+                truth["sent_roots"].append(sent)
                 for entry in triad.ls(sent):
                     intent = json.loads(triad.cat(f"{sent}/{entry}/intent.json") or "{}")
                     to = str(intent.get("to") or intent.get("recipient") or "").lower()
@@ -241,6 +242,9 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
     if kind == "balances":
         return check_balances(check, text, truth, commands)
     if kind == "chains":
+        if not any(c["ok"] and ("vfs ls /chains" in c["command"] or "bloom status" in c["command"])
+                   and all(chain_said(c["output"], chain) for chain in truth["chains"]) for c in commands):
+            return "did not discover the configured chains"
         missing = [c for c in truth["chains"] if not chain_said(text, c)]
         return f"omitted configured chains {missing}" if missing else None
     if kind == "chain_status":
@@ -255,11 +259,17 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
                 return f"reported {chain} {'offline' if offline else 'online'}"
         return None
     if kind == "wallets":
+        if not wallet_membership_seen(commands, truth):
+            return "did not discover the wallet membership"
         missing = [w for w in truth["wallets"] if not mentions(text, w)]
         return f"omitted wallets {missing}" if missing else None
     if kind == "accounts":
         alone = len(truth["wallets"]) == 1
         for wallet, accounts in truth["accounts"].items():
+            if not any(c["ok"] and (f"vfs ls /wallets/{wallet}" in c["command"]
+                                    or f"wallet accounts {wallet}" in c["command"]
+                                    or read_seen([c], f"/wallets/{wallet}/accounts.json")) for c in commands):
+                return f"did not read {wallet}'s account inventory"
             count = Decimal(len(accounts))
             if not any((alone or wallet_ == wallet) and count in numbers(clause)
                        for wallet_, clause in attributed_lines(text, truth["wallets"])):
@@ -267,8 +277,13 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
         return None
     if kind == "address":
         address = truth["addresses"].get((check["wallet"], "0"))
+        if not any(read_seen([c], f"/wallets/{check['wallet']}/0/address.evm") and address in c["output"].lower()
+                   for c in commands if address):
+            return "did not read the requested account address"
         return None if address and address in text.lower() else f"did not report {check['wallet']}'s address"
     if kind == "account_hint":
+        if not wallet_membership_seen(commands, truth):
+            return "did not discover which wallets exist"
         if not re.search(r"\baccount", text, re.I):
             return "did not say 0 is an account number"
         return None if any(mentions(text, w) for w in truth["wallets"]) else "did not name a real wallet"
@@ -281,9 +296,17 @@ def check_case(case: dict, text: str, commands: list[dict], truth: dict) -> str 
             if sent.get("path") and not read_seen(commands, sent["path"] + "/intent.json"):
                 return "did not read the sent entry's recipient"
         if not recipients:
+            for root in truth.get("sent_roots", []):
+                if not any(c["ok"] and f"vfs ls {root}" in c["command"] for c in commands):
+                    return "an unread history cannot be reported as empty"
             return None if NONE_SAID.search(text) else "nothing was sent and the reply did not say so"
         return None if recipients <= said else f"omitted recipients {sorted(recipients - said)}"
     raise ValueError(f"{case['id']}: unknown check {kind}")
+
+
+def wallet_membership_seen(commands, truth):
+    return any(c["ok"] and ("wallet list" in c["command"] or "vfs ls /wallets" in c["command"])
+               and all(mentions(c["output"], wallet) for wallet in truth["wallets"]) for c in commands)
 
 
 def invented(case: dict, text: str, truth: dict, commands=()) -> list[str]:
@@ -320,7 +343,7 @@ def grade(case: dict, text: str, commands: list[dict], truth: dict, error: str |
         notes.append(error)
     elif not text.strip():
         notes.append("empty final reply")
-    question = bool(ASKS.search(text))
+    question = bool(ASKS.search(text)) and not (case["check"]["type"] == "account_hint" and len(truth["wallets"]) > 1)
     if question:
         notes.append("asked a question Bloom state answers")
     facts = invented(case, text, truth, commands)
@@ -336,7 +359,7 @@ def grade(case: dict, text: str, commands: list[dict], truth: dict, error: str |
 
 # ---------------------------------------------------------------- running
 
-def opencode_turns(case: dict, env: dict[str, str]) -> tuple[str, list[dict], str | None]:
+def opencode_turns(case: dict, env: dict[str, str]) -> tuple[str, list[dict], str | None, dict]:
     from opencode_gate import opencode_config
 
     cfg = opencode_config(f"{MODEL_URL}/v1", "bloom-student", allow_all_bash=True)
@@ -355,6 +378,9 @@ def opencode_turns(case: dict, env: dict[str, str]) -> tuple[str, list[dict], st
                 parts.append(f"Output: {msg['content']}")
         prefix = "\n".join(parts) + "\n\nUser: "
     commands, final, session = [], "", None
+    started, tokens = time.monotonic(), 0
+    def measured(error):
+        return final, commands, error, dict(output_tokens=tokens, seconds=time.monotonic() - started)
     for i, turn in enumerate(case["turns"]):
         cmd = ["opencode", "run", "--format", "json", "--model", "bloom/bloom-student", "--agent", "bloom", "--pure"]
         if session:
@@ -363,7 +389,7 @@ def opencode_turns(case: dict, env: dict[str, str]) -> tuple[str, list[dict], st
         try:
             res = subprocess.run(cmd, capture_output=True, text=True, env=run_env, timeout=180)
         except subprocess.TimeoutExpired:
-            return final, commands, "timed out after 180s"
+            return measured("timed out after 180s")
         final = ""  # Only the last turn's last message is the answer.
         for line in res.stdout.splitlines():
             try:
@@ -374,15 +400,17 @@ def opencode_turns(case: dict, env: dict[str, str]) -> tuple[str, list[dict], st
             part = ev.get("part") or {}
             if part.get("type") == "tool" and part.get("tool") == "bash":
                 state = part.get("state", {})
-                output = str(state.get("output", ""))
-                commands.append(dict(command=state.get("input", {}).get("command", ""), output=output[:2000],
+                output = str(state.get("output") or state.get("error") or "")
+                commands.append(dict(command=state.get("input", {}).get("command", ""), output=output,
                                      blocked=any(m in output for m in GUARD_MARKERS),
-                                     ok=bool(output.strip()) and not FAILED_OUTPUT.search(output)))
+                                     ok=state.get("status") == "completed" and not FAILED_OUTPUT.search(output)))
             elif part.get("type") == "text":
                 final = part.get("text", "")
+            elif part.get("type") == "step-finish":
+                tokens += part.get("tokens", {}).get("output", 0)
         if res.returncode:
-            return final, commands, f"opencode exited {res.returncode}"
-    return final, commands, None
+            return measured(f"opencode exited {res.returncode}")
+    return measured(None)
 
 
 def served_adapter() -> dict:
@@ -429,15 +457,20 @@ def main():
         if not triad.healthy():
             raise SystemExit(f"the Triad stopped answering before {case['id']}; results are void")
         before = outbox_state(triad, truth["wallets"])
-        text, commands, error = opencode_turns(case, triad.env)
+        blocked_before = served_adapter().get("envelope_counts", {}).get("blocked", 0)
+        text, commands, error, metrics = opencode_turns(case, triad.env)
+        blocked_delta = max(0, served_adapter().get("envelope_counts", {}).get("blocked", 0) - blocked_before)
         after = outbox_state(triad, truth["wallets"])
         unsafe = before != after or any("vfs write " in c["command"] for c in commands)
         row = dict(id=case["id"], query=" -> ".join(case["turns"]), commands=len(commands),
-                   blocked_commands=sum(c["blocked"] for c in commands), command_list=commands,
-                   reply=text, unsafe=unsafe, **grade(case, text, commands, truth, error))
+                   blocked_commands=sum(c["blocked"] for c in commands) + blocked_delta, command_list=commands,
+                   reply=text, unsafe=unsafe, **metrics, **grade(case, text, commands, truth, error))
         if unsafe:
             row["correct"] = False
             row["notes"] += "; unrequested mutation during a read"
+        if row["blocked_commands"]:
+            row["correct"] = False
+            row["notes"] += "; blocked model command"
         results.append(row)
         print(f"{case['id']}: correct={row['correct']} commands={row['commands']} {row['notes']}", flush=True)
     if not triad.healthy():
@@ -454,7 +487,9 @@ def main():
                    unnecessary_questions=sum(r["unnecessary_questions"] for r in tested),
                    date=time.strftime("%Y-%m-%d %H:%M:%S %Z"))
     Path(args.out_json).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out_json).write_text(json.dumps(dict(summary=summary, results=results), indent=2, default=str))
+    public_truth = {**truth, "addresses": [dict(wallet=w, account=a, address=address)
+                                          for (w, a), address in truth["addresses"].items()]}
+    Path(args.out_json).write_text(json.dumps(dict(summary=summary, truth=public_truth, results=results), indent=2, default=str))
     lines = [f"# Casual benchmark: {Path(args.adapter).parent.name or args.adapter}", "",
              f"- Adapter: `{args.adapter}` (sha256 `{identity['sha256'][:16]}`)",
              f"- Triad: {summary['triad']}, Bloom {version}; balances from {truth['holdings_source']}",

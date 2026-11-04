@@ -55,6 +55,23 @@ def opencode_version() -> str:
     return out.stdout.strip()
 
 
+def scripted_dev_bash_allowed(env):
+    """A scripted user may accept bash only on an isolated development Triad."""
+    if env.get("BLOOM_OPERATOR_SCRIPTED_DEV") != "1":
+        return False
+    from urllib.parse import urlsplit
+    origin = urlsplit(env.get("BLOOM_TRIAD_DEV_CEREMONY_ORIGIN", ""))
+    root = Path(env.get("BLOOM_TRIAD_DEVELOPER_ROOT", "/")).resolve()
+    home = Path(env.get("BLOOM_HOME", "/")).resolve()
+    endpoint = env.get("BLOOM_RPC_ENDPOINT", "")
+    if (root == Path("/") or not home.is_relative_to(root) or home == root
+            or not endpoint.startswith("unix:") or not Path(endpoint[5:]).resolve().is_relative_to(root.parent)
+            or origin.scheme != "http" or origin.hostname != "localhost"
+            or not origin.port or origin.port == 18734):
+        raise ValueError("scripted bash permission requires an isolated development Triad")
+    return True
+
+
 def opencode_config(
     model_url: str,
     model_name: str,

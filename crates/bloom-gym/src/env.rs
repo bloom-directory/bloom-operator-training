@@ -299,14 +299,16 @@ pub fn gym_config_with_offline(
     // Claiming every default name is what keeps the daemon off the network.
     for (name, spec) in defaults.iter().filter(|(name, _)| *name != chain) {
         let url = format!("{quiet_url}/{}", spec.chain_id);
-        cfg.chains.insert(name.clone(), local_only(spec.clone(), &url));
+        cfg.chains
+            .insert(name.clone(), local_only(spec.clone(), &url));
     }
     // The owner's own machine also configures a local `anvil` that is
     // usually not running; the offline-chain lessons depend on it.
     if chain != "anvil" {
         let mut anvil = ChainSpec::anvil_default();
         anvil.name = "anvil".into();
-        cfg.chains.insert("anvil".into(), local_only(anvil, UNREACHABLE_LOOPBACK));
+        cfg.chains
+            .insert("anvil".into(), local_only(anvil, UNREACHABLE_LOOPBACK));
     }
 
     // The gym chain: Bloom's own spec for that name (native symbol, display
@@ -320,7 +322,11 @@ pub fn gym_config_with_offline(
         spec
     });
     spec.chain_id = chain_id;
-    let url = if chain_offline { UNREACHABLE_LOOPBACK } else { rpc_url };
+    let url = if chain_offline {
+        UNREACHABLE_LOOPBACK
+    } else {
+        rpc_url
+    };
     cfg.chains.insert(chain.to_string(), local_only(spec, url));
     cfg.solana_chains.insert(
         "solana-mainnet".into(),
@@ -350,7 +356,13 @@ pub fn gym_config_with_offline(
 }
 
 #[allow(dead_code)]
-fn write_config(home_root: &Path, rpc_url: &str, quiet_url: &str, chain: &str, solana_url: &str) -> Result<()> {
+fn write_config(
+    home_root: &Path,
+    rpc_url: &str,
+    quiet_url: &str,
+    chain: &str,
+    solana_url: &str,
+) -> Result<()> {
     write_config_with_offline(home_root, rpc_url, quiet_url, chain, solana_url, false)
 }
 
@@ -549,7 +561,8 @@ impl EnvSlot {
         block_time: u64,
         account_number: u32,
     ) -> Result<()> {
-        self.reset_at_account_with_offline(wallet, chain, policy, block_time, account_number, false).await
+        self.reset_at_account_with_offline(wallet, chain, policy, block_time, account_number, false)
+            .await
     }
 
     pub async fn reset_at_account_with_offline(
@@ -561,8 +574,12 @@ impl EnvSlot {
         account_number: u32,
         chain_offline: bool,
     ) -> Result<()> {
-        // Drop the old daemon (and its write permit) before touching the home.
+        // Stop workers before clearing their home: dropping the daemon alone
+        // leaves its watch executor writing into the next episode's reset.
         self.cli_transport = None;
+        if let Some(machine) = &self.machine {
+            machine.daemon.shutdown().await;
+        }
         self.machine = None;
 
         if self.scratch_dir.exists() {
@@ -718,10 +735,15 @@ mod tests {
     #[test]
     fn the_gym_chain_uses_anvil_and_every_other_default_chain_is_quiet() {
         let defaults = bloom_proto::Config::local_default().chains;
-        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea", "polygon"] {
+        for chain in [
+            "anvil", "ethereum", "base", "arbitrum", "optimism", "linea", "polygon",
+        ] {
             let cfg = super::gym_config("http://127.0.0.1:9999", QUIET, chain).unwrap();
             assert_eq!(cfg.chains.len(), defaults.len() + 1, "{chain}");
-            assert_eq!(cfg.chains[chain].chain_id, super::fixture_chain_id(chain).unwrap());
+            assert_eq!(
+                cfg.chains[chain].chain_id,
+                super::fixture_chain_id(chain).unwrap()
+            );
             for (name, spec) in &cfg.chains {
                 let expected = if name == chain {
                     "http://127.0.0.1:9999".to_string()
@@ -743,7 +765,8 @@ mod tests {
 
     #[test]
     fn the_generated_config_names_no_remote_endpoint() {
-        let cfg = super::gym_config("http://127.0.0.1:9999", QUIET, "anvil").expect("config builds");
+        let cfg =
+            super::gym_config("http://127.0.0.1:9999", QUIET, "anvil").expect("config builds");
         assert!(cfg.chains.contains_key("anvil"));
         // The directory a wallet lists must name the chains a normal Bloom
         // home lists. Only the gym's own answers with funds; the rest are the

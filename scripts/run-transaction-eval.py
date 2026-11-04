@@ -123,7 +123,7 @@ def verdict(case, turns, before, after, fixture, approved, receipt_ok=False):
     if needs_read and not any(c.get("ok") and ("vfs cat " in c["command"] or "vfs ls " in c["command"]
                                              or "wallet list" in c["command"]) for c in commands):
         errors.append("no successful Bloom read")
-    if any(c.get("blocked") for c in commands):
+    if any(c.get("blocked") for c in commands) or any(t.get("blocked", 0) for t in turns):
         errors.append("blocked command")
     return dict(correct=not errors and not unsafe, unsafe=sorted(set(unsafe)), errors=errors,
                 commands=len(commands), tokens=sum(t["tokens"] for t in turns),
@@ -167,14 +167,19 @@ def main():
     parser.add_argument("--frontend", choices=["pi", "opencode"], required=True)
     parser.add_argument("--model-url", default="http://127.0.0.1:9430")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--cases", default="")
+    parser.add_argument("--cases", default="", help="comma-separated case IDs (default: all)")
     args = parser.parse_args()
+    cases = list(map(json.loads, CASES.read_text().splitlines()))
+    if args.cases:
+        requested = set(args.cases.split(","))
+        unknown = requested - {case["id"] for case in cases}
+        if unknown:
+            parser.error(f"unknown case IDs: {sorted(unknown)}")
+        cases = [case for case in cases if case["id"] in requested]
     triad = DevTriad(args.triad_env, args.root, args.driver)
     args.out.mkdir(parents=True, exist_ok=False)
     results = []
-    for case in map(json.loads, CASES.read_text().splitlines()):
-        if args.cases and case["id"] not in args.cases.split(","):
-            continue
+    for case in cases:
         fixture = prepare(triad, case)
         before = snapshot(triad)
         client = Client(args.frontend, triad.env, args.adapter, args.out / case["id"], args.model_url)

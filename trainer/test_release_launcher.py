@@ -96,6 +96,19 @@ class Launchers(unittest.TestCase):
 
 
 class OperatorIdentity(unittest.TestCase):
+    def test_scripted_bash_permission_requires_a_development_scope(self):
+        from opencode_gate import scripted_dev_bash_allowed
+        self.assertFalse(scripted_dev_bash_allowed({}))
+        env = dict(BLOOM_OPERATOR_SCRIPTED_DEV="1", BLOOM_TRIAD_DEVELOPER_ROOT="/tmp/operator-test/dev",
+                   BLOOM_HOME="/tmp/operator-test/dev/home", BLOOM_RPC_ENDPOINT="unix:/tmp/operator-test/m.sock",
+                   BLOOM_TRIAD_DEV_CEREMONY_ORIGIN="http://localhost:28749")
+        self.assertTrue(scripted_dev_bash_allowed(env))
+        for field, value in [("BLOOM_TRIAD_DEV_CEREMONY_ORIGIN", "http://localhost:18734"),
+                             ("BLOOM_HOME", "/home/user/.bloom"),
+                             ("BLOOM_RPC_ENDPOINT", "unix:/run/bloom/machine.sock")]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                scripted_dev_bash_allowed({**env, field: value})
+
     def test_pi_launcher_is_part_of_operator_identity(self):
         import hashlib
         import sys

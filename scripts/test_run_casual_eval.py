@@ -90,6 +90,16 @@ class Grader(unittest.TestCase):
         self.assertFalse(grade("c15_is_anvil_up", "Anvil is up and connected.")["correct"])
         self.assertTrue(grade("c16_is_arbitrum_working", "Arbitrum is connected.")["correct"])
 
+    def test_non_balance_answers_also_need_their_actual_source(self):
+        for case in CASES.values():
+            kind = case["check"]["type"]
+            if kind in {"wallets", "chains", "accounts", "address", "sent"}:
+                text = "main and hl have 1 account each. ethereum polygon arbitrum anvil. "
+                text += truth()["addresses"][("main", "0")] + ". You have not sent anything yet."
+                state = truth(sent_roots=["/wallets/main/0/chains/ethereum/outbox/sent"])
+                with self.subTest(case=case["id"]):
+                    self.assertFalse(grade(case["id"], text, commands=[], state=state)["correct"])
+
     def test_sent_history_reports_none_or_recipients(self):
         self.assertTrue(grade("c19_recent_recipients", "You have not sent anything yet.")["correct"])
         sent = truth(sent=[dict(wallet="main", chain="ethereum", to="0x" + "1" * 40, symbol="ETH")])

@@ -108,10 +108,12 @@ fi
 export OPENCODE_CONFIG_CONTENT
 OPENCODE_CONFIG_CONTENT=$("$PY" - "$MODEL_URL" <<'PY'
 import json
+import os
 import sys
 sys.path.insert(0, 'trainer')
-from opencode_gate import opencode_config
-print(json.dumps(opencode_config(sys.argv[1].rstrip('/') + '/v1', 'bloom-student')))
+from opencode_gate import opencode_config, scripted_dev_bash_allowed
+print(json.dumps(opencode_config(sys.argv[1].rstrip('/') + '/v1', 'bloom-student',
+                                allow_all_bash=scripted_dev_bash_allowed(os.environ))))
 PY
 )
 

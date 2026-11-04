@@ -134,8 +134,19 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
 #[ignore = "requires the pinned production CLI in GYM_BLOOM_BIN"]
 async fn production_cli_batch_keeps_unavailable_balances_distinct_from_zero() {
     let st = build_state(1, None).await.unwrap();
+    // Quiet public-chain fixtures are reachable and empty. The configured
+    // Anvil endpoint is offline when another chain is the funded source.
+    let seed = (0..100)
+        .find(|seed| {
+            st.registry
+                .generate("l1.balance_all_chains", *seed)
+                .unwrap()
+                .chain
+                == "ethereum"
+        })
+        .unwrap();
     let (mut ep, _, _) =
-        episode::start_episode(&st.pool, &st.registry, "l1.balance_three_chains", 17)
+        episode::start_episode(&st.pool, &st.registry, "l1.balance_all_chains", seed)
             .await
             .unwrap();
     let ctx = bloom_gym::solutions::SolutionCtx {
@@ -150,7 +161,7 @@ async fn production_cli_batch_keeps_unavailable_balances_distinct_from_zero() {
     )
     .await
     .unwrap();
-    let batch = ep.results.iter().find(|r| r.paths.len() == 9).unwrap();
+    let batch = ep.results.iter().find(|r| r.paths.len() > 3).unwrap();
     assert!(batch.ok);
     assert!(batch.output.lines().any(|line| line.ends_with(": unknown")));
     assert!(batch.output.lines().any(|line| line.ends_with(" ETH")));

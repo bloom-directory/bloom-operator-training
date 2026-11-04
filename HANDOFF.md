@@ -13,7 +13,18 @@ faulty graders. No new baseline, corpus or adapter has been produced yet.
 Do not report a completed run until Pi launches the adapter against the real
 Triad and the requested release gates pass. The installed Triad is v0.4.1.
 
-Development-only ceremony approval was requested and remains pending. The
-proposal requires approval for any ceremony, release pointer change or merge.
+The user approved scripted development ceremonies with disposable wallets and
+local funds. A development send has a successful Anvil receipt and recipient
+credit (`runs/v042-preflight.json`). Real-money ceremonies, a release pointer
+change and merges still require specific approval.
 All current outputs and Petal archives belong to this checkout. The rl-003
 baseline is a local copy, not a writable symlink into another owner's work.
+
+Own Python environment: `.venv`, pinned OpenCode: `.tools/opencode`.
+Active verification: `runs/v042-final-gym.log` (one reset race observed),
+`runs/v042-shift-reset.log` (fix rerun), `runs/v042-final-explicit-cli.log`.
+Python: `runs/v042-final-python-v2.log`; benchmark tests: 20 passed.
+The one-command evaluator is `scripts/run-operator-baseline.py`. Preserve a
+separate frozen checkout and its gym binary before changing lessons. Candidate
+runs use that checkout and `--baseline <original manifest.json>`; equal seeds
+alone do not freeze questions when wording banks change.
