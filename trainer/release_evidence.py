@@ -16,7 +16,8 @@ def operator_identity():
              "trainer/policies.py", "trainer/prompting.py", "trainer/agent_loop.py", "trainer/tool_calls.py",
              "trainer/opencode_gate.py", "trainer/quantization.py", "trainer/release_evidence.py",
              "trainer/report.py", "trainer/evaluate.py", "trainer/gym.py",
-             "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/bloom-pi.sh", "scripts/install-agent.py",
+             "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/bloom-pi.sh",
+             "scripts/check-served-adapter.py", "scripts/install-agent.py",
              "scripts/check-model-release.py", "scripts/check-opencode-permissions.py",
              "scripts/check-operator-generalization.py", "trainer/generalization_evidence.py",
              "Cargo.lock", "fixtures/petals.toml"]

@@ -26,8 +26,15 @@ class ReleaseLauncher(unittest.TestCase):
                 self.assertNotIn("starting Bloom model server", result.stderr)
 
 
-class PiLauncher(unittest.TestCase):
-    def test_reused_server_with_wrong_mode_or_adapter_is_refused(self):
+class Launchers(unittest.TestCase):
+    def test_pi_refuses_a_reused_server_with_wrong_mode_or_adapter(self):
+        self.check_launcher("bloom-pi.sh", "pi", "#!/bin/sh\necho PI_STARTED\n", "PI_STARTED")
+
+    def test_opencode_refuses_a_reused_server_with_wrong_mode_or_adapter(self):
+        fake = '#!/bin/sh\n[ "$1" = --version ] && { echo 1.18.16; exit 0; }\necho OPENCODE_STARTED\n'
+        self.check_launcher("bloom-opencode.sh", "opencode", fake, "OPENCODE_STARTED")
+
+    def check_launcher(self, script, binary, fake, started):
         import http.server
         import json
         import sys
@@ -46,8 +53,8 @@ class PiLauncher(unittest.TestCase):
                 (adapter / name).write_text("fixture")
             (adapter / "adapter_config.json").write_text(json.dumps({"base_model_name_or_path": "m"}))
             (adapter / "training-runtime.json").write_text(json.dumps({"base_revision": "a" * 40}))
-            (work / "pi").write_text("#!/bin/sh\necho PI_STARTED\n")
-            (work / "pi").chmod(0o755)
+            (work / binary).write_text(fake)
+            (work / binary).chmod(0o755)
             from release_evidence import adapter_identity
             served = {"adapter_identity": adapter_identity(adapter), "operator_identity": operator_identity(),
                       "command_profile": "literal-v1", "decoder": "greedy", "mode": "tools",
@@ -69,10 +76,10 @@ class PiLauncher(unittest.TestCase):
                    "MODEL_URL": f"http://127.0.0.1:{server.server_port}", "ADAPTER": str(adapter)}
             try:
                 def launch(mode):
-                    return subprocess.run(["bash", str(root / "scripts/bloom-pi.sh"), "-p", "hi"],
+                    return subprocess.run(["bash", str(root / "scripts" / script), "run", "hi"],
                                           capture_output=True, text=True, timeout=60,
                                           env={**env, "BLOOM_OPERATOR_MODE": mode})
-                self.assertIn("PI_STARTED", launch("supervised").stdout)
+                self.assertIn(started, launch("supervised").stdout)
                 refused = launch("inspection")
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn("does not serve", refused.stderr)

@@ -285,6 +285,12 @@ from tool_calls import (  # noqa: E402
 )
 
 
+# Pi appends tagged sections after a custom system prompt: `<cwd>` with the
+# host directory, and `<skills>`/`<project_context>` when present. The model
+# then used the checkout's folder name as a wallet name (rl-004 Pi check).
+PI_SECTIONS = re.compile(r"(?:<([a-z][a-z0-9_-]*)>\n.*?\n</\1>\s*)+", re.S)
+
+
 def normalize_bloom_system(content: str) -> str:
     """Remove OpenCode's generic suffix from this agent's known prompt.
 
@@ -309,6 +315,7 @@ def normalize_bloom_system(content: str) -> str:
             or suffix.startswith("<environment_context>")
             or suffix.startswith("Current directory:")
             or suffix.startswith("Working directory:")
+            or PI_SECTIONS.fullmatch(suffix)
         ):
             return canonical
     return content

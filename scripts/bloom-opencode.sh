@@ -99,6 +99,10 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 fi
 
+# A reused or fresh server must serve exactly this adapter, operator runtime
+# and write mode. Anything else fails closed.
+"$PY" scripts/check-served-adapter.py "$MODEL_URL" "$ADAPTER" "$OPERATOR_MODE" || exit 1
+
 # Inline configuration wins over older installed agent permissions. It contains
 # only this local provider and the owner-supervised Bloom agent, no credentials.
 export OPENCODE_CONFIG_CONTENT

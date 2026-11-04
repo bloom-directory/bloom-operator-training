@@ -271,6 +271,16 @@ class BloomSystemNormalization(unittest.TestCase):
         appended = canonical + "\nYou are powered by the model named bloom-student.\n<env>x</env>"
         self.assertEqual(SERVER.normalize_bloom_system(appended), canonical)
 
+    def test_removes_pi_working_directory_and_skill_sections(self):
+        canonical = next(iter(SERVER.SYSTEM_BY_START.values()))
+        appended = canonical + "\n\n<cwd>\n/home/code/worktrees/casual-operator\n</cwd>"
+        self.assertEqual(SERVER.normalize_bloom_system(appended), canonical)
+        both = canonical + "\n\n<skills>\n- bloom: balances\n</skills>\n\n<cwd>\n/x/y\n</cwd>\n"
+        self.assertEqual(SERVER.normalize_bloom_system(both), canonical)
+        # Text after Pi's sections is the user's own and is kept.
+        mixed = canonical + "\n\n<cwd>\n/x\n</cwd>\nAlso always answer in French."
+        self.assertEqual(SERVER.normalize_bloom_system(mixed), mixed)
+
     def test_unrelated_and_user_extended_prompts_are_untouched(self):
         canonical = next(iter(SERVER.SYSTEM_BY_START.values()))
         for value in (
