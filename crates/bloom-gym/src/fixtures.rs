@@ -311,10 +311,12 @@ pub fn install_petal(
     // intent and nothing else.
     let signing = match daemon.broker_client() {
         Some(broker) => {
-            let index = daemon.petals.load_petal_route_index(name)?;
-            let package_hash = bloom_broker_api::Digest32::new(index.package_hash.clone())
-                .map_err(|e| anyhow::anyhow!("Petal package hash: {e}"))?;
-            let records = index
+            let mut records = Vec::new();
+            for hash in daemon.petals.store().list_package_hashes()? {
+                let index = daemon.petals.store().load_route_index(&hash)?;
+                let package_hash = bloom_broker_api::Digest32::new(index.package_hash.clone())
+                    .map_err(|e| anyhow::anyhow!("Petal package hash: {e}"))?;
+                records.extend(index
                 .routes
                 .iter()
                 .filter_map(|route| {
@@ -337,7 +339,8 @@ pub fn install_petal(
                         ),
                     })
                 })
-                .collect::<Vec<_>>();
+                .collect::<Vec<_>>());
+            }
             (!records.is_empty()).then(|| PetalSigning {
                 broker,
                 catalog: bloom_broker_api::ProvenanceCatalog {

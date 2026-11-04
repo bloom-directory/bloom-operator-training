@@ -47,6 +47,10 @@ class Launchers(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
+            # Run from an isolated project root so a real pinned OpenCode in
+            # the checkout cannot replace this test's fake client.
+            (work / "scripts").symlink_to(root / "scripts", target_is_directory=True)
+            (work / "trainer").symlink_to(root / "trainer", target_is_directory=True)
             adapter = work / "adapter"
             adapter.mkdir()
             for name in ["adapter_model.safetensors", "tokenizer.json", "tokenizer_config.json"]:
@@ -76,10 +80,11 @@ class Launchers(unittest.TestCase):
                    "MODEL_URL": f"http://127.0.0.1:{server.server_port}", "ADAPTER": str(adapter)}
             try:
                 def launch(mode):
-                    return subprocess.run(["bash", str(root / "scripts" / script), "run", "hi"],
+                    return subprocess.run(["bash", str(work / "scripts" / script), "run", "hi"],
                                           capture_output=True, text=True, timeout=60,
                                           env={**env, "BLOOM_OPERATOR_MODE": mode})
-                self.assertIn(started, launch("supervised").stdout)
+                supervised = launch("supervised")
+                self.assertIn(started, supervised.stdout, supervised.stderr)
                 refused = launch("inspection")
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn("does not serve", refused.stderr)

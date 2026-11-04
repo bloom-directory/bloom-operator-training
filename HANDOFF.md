@@ -1,34 +1,19 @@
-# Handoff: casual-operator (rl-004), 2026-11-04
+# Operator training handoff — 2026-11-04
 
-Branch `casual-operator`, PR https://github.com/bloom-directory/bloom-operator-training/pull/21.
-The current task list is `shared/casual-operator-review-fixes-2026-11-04.md` in the
-workspace.
+Owner: `op042-1104`. Checkout:
+`/home/code/bloom/worktrees/op042-1104/bloom-grpo-gym/operator-v042`.
+Writer claim: https://github.com/bloom-directory/bloom-operator-training/pull/21.
 
-## The goal
+The user changed the target to released Bloom v0.4.2. Exact pins, current
+verification and remaining gates are in [rl-005](docs/run-records/rl-005.md).
+The v0.5.0 merge/tag prerequisite no longer applies. No merge is authorized.
 
-A person types casual, misspelled questions into Pi. The trained Bloom model
-answers correctly, in as few commands as possible, without inventing facts,
-without blocked commands, and without asking questions Bloom state can answer.
-The run is done only when `scripts/bloom-pi.sh` opens Pi on the adapter against
-the real Triad and the three plan questions are answered correctly.
+Prior rl-004 benchmark figures are void: the old run used a stopped Triad and
+faulty graders. No new baseline, corpus or adapter has been produced yet.
+Do not report a completed run until Pi launches the adapter against the real
+Triad and the requested release gates pass. The installed Triad is v0.4.1.
 
-## Status: not done
-
-`runs/bloom-041/rl-004/adapter` exists. It has not passed any gate that counts:
-
-- **Pi (failed).** On the development Triad it asked "Which network should I
-  check?", said `holdings.json` was unavailable, and read a wallet named after
-  the checkout folder (`docs/run-records/rl-004.md`).
-- **Casual benchmark (no valid number yet).** Every earlier figure is void:
-  11/26 and 23/26 came from a grader that passed by default; the later 3/26
-  vs 3/26 ran rl-003 on the real Triad and rl-004 against a stopped
-  development Triad, through a grader with hard-coded balances. The runner is
-  now rewritten (`scripts/run-casual-eval.py`): it names its Triad, stops if
-  that Triad stops answering, checks the served adapter, and grades each
-  case's declared check against live truth.
-- **Training data overlap.** Seven benchmark wordings (including Pi's "what
-  are my wallet balances?" and "how much eth in main") were in training task
-  instructions. They are now evaluation-only. The rl-004 teacher corpus was
-  collected with them, so the next run must recollect.
-- **GRPO had no measured effect**: 8/12 before and after on the development
-  diagnostic, with zero paired command or token change.
+Development-only ceremony approval was requested and remains pending. The
+proposal requires approval for any ceremony, release pointer change or merge.
+All current outputs and Petal archives belong to this checkout. The rl-003
+baseline is a local copy, not a writable symlink into another owner's work.
