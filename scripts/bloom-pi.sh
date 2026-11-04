@@ -35,7 +35,19 @@ if [[ -z ${PY:-} ]]; then
     fi
 fi
 
-if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
+if model_json=$(curl -sf "${MODEL_URL}/v1/models" 2>/dev/null); then
+    server_mode=$(echo "$model_json" | "$PY" -c 'import sys, json
+try:
+    data = json.load(sys.stdin).get("data", [{}])[0]
+    print(data.get("operator_mode") or data.get("mode") or ("supervised" if data.get("allow_bloom_writes") else "inspection"))
+except Exception:
+    print("unknown")
+')
+    if [[ "$server_mode" != "$OPERATOR_MODE" ]]; then
+        echo "server at ${MODEL_URL} is running in ${server_mode} mode, but ${OPERATOR_MODE} was requested." >&2
+        exit 1
+    fi
+else
     if [[ "$MODEL_URL" != "http://127.0.0.1:8430" || "${BLOOM_AUTOSTART:-1}" == "0" ]]; then
         echo "no model server at ${MODEL_URL}." >&2
         echo "Set MODEL_URL to a running endpoint, or leave the default URL and enable BLOOM_AUTOSTART." >&2

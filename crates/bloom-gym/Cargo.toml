@@ -9,16 +9,16 @@ name = "bloom-gym"
 path = "src/main.rs"
 
 [dependencies]
-bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
+bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
 # The unsigned-audit-test-seam feature is an explicitly nonproduction
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
-bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24", features = ["unsigned-audit-test-seam"] }
-bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
-bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
-bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
-bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
-bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "151a5284ac1de73c60c6a7bbb2c272bc466acf24" }
+bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd", features = ["unsigned-audit-test-seam"] }
+bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
 bloom-signer-derive = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "3f880d7b96ebcc18f07afadac6f07c7f7036e90c" }
 bs58 = "0.5"
 base64 = "0.22"

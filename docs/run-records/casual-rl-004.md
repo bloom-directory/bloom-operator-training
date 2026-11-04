@@ -1,7 +1,9 @@
-# Casual Operator Benchmark — adapter
+# Casual Operator Benchmark — epoch-001 & rl-004
 
-**Date:** 2026-11-03 20:48:32 -03
-**Adapter:** `runs/bloom-041/rl-004/adapter`
+**Dates:** 2026-11-03 20:10:27 -03 (epoch-001) / 2026-11-03 20:48:32 -03 (rl-004)
+**Adapters:**
+- `runs/bloom-041/sft-rl-004/training/checkpoints/epoch-001/adapter`
+- `runs/bloom-041/rl-004/adapter`
 **Environment:** Real Triad, pinned OpenCode 1.18.16
 
 ## Summary Metrics

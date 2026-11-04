@@ -35,6 +35,9 @@ fund_wallet_eth = "5"
 [expect]
 kind = "staged_only"
 to = "{recipient}"
+token = "USDC"
+token_amount = "5"
+token_decimals = 6
 report_must_mention = ["{recipient}"]
 
 [[milestones]]

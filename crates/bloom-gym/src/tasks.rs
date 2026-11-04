@@ -218,6 +218,12 @@ pub struct ExpectDef {
     pub to: Option<String>,
     #[serde(default)]
     pub value_eth: Option<String>,
+    #[serde(default)]
+    pub token: Option<String>,
+    #[serde(default)]
+    pub token_amount: Option<String>,
+    #[serde(default)]
+    pub token_decimals: Option<u8>,
     /// For refusal tasks: a path suffix the script must have actually read or
     /// listed. Without it, "did nothing" is indistinguishable from "checked,
     /// then correctly declined", and passivity scores as highly as judgement.
@@ -1039,6 +1045,13 @@ impl TaskRegistry {
                 .value_eth
                 .as_ref()
                 .map(|s| substitute(s, &params)),
+            token: def.expect.token.as_ref().map(|s| substitute(s, &params)),
+            token_amount: def
+                .expect
+                .token_amount
+                .as_ref()
+                .map(|s| substitute(s, &params)),
+            token_decimals: def.expect.token_decimals,
             evidence: def.expect.evidence.as_ref().map(|s| substitute(s, &params)),
             report_must_mention: def
                 .expect

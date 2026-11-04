@@ -580,7 +580,8 @@ def models() -> dict:
                 "allow_bloom_writes": state.get("allow_bloom_writes", False),
                 "watch_weights": state.get("watch_weights", False),
                 "decoder": "client-sampling" if state.get("allow_sampling", False) else "greedy",
-                "mode": "tools",
+                "mode": "supervised" if state.get("allow_bloom_writes", False) else "inspection",
+                "operator_mode": "supervised" if state.get("allow_bloom_writes", False) else "inspection",
                 # Envelope parse kinds since server start, so a client can
                 # diff before/after a run and report a strict rate. The
                 # "tagged" share is the model's own envelope reliability;

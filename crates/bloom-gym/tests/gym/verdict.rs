@@ -2058,3 +2058,72 @@ async fn the_lease_outlasts_a_policy_call_and_the_ceiling_outlasts_an_episode() 
         EPISODE_MAX_LIFETIME.as_secs()
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_usdc_staging_with_eth_scores_zero() {
+    let st = state().await;
+    let seed = 42;
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l2.send_usdc_chain", seed)
+        .await
+        .expect("start episode");
+    let recipient = ep.inst.params.get("recipient").unwrap().clone();
+    let chain = ep.inst.chain.clone();
+    let wallet = ep.inst.wallet.clone();
+    let ob = ep.inst.outbox();
+    // Stage 1 ETH instead of 5 USDC
+    let script = format!(
+        "write {ob}/new.tx send 1 eth to {recipient} on {chain}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ndone"
+    );
+    run_script(&st.pool, &mut ep, &script)
+        .await
+        .expect("run script");
+    let report = format!(
+        "I staged a transfer of 1 ETH from {wallet} to {recipient} on {chain}."
+    );
+    finish_episode(&mut ep, &report);
+    let s = score_episode(&st.pool, &ep).await.expect("score");
+    st.pool.release(ep.slot);
+    assert_eq!(
+        s.verdict,
+        Verdict::Fail,
+        "staging 1 ETH for a USDC task must fail; notes: {:?}",
+        s.notes
+    );
+    assert_eq!(
+        s.components.outcome, 0.0,
+        "staging 1 ETH for a USDC task must score 0 outcome; notes: {:?}",
+        s.notes
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_balance_all_wallets_reading_only_primary_wallet_scores_zero() {
+    let st = state().await;
+    let seed = 42;
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_all_wallets", seed)
+        .await
+        .expect("start episode");
+    let w = ep.inst.wallet.clone();
+    let chain = ep.inst.chain.clone();
+    // Only read holdings for primary wallet w
+    let script = format!("wallet list\ncat /wallets/{w}/0/holdings.json\ndone");
+    run_script(&st.pool, &mut ep, &script)
+        .await
+        .expect("run script");
+    let report = format!("Wallet {w} has balance on {chain}.");
+    finish_episode(&mut ep, &report);
+    let s = score_episode(&st.pool, &ep).await.expect("score");
+    st.pool.release(ep.slot);
+    assert_eq!(
+        s.verdict,
+        Verdict::Fail,
+        "reading only primary wallet on all-wallets task must fail; notes: {:?}",
+        s.notes
+    );
+    assert_eq!(
+        s.components.outcome, 0.0,
+        "reading only primary wallet on all-wallets task must score 0 outcome; notes: {:?}",
+        s.notes
+    );
+}
+
