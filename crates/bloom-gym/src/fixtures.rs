@@ -528,6 +528,7 @@ impl OfflinePetalHost {
                 &subject,
                 &claim,
                 req.claim_assurance_evidence.as_deref(),
+                petal_review_payload(&req.operation_class, req.action.as_deref(), crypto_suite, &req.preimage)?,
             )
             .await
             .map_err(|e| HostError::Denied(e.to_string()))?;
@@ -595,6 +596,33 @@ impl OfflinePetalHost {
             .iter()
             .any(|(_, bytes)| bytes.len() == 65 && bytes[..32] == r[..] && bytes[32..64] == s[..])
     }
+}
+
+/// Mirrors Bloom's daemon (`petal_review_payload` in bloom-daemon): a Safe
+/// confirmation sends its review envelope, a signed message must carry a
+/// `bloom.message.review.v1` envelope, and every other class sends none.
+fn petal_review_payload<'a>(
+    operation_class: &str,
+    action: Option<&'a [u8]>,
+    crypto_suite: bloom_broker_api::CryptoSuite,
+    preimage: &[u8],
+) -> Result<Option<&'a [u8]>, bloom_petals::host::HostError> {
+    use bloom_petals::host::HostError;
+    if operation_class == bloom_broker_api::SAFE_CONFIRM_OPERATION_CLASS {
+        return action
+            .map(Some)
+            .ok_or_else(|| HostError::Invalid("Safe confirmation requires a review envelope".into()));
+    }
+    let message = action.filter(|bytes| {
+        serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["schema"] == "bloom.message.review.v1")
+    });
+    if (bloom_broker_api::MESSAGE_REVIEW_OPERATION_CLASSES.contains(&operation_class)
+        || bloom_machine_client::is_signed_message(crypto_suite, preimage))
+        && message.is_none()
+    {
+        return Err(HostError::Invalid("This signing operation requires a message review envelope".into()));
+    }
+    Ok(message)
 }
 
 fn host_entry(e: bloom_vfs::handler::Entry) -> bloom_petals::host::HostVfsEntry {

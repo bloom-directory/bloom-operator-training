@@ -9,16 +9,16 @@ name = "bloom-gym"
 path = "src/main.rs"
 
 [dependencies]
-bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
 # The unsigned-audit-test-seam feature is an explicitly nonproduction
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
-bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd", features = ["unsigned-audit-test-seam"] }
-bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
-bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
-bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
-bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
-bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "0c867e8f76e1254d4348c28fd7b73379835191cd" }
+bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439", features = ["unsigned-audit-test-seam"] }
+bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
+bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
+bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
+bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
+bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "5f612ab18eb4469946f2898e99c1447dcb886439" }
 bloom-signer-derive = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "3f880d7b96ebcc18f07afadac6f07c7f7036e90c" }
 bs58 = "0.5"
 base64 = "0.22"
@@ -26,7 +26,7 @@ ed25519-dalek = "2"
 solana-transaction = { version = "4.2.0", features = ["verify", "wincode"] }
 wincode = "0.6"
 flate2 = "1"
-bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git", rev = "76bb7e0956089df44a9b39ca41d1b07497c3ec59" }
+bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git", rev = "b6c273397ca0f24f85e7279390fd59f502f290e4" }
 
 alloy-signer-local = "2.0.5"
 alloy = { version = "2", default-features = false, features = ["std", "signers"] }

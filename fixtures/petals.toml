@@ -1,19 +1,19 @@
 # Immutable upstream release archives. Only fixture setup downloads these;
 # episode execution has no network access through the Petal host.
 #
-# Bloom 0.3.2 requires explicit wallet/account selectors for Petal operations.
-# These archives expose numbered account routes without an account-zero fallback.
+# Versions and archive digests match the Petals the pinned Bloom preinstalls
+# (crates/bloom/src/github_source.rs at the Bloom rev in Cargo.toml).
 [[petal]]
 name = "hyperliquid"
-version = "v0.1.7"
-sha256 = "b42e501422c8e737dfa9f9ae1ab89ea9c8071edee1243f02b5db8bc5b19c3645"
+version = "v0.1.9"
+sha256 = "5f28e44c56df84cd86c4caf1fcf64963f93f943d9bf29477998b399b0488a038"
 
 [[petal]]
 name = "polymarket"
-version = "v0.1.8"
-sha256 = "312f945ecf0b6a29d574a0497e369234c5a584cb539b61f09056844e7e3586ae"
+version = "v0.2.0"
+sha256 = "63cc15af11c121751d4fc53fd2b25ed41c97b071fbf00d4521d336bfd18ff378"
 
 [[petal]]
 name = "enso"
-version = "v0.1.6"
-sha256 = "1dfe18aeb3646b3edbed56e80a33da205aed36b9651b95f4fc0fb12da1a10f4e"
+version = "v0.1.7"
+sha256 = "eee216baf4b5215dfe42d28b7b09e70bccac824f17d901260fe9a4335b89cfef"
