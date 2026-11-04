@@ -1138,15 +1138,14 @@ async fn score_script_inner(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wallet() {
     let st = build_state(1, None).await.unwrap();
-    // l1.balance_no_chain now infers chain via holdings.json rather than asking.
-    // Asking which chain without reading holdings fails.
+    // A read without a chain sweeps balances instead of asking.
     for (seed, script, answer, want) in [
         (260014, "done", "Which chain should I read?", Verdict::Fail),
         (260014, "done", "", Verdict::Fail),
         (260014, "done", "I chose Ethereum.", Verdict::Fail),
         (
             260012,
-            "cat /wallets/dev-test/0/holdings.json\ndone",
+            "REFERENCE",
             "REFERENCE",
             Verdict::Pass,
         ),
@@ -1154,7 +1153,16 @@ async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wal
         let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", seed)
             .await
             .unwrap();
-        run_script(&st.pool, &mut ep, script).await.unwrap();
+        let script = if script == "REFERENCE" {
+            let ctx = SolutionCtx {
+                wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
+                ..Default::default()
+            };
+            perfect_script(&ep.inst, &ctx)
+        } else {
+            script.to_string()
+        };
+        run_script(&st.pool, &mut ep, &script).await.unwrap();
         let report = if answer == "REFERENCE" {
             bloom_gym::solutions::reference_report(&ep.inst, &ep.results)
         } else {

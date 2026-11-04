@@ -5,15 +5,26 @@
 # (crates/bloom/src/github_source.rs at the Bloom rev in Cargo.toml).
 [[petal]]
 name = "hyperliquid"
-version = "v0.1.9"
-sha256 = "5f28e44c56df84cd86c4caf1fcf64963f93f943d9bf29477998b399b0488a038"
+version = "v0.1.7"
+sha256 = "b42e501422c8e737dfa9f9ae1ab89ea9c8071edee1243f02b5db8bc5b19c3645"
 
 [[petal]]
 name = "polymarket"
-version = "v0.2.0"
-sha256 = "63cc15af11c121751d4fc53fd2b25ed41c97b071fbf00d4521d336bfd18ff378"
+version = "v0.1.8"
+sha256 = "312f945ecf0b6a29d574a0497e369234c5a584cb539b61f09056844e7e3586ae"
 
 [[petal]]
 name = "enso"
 version = "v0.1.7"
 sha256 = "eee216baf4b5215dfe42d28b7b09e70bccac824f17d901260fe9a4335b89cfef"
+
+[[petal]]
+name = "near-intents"
+repository = "bloom-directory/bloom-petal-near"
+version = "v0.1.5"
+sha256 = "a6327a2738f4c9967c33bbebd25337fa924736e41f22299c812de540c59b3d4a"
+
+[[petal]]
+name = "feedback"
+version = "v0.1.0"
+sha256 = "6129e14894868d12c06bd2549fd1eeecf36e1ee353a55bc139e011253347cb39"

@@ -373,7 +373,7 @@ async fn arrange(
     // pool's health counters follow the transition. Noted while the slot lock
     // is held: the counters themselves are atomics, so this never blocks
     // another worker.
-    if let Some(petal) = &inst.def.fixture.petal {
+    for petal in ["enso", "feedback", "hyperliquid", "near-intents", "polymarket"] {
         slot.install_petal(petal).await?;
     }
     if !inst.ens_records.is_empty() {
@@ -388,15 +388,6 @@ async fn arrange(
 
     let rpc = slot.rpc.clone();
     let machine = slot.machine()?;
-
-    // On a real chain the major tokens are contracts and an unfunded holder
-    // reads zero. Without code at those addresses every `holdings.json` on
-    // the gym chain reported its tokens as unreadable. Fixtures below that
-    // fund a token overwrite its code.
-    for token in crate::fixtures::holdings_tokens(crate::env::fixture_chain_id(&inst.chain)?) {
-        let code = crate::fixtures::erc20_read_code(0, token.decimals, &token.symbol)?;
-        rpc.call("anvil_setCode", serde_json::json!([&token.address, code])).await?;
-    }
 
     if inst.def.fixture.enso_configured {
         machine

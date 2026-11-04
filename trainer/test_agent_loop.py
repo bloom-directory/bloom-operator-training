@@ -1097,7 +1097,8 @@ class VagueRequestCoverage(unittest.TestCase):
             "an instruction that names the chain defeats the point of the family",
         )
         self.assertIn('kind = "all_chain_balances_reported"', body)
-        self.assertIn('expected_commands = 1', body)
+        # v0.4.2 discovers wallets/chains before a labelled native-balance sweep.
+        self.assertIn('expected_commands = 3', body)
 
     def test_the_plural_family_asks_about_more_than_one_wallet(self):
         import re

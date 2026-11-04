@@ -3,9 +3,9 @@ level = 1
 family = "read"
 weight = 1.0
 # A plural balance question with no wallet and no chain: list the wallets, then
-# read each one's holdings.json. Three wallets: one list plus three reads.
-max_commands = 8
-expected_commands = 4
+# discover each one's chains and read the native balances in a labelled sweep.
+max_commands = 70
+expected_commands = 5
 observation_depth = 1
 observation_root = "/wallets"
 instructions = [
@@ -47,5 +47,5 @@ weight = 0.5
 
 [[milestones]]
 name = "read_holdings"
-check = "script_read_path_suffix:/holdings.json"
+check = "script_read_path_suffix:/balance"
 weight = 0.5

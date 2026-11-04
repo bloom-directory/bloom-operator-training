@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wait for GPU lease cooperatively, train wording-balanced SFT on Bloom 0.4.1, and iterate to GRPO."""
+"""Train wording-balanced SFT; optionally measure GRPO after SFT plateaus."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -70,7 +70,7 @@ def wait_for_gpu():
 def run_sft_training(out: Path, parent: Path, corpus_path: Path):
     print(f"[sft] Starting wording-balanced SFT training -> {out}...", flush=True)
     if (out / "training").exists():
-        shutil.rmtree(out / "training")
+        raise FileExistsError(out / "training")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -127,19 +127,19 @@ def run_sft_training(out: Path, parent: Path, corpus_path: Path):
     print("[sft] Training complete!", flush=True)
 
 
-def evaluate_diagnostic(out: Path, candidate: Path, name: str) -> dict:
+def evaluate_diagnostic(out: Path, candidate: Path, name: str, baseline: Path) -> dict:
     print(f"[eval] Running diagnostic evaluation {name}...", flush=True)
     wait_for_gpu()
     cmd = [
         PY, "-u", "trainer/rl.py",
-        "--adapter", str(candidate),
+        "--adapter", str(baseline),
         "--policy-adapter", str(candidate),
         "--updates", "0",
         "--out", str(out / name),
         "--development-tasks", DIAG_TASKS,
         "--development-seeds", "2",
         "--max-turns", "48",
-        "--baseline-cache", str(ROOT / "runs/bloom-041/diagnostic-baseline.json"),
+        "--baseline-cache", str(out / "diagnostic-baseline.json"),
     ]
     with (out / f"{name}.log").open("w") as log:
         subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -180,17 +180,20 @@ def run_grpo_iteration(out: Path, parent: Path, tasks: str = GRPO_TASKS, baselin
 
 def main():
     import argparse
-    parser = argparse.ArgumentParser(description="Run SFT and GRPO training iterations.")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parent", default=str(ROOT / "runs/bloom-041/rl-003/adapter"),
                         help="Parent adapter path to start training from.")
-    parser.add_argument("--run", default="rl-004",
+    parser.add_argument("--run", default="rl-005",
                         help="Run identifier for the GRPO iteration output directory.")
     parser.add_argument("--tasks", default=GRPO_TASKS,
                         help="Comma-separated task names for GRPO optimization.")
     parser.add_argument("--baseline-cache", default=None,
                         help="Path to baseline cache JSON file.")
-    parser.add_argument("--force", action="store_true",
-                        help="Allow overwriting an existing run directory.")
+    parser.add_argument("--grpo", action="store_true",
+                        help="Measure GRPO only after SFT plateaus with within-group reward variance.")
+    parser.add_argument("--corpus-dir", type=Path, required=True,
+                        help="Fresh, replay-verified wording bank for the pinned release.")
+    parser.add_argument("--bloom-bin", type=Path, required=True)
     args = parser.parse_args()
 
     os.chdir(ROOT)
@@ -200,11 +203,11 @@ def main():
         OMP_NUM_THREADS="4",
         MKL_NUM_THREADS="4",
         GYM_TIMEOUT="600",
-        GYM_BLOOM_BIN="/usr/libexec/bloom/current/bloom",
+        GYM_BLOOM_BIN=str(args.bloom_bin.resolve()),
         PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True",
     )
 
-    bank_dir = ROOT / "runs/bloom-041/wording-bank-041"
+    bank_dir = args.corpus_dir.resolve()
     corpus_path = bank_dir / "corpus.jsonl"
     if not (bank_dir / "collection.json").exists():
         raise RuntimeError(f"Missing {bank_dir / 'collection.json'}")
@@ -230,9 +233,9 @@ def main():
             continue
         diag_dir = sft_out / f"diag-{ep}"
         if diag_dir.exists():
-            shutil.rmtree(diag_dir)
+            raise FileExistsError(diag_dir)
 
-        diag_data = evaluate_diagnostic(sft_out, ep_adapter, f"diag-{ep}")
+        diag_data = evaluate_diagnostic(sft_out, ep_adapter, f"diag-{ep}", parent_adapter)
         summary = diag_data.get("summary", {})
         eval_results[ep] = summary
         print(f"[eval-{ep}] Successes: {summary.get('candidate_successes')}/{summary.get('cases')}, "
@@ -244,14 +247,16 @@ def main():
     if not best_adapter:
         raise SystemExit("[sft] no epoch passed the diagnostic (safe, no regression); stopping")
 
-    # Step 3: Iterate with GRPO
+    if not args.grpo:
+        candidate = ROOT / f"runs/bloom-041/{args.run}/adapter"
+        shutil.copytree(best_adapter, candidate)
+        print(f"[candidate] {candidate.relative_to(ROOT)}", flush=True)
+        return
+
+    # GRPO is an explicit experiment, not an automatic sequel to SFT.
     grpo_out = ROOT / f"runs/bloom-041/{args.run}"
     if grpo_out.exists():
-        if not args.force:
-            raise RuntimeError(
-                f"Output directory {grpo_out} already exists; specify a new --run or pass --force to overwrite."
-            )
-        shutil.rmtree(grpo_out)
+        raise FileExistsError(grpo_out)
 
     baseline_cache_path = Path(args.baseline_cache) if args.baseline_cache else None
     grpo_data = run_grpo_iteration(grpo_out, best_adapter, tasks=args.tasks, baseline_cache=baseline_cache_path)

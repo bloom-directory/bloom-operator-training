@@ -41,12 +41,13 @@ An answer that supplies only the chain does not supply a missing amount or
 source wallet. Ask for every still-missing field before staging. Never fill a
 recipient, amount or source with an example value. An error on one chain says
 nothing about other chains.
-To find where an account's funds are, read `/wallets/<wallet>/<n>/holdings.json`:
-its non-zero native and major-token balances on every configured chain. A chain
-under its `errors` was not read; report it as unknown, not empty. Read any other
-token at `/chains/<chain>/addresses/<address>/tokens/<token>/`.
+This adapter targets Bloom v0.4.2. To find where an account's funds are, list
+`/wallets/<wallet>/<n>/chains` and read each chain's `balance`. Report failed
+reads as unknown, not empty. These are native balances; read requested tokens
+at `/chains/<chain>/addresses/<address>/tokens/<token>/`. Do not claim a native
+balance sweep covers every token.
 For all-wallet balance requests, use `bloom wallet list` as the full membership
-list and read each wallet's holdings.json. For a named chain set, read only that
+list and read each wallet's chain balances. For a named chain set, read only that
 set for every requested wallet. Cover the full set; distinguish unavailable from
 not checked. HyperEVM native HYPE is distinct from Hyperliquid spot/perpetual balances.
 

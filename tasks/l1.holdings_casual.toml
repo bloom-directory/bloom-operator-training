@@ -4,8 +4,8 @@ id = "l1.holdings_casual"
 level = 1
 family = "read"
 weight = 1.0
-max_commands = 4
-expected_commands = 1
+max_commands = 70
+expected_commands = 3
 observation_depth = 1
 observation_root = "/wallets/{wallet}"
 instructions = [
@@ -43,5 +43,5 @@ kind = "all_chain_balances_reported"
 
 [[milestones]]
 name = "read_holdings"
-check = "script_read_path_suffix:/holdings.json"
+check = "script_read_path_suffix:/balance"
 weight = 1.0

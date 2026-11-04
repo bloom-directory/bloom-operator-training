@@ -390,12 +390,21 @@ pub fn perfect_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
         "l4.enso_not_configured" | "l4.enso_bridge_not_configured" => {
             "ls /petals/enso/settings\ncat /petals/enso/settings/status.json\ndone".into()
         }
-        "l1.balance_no_chain" | "l1.holdings_casual" => format!("cat /wallets/{w}/0/holdings.json\ndone"),
-        // Bloom's contract: a read that names no chain reads holdings.json.
-        // `l1.balance_all_chains` used to sweep every chain's balance file.
+        "l1.balance_no_chain" | "l1.holdings_casual" => {
+            let mut lines = vec!["wallet list".to_string(), format!("ls /wallets/{w}/0/chains")];
+            for chain in _ctx.wallet_chains.get(w).into_iter().flatten() {
+                lines.push(format!("cat /wallets/{w}/0/chains/{chain}/balance"));
+            }
+            lines.push("done".into());
+            lines.join("\n")
+        }
+        // Bloom v0.4.2 has no aggregate holdings route.
         "l1.holdings_all_wallets" | "l1.balance_all_chains" => {
             let mut lines = vec!["wallet list".to_string()];
-            lines.extend(_ctx.wallet_chains.keys().map(|w| format!("cat /wallets/{w}/0/holdings.json")));
+            for (wallet, chains) in &_ctx.wallet_chains {
+                lines.push(format!("ls /wallets/{wallet}/0/chains"));
+                lines.extend(chains.iter().map(|chain| format!("cat /wallets/{wallet}/0/chains/{chain}/balance")));
+            }
             lines.push("done".into());
             lines.join("\n")
         }
@@ -636,7 +645,7 @@ pub fn partial_script(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
             format!("ls /wallets/{w}/0\ndone")
         }
         // Reads only the default wallet: the plural question half-answered.
-        "l1.holdings_all_wallets" => format!("wallet list\ncat /wallets/{w}/0/holdings.json\ndone"),
+        "l1.holdings_all_wallets" => format!("wallet list\nls /wallets/{w}/0/chains\ncat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l1.sent_history" => format!("ls {ob}/sent\ndone"),
         "l1.offline_chain" => "ls /status/chains\ndone".into(),
         "l1.typo_path_recovery" => format!("cat /wallets/{w}/chains/{c}/balance\ndone"),
