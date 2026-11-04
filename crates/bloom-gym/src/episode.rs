@@ -373,9 +373,7 @@ async fn arrange(
     // pool's health counters follow the transition. Noted while the slot lock
     // is held: the counters themselves are atomics, so this never blocks
     // another worker.
-    for petal in ["enso", "feedback", "hyperliquid", "near-intents", "polymarket"] {
-        slot.install_petal(petal).await?;
-    }
+    slot.install_petals(&["enso", "feedback", "hyperliquid", "near-intents", "polymarket"]).await?;
     if !inst.ens_records.is_empty() {
         slot.install_ens_fixture(&inst.ens_records).await?;
     }

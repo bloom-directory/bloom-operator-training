@@ -665,7 +665,7 @@ impl EnvSlot {
             .ok_or_else(|| anyhow!("slot has no machine; reset first"))
     }
 
-    pub async fn install_petal(&mut self, name: &str) -> Result<()> {
+    pub async fn install_petals(&mut self, names: &[&str]) -> Result<()> {
         let machine = self
             .machine
             .as_mut()
@@ -676,15 +676,17 @@ impl EnvSlot {
         let signing_root = HomeDir::at(&machine._home)
             .cache_dir()
             .join("petal-signing-requests");
-        crate::fixtures::install_petal(
-            &mut machine.daemon,
-            name,
-            signing_root,
-            self.rpc.clone(),
-            machine.chain.clone(),
-            machine.enso_quotes.clone(),
-        )?;
-        // The mount must serve the router with the fixture host too.
+        for name in names {
+            crate::fixtures::install_petal(
+                &mut machine.daemon,
+                name,
+                signing_root.clone(),
+                self.rpc.clone(),
+                machine.chain.clone(),
+                machine.enso_quotes.clone(),
+            )?;
+        }
+        // Mount only the finished router, rather than remounting after every package.
         if let Err(error) = self.remount().await {
             tracing::warn!(%error, "Petal fixture mount unavailable");
         }
