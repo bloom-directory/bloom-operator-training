@@ -84,8 +84,11 @@ def main():
         return result.returncode
     env = {**triad.env, "PY": sys.executable, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
            "GYM_BIN": str(Path(args.gym_bin).resolve()), "GYM_BLOOM_BIN": triad.env["BLOOM_BIN"],
+           "GYM_PETAL_ARCHIVES": str(ROOT / ".tools/petals"), "GYM_TIMEOUT": "600",
            "LEVELS": "0,1,2,3,4", "N": "20", "WORDING": "both"}
-    with gpu_lease(), GymServer(port=port(), workers=2, binary=args.gym_bin, startup_timeout=180,
+    # The supervised server is launched here, before phase() spawns its client.
+    os.environ.update({key: value for key, value in env.items() if key.startswith("GYM_")})
+    with gpu_lease(), GymServer(port=port(), workers=2, binary=args.gym_bin, startup_timeout=600,
                    server_log=args.out / "gym-server.log") as gym:
         if phase("gym", ["bash", "scripts/eval.sh", adapter, str(args.out / "gym.json")],
                  {**env, "GYM_URL": gym.url}):

@@ -124,7 +124,8 @@ def blank_row(ep_task, ep_seed, ep_level, wording, exc, mode):
     }
 
 
-def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None):
+def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None,
+              input_tokens=0, output_tokens=0, seconds=0):
     return {
         "task_id": ep.task_id,
         "seed": ep.seed,
@@ -142,6 +143,9 @@ def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None)
         "stopped": stopped,
         "script": script,
         "messages": messages or [],
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "seconds": seconds,
     }
 
 
