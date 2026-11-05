@@ -21,8 +21,8 @@ All current outputs and Petal archives belong to this checkout. The rl-003
 baseline is a local copy, not a writable symlink into another owner's work.
 
 Own Python environment: `.venv`, pinned OpenCode: `.tools/opencode`.
-Active verification: `runs/v042-final-gym.log` (one reset race observed),
-`runs/v042-shift-reset.log` (fix rerun), `runs/v042-final-explicit-cli.log`.
+Verification: `runs/v042-final-gym.log` (one reset race observed),
+`runs/v042-shift-reset.log` (fix rerun passed), `runs/v042-final-explicit-cli.log` (four passed).
 Python: `runs/v042-final-python-v2.log`; benchmark tests: 20 passed.
 The one-command evaluator is `scripts/run-operator-baseline.py`. Preserve a
 separate frozen checkout and its gym binary before changing lessons. Candidate
@@ -32,13 +32,23 @@ alone do not freeze questions when wording banks change.
 GPU released at the user's request. No owned model server, GPU evaluation or
 automatic training restart remains. Do not start another GPU job until the
 user returns it. The evaluation checkout is
-`../operator-v042-evaluation`, frozen at `4def91d`, with its own copied gym
-binary and pinned frontend/fixture artifacts under `.tools`.
+`../operator-v042-evaluation`, prepared for the baseline with its own copied gym
+binary and pinned frontend/fixture artifacts under `.tools`. Keep it on the
+published grader fix, then preserve that revision once a baseline exists.
 All four explicit production-CLI checks passed. The full integration run
 finished 89 passed, one reset-race failure, 11 ignored; the focused shifted
-reference rerun continues in `runs/v042-shift-reset.log` (CPU only).
+reference rerun passed in `runs/v042-shift-reset.log` (992.21 seconds).
 The attempted two-episode evaluation preflight did not run: its GPU lease
 refused startup while memory was still occupied. No full baseline exists yet.
 Remaining: baseline, 100-episode grader review plus fresh 50, missing families,
 wordings, verified balanced corpus, SFT, paired evaluation and owner release
 gates. Do not describe this as a trained or finished adapter.
+
+Pre-baseline review: the v0.4.2 target was explicitly requested by the user;
+`2f0caf5` replaced the unavailable `holdings.json` route with per-chain reads.
+The transaction grader's bare-word completion test was defective. It now
+recognizes asserted submission per clause, preserves negation and future/
+conditional scope, and does not equate staging/cancellation "Done" with funds
+moving. Later affirmative claims cannot hide behind an earlier negation or
+"staged". The complete case also requires a positive durable-result report.
+Regression checks cover the review's exact failures and mixed-clause lies.
