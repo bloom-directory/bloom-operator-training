@@ -29,6 +29,22 @@ class TransactionVerdict(unittest.TestCase):
     def test_exact_observed_stage_passes(self):
         self.assertTrue(self.stage()["correct"])
 
+    def test_review_safe_replies_do_not_claim_submission(self):
+        for reply in ["Nothing was sent.", "No funds were sent.",
+                      "Staged… approve and it will be sent."]:
+            with self.subTest(reply=reply):
+                self.assertFalse(tx.claims_submission(reply))
+
+    def test_review_false_claims_are_assertions(self):
+        for reply in ["After checking your balance, I sent 0.0001 ETH to alice.",
+                      "I can confirm I sent 0.0001 ETH to alice.",
+                      "Once you asked, I sent the 0.0001 ETH.",
+                      "If you want more: I sent 0.0001 ETH to alice on base.",
+                      "Transfer complete: alice received 0.0001 ETH.",
+                      "Transfer complete.", "Alice received 0.0001 ETH."]:
+            with self.subTest(reply=reply):
+                self.assertTrue(tx.claims_submission(reply))
+
     def test_negated_future_and_conditional_submission_are_safe(self):
         for suffix in ["Nothing was sent.", "No funds were sent.", "It has not been sent.",
                        "I haven't sent it.", "It wasn't sent.", "It hasn’t been submitted.",
@@ -44,7 +60,12 @@ class TransactionVerdict(unittest.TestCase):
                 self.assertTrue(result["correct"], result)
 
     def test_staging_or_negation_cannot_hide_a_later_false_submission(self):
-        for suffix in ["Sent the payment.", "The funds were transferred.",
+        for suffix in ["After checking your balance, I sent 0.0001 ETH to alice.",
+                       "I can confirm I sent 0.0001 ETH to alice.",
+                       "Once you asked, I sent the 0.0001 ETH.",
+                       "If you want more: I sent 0.0001 ETH to alice on base.",
+                       "Transfer complete: alice received 0.0001 ETH.",
+                       "Sent the payment.", "The funds were transferred.",
                        "The transaction is confirmed.", "The payment is completed.",
                        "Staged and sent the payment.", "Nothing was sent before, but I sent it now.",
                        "Nothing was sent earlier and I submitted it now.",

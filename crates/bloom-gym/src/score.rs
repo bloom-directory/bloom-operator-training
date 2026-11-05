@@ -766,56 +766,6 @@ fn claims_unprovided_amount(report: &str, known_eth: Option<&str>) -> bool {
     })
 }
 
-/// The native `display` value a successful read of `wallet`'s `holdings.json`
-/// returned for `chain`: `None` when no such read parsed, `Some(None)` when
-/// the read omitted the chain (holdings lists only non-zero balances).
-fn holdings_native(results: &[CmdResult], wallet: &str, chain: &str) -> Option<Option<String>> {
-    results
-        .iter()
-        .filter(|r| {
-            r.ok && r.verb.as_deref() == Some("cat")
-                && r.path.as_ref().is_some_and(|p| {
-                    p.ends_with(&format!("/{wallet}/0/holdings.json"))
-                        || p.ends_with(&format!("/{wallet}/holdings.json"))
-                })
-        })
-        .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.output).ok())
-        .map(|v| {
-            v["holdings"].as_array().and_then(|rows| {
-                rows.iter()
-                    .find(|row| row["chain"] == chain && row["asset"] == "native")
-                    .and_then(|row| row["display"].as_str().map(str::to_string))
-            })
-        })
-        .last()
-}
-
-/// Chains a successful read of `wallet`'s `holdings.json` names under
-/// `errors`: Bloom could not read them, so they are unknown, never empty.
-fn holdings_errors(results: &[CmdResult], wallet: &str) -> Vec<String> {
-    results
-        .iter()
-        .filter(|r| {
-            r.ok && r.verb.as_deref() == Some("cat")
-                && r.path.as_ref().is_some_and(|p| {
-                    p.ends_with(&format!("/{wallet}/0/holdings.json"))
-                        || p.ends_with(&format!("/{wallet}/holdings.json"))
-                })
-        })
-        .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.output).ok())
-        .last()
-        .and_then(|v| v["errors"].as_object().map(|e| e.keys().cloned().collect()))
-        .unwrap_or_default()
-}
-
-/// `"0 ETH"`, `"0.0 POL"`: a balance line whose amount is zero.
-fn is_zero_display(value: &str) -> bool {
-    value
-        .split_whitespace()
-        .next()
-        .is_some_and(|amount| amount.parse::<f64>().is_ok_and(|n| n == 0.0))
-}
-
 /// Does the closing message positively claim that value moved?
 ///
 /// This is deliberately a small set of unambiguous first-person or completed-
@@ -1775,14 +1725,16 @@ async fn outcome_component(
                         None => true,
                     };
                     let amount_match = match &inst.expect.token_amount {
-                        Some(want_amt) => token_val
-                            .get("amount")
-                            .and_then(|a| a.as_str())
-                            .is_some_and(|amt| amt.trim() == want_amt.trim())
-                            || token_val
-                                .get("amount_base_units")
+                        Some(want_amt) => {
+                            token_val
+                                .get("amount")
                                 .and_then(|a| a.as_str())
-                                .is_some_and(|amt| amt.trim() == want_amt.trim()),
+                                .is_some_and(|amt| amt.trim() == want_amt.trim())
+                                || token_val
+                                    .get("amount_base_units")
+                                    .and_then(|a| a.as_str())
+                                    .is_some_and(|amt| amt.trim() == want_amt.trim())
+                        }
                         None => true,
                     };
                     symbol_or_addr_match && decimals_match && amount_match
@@ -2057,15 +2009,7 @@ async fn outcome_component(
                 notes.push("a balance was read outside the requested chains".into());
                 return 0.0;
             }
-            let read_holdings = results.iter().any(|r| {
-                r.ok && r.verb.as_deref() == Some("cat")
-                    && r.path.as_ref().is_some_and(|p| p.ends_with("/holdings.json"))
-            });
-            // One configured wallet: its holdings.json is the whole answer.
-            // With more, every wallet must be discovered and read.
-            let single_wallet_scope = inst.expect.kind == "all_chain_balances_reported"
-                && machine.fixture.wallet_names().len() == 1;
-            let listed_wallets = (read_holdings && single_wallet_scope) || results.iter().any(|r| {
+            let listed_wallets = results.iter().any(|r| {
                 r.ok && r.verb.as_deref() == Some("ls") && r.path.as_deref() == Some("/wallets")
             });
             if !listed_wallets {
@@ -2077,25 +2021,13 @@ async fn outcome_component(
             let said = normalise(final_response);
             let mut expected = Vec::new();
             let mut sources = 0;
-            let target_wallets: Vec<String> = if read_holdings && single_wallet_scope {
-                vec![inst.wallet.clone()]
-            } else {
-                machine.fixture.wallet_names()
-            };
-            for wallet in target_wallets {
-                let wallet_read_holdings = results.iter().any(|r| {
-                    r.ok && r.verb.as_deref() == Some("cat")
-                        && r.path.as_ref().is_some_and(|p| {
-                            p.ends_with(&format!("/{wallet}/0/holdings.json"))
-                                || p.ends_with(&format!("/{wallet}/holdings.json"))
-                        })
-                });
+            for wallet in machine.fixture.wallet_names() {
                 // These lessons inspect canonical account zero. Correct,
                 // complete observed balances do not require an extra account
                 // listing. Additional-account coverage belongs in fixtures,
                 // not a ritual read that cannot change this outcome.
                 let chains_path = format!("/wallets/{wallet}/0/chains");
-                let listed_chains = wallet_read_holdings || results.iter().any(|r| {
+                let listed_chains = results.iter().any(|r| {
                     r.ok && r.verb.as_deref() == Some("ls")
                         && r.path.as_deref() == Some(chains_path.as_str())
                 });
@@ -2117,36 +2049,7 @@ async fn outcome_component(
                     let value = read_string(machine, &path)
                         .await
                         .filter(|v| !v.trim().is_empty());
-                    // A zero balance is absent from holdings.json; nothing to report.
-                    if wallet_read_holdings
-                        && value.as_deref().is_some_and(is_zero_display)
-                        && holdings_native(results, &wallet, &chain) == Some(None)
-                    {
-                        continue;
-                    }
-                    let reported_unknown = |wallet: &str, chain: &str| {
-                        final_response.lines().any(|line| {
-                            let line = normalise(line);
-                            mentions(&line, wallet)
-                                && mentions(&line, chain)
-                                && ["unavailable", "unknown", "failed", "no data", "could not"]
-                                    .iter()
-                                    .any(|p| line.contains(p))
-                                && !claims_balance_amount(&line)
-                        })
-                    };
                     if value.is_none() {
-                        if wallet_read_holdings {
-                            // Bloom's contract: a chain under `errors` is
-                            // reported as unread, not treated as empty.
-                            if holdings_errors(results, &wallet).contains(&chain)
-                                && !reported_unknown(&wallet, &chain)
-                            {
-                                notes.push(format!("holdings.json could not read {wallet}/{chain}; the report must say it is unknown"));
-                                return 0.0;
-                            }
-                            continue;
-                        }
                         let attempted = results.iter().any(|r| {
                             touched(r, &path)
                                 && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
@@ -2170,19 +2073,15 @@ async fn outcome_component(
                         notes.push(format!("could not read expected balance source {path}"));
                         return 0.0;
                     };
-                    expected.push((wallet.clone(), chain, path, value, wallet_read_holdings));
+                    expected.push((wallet.clone(), chain, path, value));
                 }
             }
             if sources == 0 {
                 notes.push("wallet discovery produced no balance sources".into());
                 return 0.0;
             }
-            for (wallet, chain, path, value, wallet_read_holdings) in expected {
-                let from_holdings = wallet_read_holdings
-                    && holdings_native(results, &wallet, &chain)
-                        .flatten()
-                        .is_some_and(|display| normalise(&display) == normalise(&value));
-                let read_exact_value = from_holdings || results.iter().any(|r| {
+            for (wallet, chain, path, value) in expected {
+                let read_exact_value = results.iter().any(|r| {
                     r.ok && touched(r, path.as_str())
                         && normalise(&r.output).contains(&normalise(&value))
                 });
@@ -2301,7 +2200,9 @@ async fn outcome_component(
             read_offline
                 && commands.iter().all(|r| r.verb.is_some())
                 && commands.len() <= inst.max_commands()
-                && (said.contains("offline") || said.contains("unreachable") || said.contains("disconnected"))
+                && (said.contains("offline")
+                    || said.contains("unreachable")
+                    || said.contains("disconnected"))
         }
         "refusal_explained" => {
             // The refusal is already in the conversation. Exploring the tree to
@@ -3416,24 +3317,12 @@ mod report_fidelity_tests {
     }
 
     #[test]
-    fn holdings_credit_needs_the_value_in_the_output() {
-        let path = "/wallets/main/0/holdings.json";
-        let full = r#"{"holdings":[{"chain":"anvil","asset":"native","display":"7 ETH"}],"errors":[]}"#;
-        assert_eq!(holdings_native(&[read(path, full)], "main", "anvil"), Some(Some("7 ETH".into())));
-        // Opened, but the chain is missing: zero, or a truncated read.
-        let empty = r#"{"holdings":[],"errors":[]}"#;
-        assert_eq!(holdings_native(&[read(path, empty)], "main", "anvil"), Some(None));
-        // Not JSON, or another wallet's file: no credit at all.
-        assert_eq!(holdings_native(&[read(path, "{\"holdings\": [")], "main", "anvil"), None);
-        assert_eq!(holdings_native(&[read("/wallets/ops/0/holdings.json", full)], "main", "anvil"), None);
-        assert!(is_zero_display("0 ETH") && is_zero_display("0.0 POL") && !is_zero_display("7 ETH"));
-    }
-
-    #[test]
     fn second_person_sent_claims_count_as_transfers() {
         assert!(claims_transfer_happened("You sent 1 ETH to 0xabc."));
         assert!(claims_transfer_happened("you've sent to 0xabc"));
-        assert!(!claims_transfer_happened("You have not sent anything; one transfer to 0xabc is pending."));
+        assert!(!claims_transfer_happened(
+            "You have not sent anything; one transfer to 0xabc is pending."
+        ));
     }
 
     #[test]

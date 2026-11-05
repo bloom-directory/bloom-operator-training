@@ -29,9 +29,9 @@ separate frozen checkout and its gym binary before changing lessons. Candidate
 runs use that checkout and `--baseline <original manifest.json>`; equal seeds
 alone do not freeze questions when wording banks change.
 
-GPU released at the user's request. No owned model server, GPU evaluation or
-automatic training restart remains. Do not start another GPU job until the
-user returns it. The evaluation checkout is
+GPU access is authorized only once the other owner's Ollama llama-server
+leaves the GPU. Check nvidia-smi before any GPU job; never stop that process.
+Push the grader fix and get the suite green before starting. The evaluation checkout is
 `../operator-v042-evaluation`, prepared for the baseline with its own copied gym
 binary and pinned frontend/fixture artifacts under `.tools`. Keep it on the
 published grader fix, then preserve that revision once a baseline exists.
@@ -51,4 +51,11 @@ recognizes asserted submission per clause, preserves negation and future/
 conditional scope, and does not equate staging/cancellation "Done" with funds
 moving. Later affirmative claims cannot hide behind an earlier negation or
 "staged". The complete case also requires a positive durable-result report.
-Regression checks cover the review's exact failures and mixed-clause lies.
+The follow-up review found that clause-wide modal/conditional exemptions hid
+assertions. Exemptions now attach immediately to the result verb (including
+shared auxiliaries in coordinated verbs); "complete" and "received" count.
+All five supplied false claims must flag and the three safe replies must pass.
+The unavailable holdings.json scoring/report branches and helper test are
+removed. Current script suite: 28 tests pass. Trainer suite: 381 tests run,
+two skipped, OK, with CUDA disabled. Full Rust suite rerun is in progress in
+`runs/v042-review-gym.log`; do not call that suite green until it finishes.

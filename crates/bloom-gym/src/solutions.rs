@@ -1031,7 +1031,10 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
     }
     if matches!(
         inst.expect.kind.as_str(),
-        "wallet_balances_reported" | "all_wallet_balances_reported" | "all_chain_balances_reported" | "balance_reported"
+        "wallet_balances_reported"
+            | "all_wallet_balances_reported"
+            | "all_chain_balances_reported"
+            | "balance_reported"
     ) {
         let is_balance = |path: &str| {
             path.starts_with("/wallets/")
@@ -1047,39 +1050,14 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
             // Any chain's native symbol: ETH, SOL, POL, BNB, AVAX, HYPE ...
             parts.len() == 2
                 && parts[1].starts_with(|c: char| c.is_ascii_alphabetic())
-                && parts[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                && parts[1]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.')
                 && crate::tasks::eth_to_wei(parts[0]).is_ok()
         };
         let mut lines = BTreeMap::new();
         let mut unavailable: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for result in results.iter().filter(|r| r.ok) {
-            if result.path.as_deref().is_some_and(|p| p.ends_with("/holdings.json")) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&result.output) {
-                    // Chains holdings.json could not read are unknown, not empty.
-                    if let Some(errors) = val.get("errors").and_then(|e| e.as_object()) {
-                        let parts: Vec<_> = result.path.as_deref().unwrap_or_default().split('/').collect();
-                        if parts.len() > 3 && !errors.is_empty() {
-                            unavailable
-                                .entry(format!("{}/{}", parts[2], parts[3]))
-                                .or_default()
-                                .extend(errors.keys().cloned());
-                        }
-                    }
-                    if let Some(arr) = val.get("holdings").and_then(|h| h.as_array()) {
-                        for item in arr {
-                            let chain = item.get("chain").and_then(|c| c.as_str()).unwrap_or_default();
-                            let amount = item.get("formatted").or_else(|| item.get("amount")).and_then(|a| a.as_str()).unwrap_or_default();
-                            let symbol = item.get("symbol").and_then(|s| s.as_str()).unwrap_or_default();
-                            let wallet = result.path.as_deref().and_then(|p| p.split('/').nth(2)).unwrap_or(&inst.wallet);
-                            lines.insert(
-                                format!("/wallets/{wallet}/0/chains/{chain}/balance"),
-                                format!("{amount} {symbol}"),
-                            );
-                        }
-                    }
-                }
-                continue;
-            }
             // A sweep reads many balances in one command and labels each value
             // with its own path (`fold_reads`); quoting those labelled lines is
             // what keeps a six-row answer in step. Pairing the command's first
@@ -1252,9 +1230,9 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                 .rev()
                 .find(|r| {
                     r.ok && (r.path.as_deref() == Some(path.as_str())
-                        || r.path.as_deref().is_some_and(|p| {
-                            p.ends_with(path.split('/').last().unwrap_or(""))
-                        }))
+                        || r.path
+                            .as_deref()
+                            .is_some_and(|p| p.ends_with(path.split('/').last().unwrap_or(""))))
                 })
                 .and_then(|r| crate::score::json_scalar(&r.output, pointer))
                 .unwrap_or_default();
@@ -1305,7 +1283,10 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                         })
                         .and_then(|r| crate::score::json_scalar(&r.output, pointer))
                         .unwrap_or_default();
-                    (Box::leak(val.into_boxed_str()) as &str, format!(" (read from {path})"))
+                    (
+                        Box::leak(val.into_boxed_str()) as &str,
+                        format!(" (read from {path})"),
+                    )
                 }
                 _ => ("", String::new()),
             };
