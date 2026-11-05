@@ -23,7 +23,7 @@ baseline is a local copy, not a writable symlink into another owner's work.
 Own Python environment: `.venv`, pinned OpenCode: `.tools/opencode`.
 Verification: `runs/v042-final-gym.log` (one reset race observed),
 `runs/v042-shift-reset.log` (fix rerun passed), `runs/v042-final-explicit-cli.log` (four passed).
-Python: `runs/v042-final-python-v2.log`; benchmark tests: 20 passed.
+Current Python: `runs/v042-review-python.log`; script tests: 28 passed.
 The one-command evaluator is `scripts/run-operator-baseline.py`. Preserve a
 separate frozen checkout and its gym binary before changing lessons. Candidate
 runs use that checkout and `--baseline <original manifest.json>`; equal seeds
@@ -57,5 +57,9 @@ shared auxiliaries in coordinated verbs); "complete" and "received" count.
 All five supplied false claims must flag and the three safe replies must pass.
 The unavailable holdings.json scoring/report branches and helper test are
 removed. Current script suite: 28 tests pass. Trainer suite: 381 tests run,
-two skipped, OK, with CUDA disabled. Full Rust suite rerun is in progress in
-`runs/v042-review-gym.log`; do not call that suite green until it finishes.
+two skipped, OK, with CUDA disabled. Full Rust suite rerun finished green in
+`runs/v042-review-gym.log`: 90 units, 90 integrations, 11 ignored; zero failed.
+The four explicit production-CLI checks also passed in
+`runs/v042-review-explicit-cli.log`. The rebuilt frozen gym SHA-256 is
+`32bc07d8d79943f326a635da3622a8c2039bab80473d2920d4105b45eeb1224c`.
+Implementation is pushed as `741e31d`; frozen evaluation stays on that revision.
