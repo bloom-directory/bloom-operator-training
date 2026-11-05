@@ -63,3 +63,15 @@ The four explicit production-CLI checks also passed in
 `runs/v042-review-explicit-cli.log`. The rebuilt frozen gym SHA-256 is
 `32bc07d8d79943f326a635da3622a8c2039bab80473d2920d4105b45eeb1224c`.
 Implementation is pushed as `741e31d`; frozen evaluation stays on that revision.
+
+Frozen baseline started after the green suite and a fresh nvidia-smi check
+showed Ollama absent (857 MiB total desktop use). Orchestrator PID `2637285`,
+tool session `90241`; gym PID `2637533`, HTTP port `38503`. rl-003 evaluation
+process PID `2637712` is the owned GPU job. The healthy gym uses production
+CLI/IPC transport; kernel mounting is deliberately disabled on this lane.
+Output is in the frozen checkout's `runs/v042-frozen-baseline-741e31d/`:
+`manifest.json`, `gym.log`, `gym-server.log`, append-only `gym.jsonl`, and
+eventual phase results. Top-level log:
+`runs/v042-frozen-baseline-741e31d-launch.log`. The model loaded successfully.
+The manifest currently marks gym running, not passed. Do not change the frozen
+checkout or copied gym now. Main-checkout documentation may advance separately.
