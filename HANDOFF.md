@@ -1,8 +1,21 @@
 # Operator training handoff — 2026-11-04
 
-Owner: `op042-1104`. Checkout:
-`/home/code/bloom/worktrees/op042-1104/bloom-grpo-gym/operator-v042`.
+Owner: `claude-1107` (took over from `op042-1104` on 2026-11-07). Checkout:
+`/home/code/bloom/worktrees/claude-1107/bloom-grpo-gym/operator-training`.
 Writer claim: https://github.com/bloom-directory/bloom-operator-training/pull/21.
+
+## Status 2026-11-07
+
+The frozen rl-003 baseline did not finish. The evaluator stopped writing after
+75 rows of `gym.jsonl` (last row 2026-11-05T01:23Z); its launch log is empty,
+so the cause is unknown. The gym server idled until it shut down at
+2026-11-07T18:32Z, and the host rebooted at 20:13Z. All recorded PIDs are gone.
+The reboot cleared `/tmp/op042-t`, so the isolated v0.4.2 Triad, its
+disposable wallets and local chain state must be recreated. The frozen
+checkout `op042-1104/.../operator-v042-evaluation` at `741e31d` and its gym
+binary are intact. Next: rebuild the Triad, rerun the frozen baseline from the
+start, and log the evaluator's output so a stall can be diagnosed.
+
 
 The user changed the target to released Bloom v0.4.2. Exact pins, current
 verification and remaining gates are in [rl-005](docs/run-records/rl-005.md).
