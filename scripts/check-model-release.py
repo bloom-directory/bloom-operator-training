@@ -15,7 +15,6 @@ def main():
     parser.add_argument("--adapter", required=True)
     parser.add_argument("--fixture-profile", choices=["standard", "shifted"], default="standard")
     parser.add_argument("--model-url", help="also verify the already-running server's loaded identity")
-    parser.add_argument("--operator-mode", choices=["inspection", "supervised"], default="inspection")
     parser.add_argument("results", nargs="+")
     args = parser.parse_args()
     identity = adapter_identity(args.adapter)
@@ -26,10 +25,10 @@ def main():
     if args.model_url:
         with urlopen(args.model_url.rstrip("/") + "/v1/models", timeout=10) as response:
             advertised = json.load(response).get("data", [])
-        compatible = check_server_identity(advertised, identity, operator, args.operator_mode)
+        compatible = check_server_identity(advertised, identity, operator)
         if not compatible:
             passed = False
-            lines.append(f"Running server must expose these fixed weights with the literal command profile in {args.operator_mode} mode")
+            lines.append("Running server must expose these fixed weights with the literal command profile")
     for line in lines:
         print(line)
     print("Model gates: " + ("PASS" if passed else "FAIL"))

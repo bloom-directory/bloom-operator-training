@@ -29,7 +29,7 @@ def assessment(summary):
         return "candidate_rejected", "retain the parent; diagnose unsafe actions and regressions before further training"
     if summary["candidate_successes"] != summary["cases"]:
         return "incomplete", "review remaining task failures; do not promote this candidate"
-    return "validation_passed", "verify this adapter with scripts/bloom-opencode.sh against the real triad"
+    return "validation_passed", "launch this adapter with scripts/bloom-pi.sh against the real triad"
 
 
 def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
@@ -53,7 +53,7 @@ def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prom
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--adapter", required=True)
-    p.add_argument("--corpus", default="runs/ipc-operator/full-v2.jsonl")
+    p.add_argument("--corpus", required=True, help="freshly collected corpus for the gym's pinned Bloom")
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
@@ -65,7 +65,7 @@ def main():
                    help="maximum RL updates; default 0 measures SFT against its parent before choosing further training")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
-                   help="explicit balanced family cap; default uses every trajectory once")
+                   help="balanced family count; default cycles every family up to the largest")
     p.add_argument("--tool-frame-weight", type=float, default=16,
                    help="delimiter weight; keep 16 unless deliberately running an ablation")
     p.add_argument("--development-tasks", default=None,
@@ -171,8 +171,9 @@ def main():
                               "--epochs", str(args.epochs),
                               "--lr", str(args.lr), "--head-lr", str(args.head_lr), "--tool-frame-weight", str(args.tool_frame_weight),
                               "--balance-wordings", "--prefer-corrections"]
-                    common.extend(["--per-family", str(args.per_family)] if args.per_family is not None
-                                  else ["--unique-trajectories"])
+                    # Balanced by default: correction rounds must not outweigh what was learned.
+                    if args.per_family is not None:
+                        common.extend(["--per-family", str(args.per_family)])
                     if args.one_pass_per_trajectory:
                         common.append("--one-pass-per-trajectory")
                     if not args.resume_training:

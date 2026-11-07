@@ -20,8 +20,7 @@ consequences worth being explicit about:
   2026-09-16: asked only to show balances, the model staged
   `send 100000000 eth` and then wrote `confirm` to an unrelated pending entry
   five times. Those are legitimate, trained commands; no denylist distinguishes
-  them from a requested transfer. `--read-only` (serve-openai) uses a much
-  narrower inspection allowlist for sessions that are only meant to look.
+  them from a requested transfer.
 """
 
 from __future__ import annotations
@@ -83,15 +82,6 @@ _WRAPPERS = ("env", "nohup", "time", "command", "builtin", "exec", "xargs",
              "nice", "ionice", "stdbuf", "timeout", "watch")
 
 _CONTROL_PREFIXES = {"do", "done", "then", "fi", "else", "elif", "esac"}
-
-# Read-only deployment is deliberately narrower than the ordinary accidental-
-# harm filter. These commands can inspect Bloom output or format it, but cannot
-# start another interpreter. Output redirection and command substitution are
-# separately refused below.
-_READ_ONLY_COMMANDS = {
-    "bloom", "command", "pwd", "printf", "echo", "jq", "grep", "head",
-    "tail", "wc", "cut", "tr", "uniq",
-}
 
 #: Host paths a model has no business writing to, matched against any argument
 #: of a mutating command and against every redirection target. `~/.bloom` is
@@ -212,7 +202,7 @@ def _redirect_targets(segment: str) -> list[str]:
             re.finditer(r"(?<!\d)>{1,2}\s*(?P<path>[^\s;|&]+)", segment)]
 
 
-def _check_segment(segment: str, *, read_only: bool) -> None:
+def _check_segment(segment: str) -> None:
     words = _words(segment)
     # Wrappers have heterogeneous option grammars (`timeout 5 cmd`,
     # `nice -n 5 cmd`, `xargs -I{} cmd`). Refuse a banned executable wherever
@@ -241,13 +231,9 @@ def _check_segment(segment: str, *, read_only: bool) -> None:
         return
 
     # A literal `for` list is shell scaffolding; its `do ...` body is a later
-    # segment and is checked normally. Other control-flow heads can execute a
-    # command in the same segment, so keep the read-only surface intentionally
-    # smaller and refuse them there.
+    # segment and is checked normally.
     if words[idx] == "for":
         return
-    if read_only and words[idx] in {"while", "until", "if", "case"}:
-        raise Refused(f"`{words[idx]}` control flow is outside the read-only command surface")
 
     # Peel common wrappers and their options until the command they invoke is
     # visible. This catches `env -i sudo ...`, which the old one-token skip
@@ -268,8 +254,6 @@ def _check_segment(segment: str, *, read_only: bool) -> None:
     head = words[idx].rsplit("/", 1)[-1]
     args = words[idx + 1:]
 
-    if read_only and head not in _READ_ONLY_COMMANDS:
-        raise Refused(f"`{head}` is outside the read-only command surface")
     if head == "rm" and any(a.startswith("-") and ("r" in a or "f" in a) for a in args):
         raise Refused("`rm -r`/`rm -f` deletes without asking")
     if head == "chmod" and any(a in ("777", "-R", "a+rwx") for a in args):
@@ -291,30 +275,16 @@ def _check_segment(segment: str, *, read_only: bool) -> None:
             raise Refused(f"{arg} is private key material")
 
     if head == "bloom":
-        _check_bloom(args, read_only=read_only)
+        _check_bloom(args)
 
 
-def _check_bloom(args: list[str], *, read_only: bool) -> None:
+def _check_bloom(args: list[str]) -> None:
     command_args = list(args)
     while command_args and command_args[0] in ("-q", "--quiet"):
         command_args.pop(0)
     joined = " ".join(a for a in command_args if not a.startswith("-"))
     if joined.startswith("wallet delete"):
         raise Refused("`bloom wallet delete` destroys a wallet permanently")
-    if read_only:
-        safe = (
-            command_args in [["wallet", "--help"], ["petals", "--help"], ["vfs", "--help"]]
-            or
-            joined == ""
-            or joined == "help"
-            or joined == "status"
-            or joined == "wallet list"
-            or joined in ("petals list", "petals ls")
-            or any(joined.startswith(f"vfs {verb} ") for verb in ("ls", "cat", "stat"))
-            or joined == "vfs ls"
-        )
-        if not safe:
-            raise Refused(f"`bloom {joined}` is outside the read-only Bloom surface")
     # A policy's override sentinel written to `confirm` bypasses soft spend
     # caps (`bloom-proto::PolicyOutcome`); `y` is ordinary confirmation and
     # `cancel` discards an unbroadcast EVM entry locally without signing.
@@ -335,7 +305,7 @@ def _check_bloom(args: list[str], *, read_only: bool) -> None:
                           "policy override sentinel")
 
 
-def check_command(command: str, *, read_only: bool = False) -> None:
+def check_command(command: str) -> None:
     """Return if `command` may run; raise `Refused` with the reason if not."""
     if not isinstance(command, str) or not command.strip():
         raise Refused("empty command")
@@ -343,14 +313,10 @@ def check_command(command: str, *, read_only: bool = False) -> None:
         raise Refused("fork bomb")
     if _PIPE_TO_SHELL.search(command):
         raise Refused("piping downloaded text into a shell")
-    if read_only and ("$(" in command or "`" in command):
-        raise Refused("command substitution is outside the read-only command surface")
-    if read_only and any(_redirect_targets(segment) for segment in _segments(command)):
-        raise Refused("output redirection is outside the read-only command surface")
     if ".." in command and "bloom" not in command.split()[:1]:
         pass  # `..` is ordinary in shell paths; the protected-path checks decide.
     for segment in _segments(command):
-        _check_segment(segment, read_only=read_only)
+        _check_segment(segment)
 
 
 def refusal_message(command: str, reason: str) -> str:

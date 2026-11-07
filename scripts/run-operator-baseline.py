@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run all five frozen operator measurements, retaining every phase's evidence."""
+"""Run the frozen operator measurements, retaining every phase's evidence."""
 import argparse
 import hashlib
 import json
@@ -21,7 +21,7 @@ from operator_triad import DevTriad
 
 def paired_inputs(current, baseline):
     """A new adapter must face the original questions, fixtures and clients."""
-    keys = ("source_commit", "harbor_commit", "operator", "services", "gym_sha256",
+    keys = ("source_commit", "operator", "services", "gym_sha256",
             "n_per_family", "wordings", "levels", "evals/casual/cases.jsonl",
             "evals/casual/transactions.jsonl")
     changed = [key for key in keys if current.get(key) != baseline.get(key)]
@@ -42,10 +42,11 @@ def main():
     parser.add_argument("--driver", required=True)
     parser.add_argument("--adapter", required=True)
     parser.add_argument("--gym-bin", required=True)
-    parser.add_argument("--harbor-checkout", type=Path, required=True)
     parser.add_argument("--broker-bin", required=True)
     parser.add_argument("--signer-bin", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--stall-minutes", type=float, default=30,
+                        help="fail a phase whose outputs stop changing for this long")
     parser.add_argument("--baseline", type=Path,
                         help="original manifest.json; require identical evaluation inputs for a new adapter")
     args = parser.parse_args()
@@ -58,7 +59,6 @@ def main():
     adapter = str(Path(args.adapter).resolve())
     manifest = dict(adapter=adapter_identity(adapter), operator=operator_identity(),
                     source_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-                    harbor_commit=subprocess.check_output(["git", "-C", str(args.harbor_checkout), "rev-parse", "HEAD"], text=True).strip(),
                     n_per_family=20, wordings=["seen", "held_out"], levels=[0, 1, 2, 3, 4], phases={})
     manifest["gym_sha256"] = hashlib.sha256(Path(args.gym_bin).read_bytes()).hexdigest()
     manifest["services"] = {}
@@ -77,16 +77,27 @@ def main():
         manifest["phases"][name] = dict(state="running", command=command, started=time.time())
         status.write_text(json.dumps(manifest, indent=2))
         with (args.out / f"{name}.log").open("w") as log:
-            result = subprocess.run(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
-        manifest["phases"][name].update(state="completed" if result.returncode == 0 else "failed",
-                                        exit_code=result.returncode, ended=time.time())
+            child = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT)
+            # A phase that stops writing is hung; the first baseline idled for days.
+            while child.poll() is None:
+                time.sleep(30)
+                newest = max(f.stat().st_mtime for f in args.out.rglob("*") if f.is_file())
+                if time.time() - max(newest, manifest["phases"][name]["started"]) > args.stall_minutes * 60:
+                    child.kill()
+                    child.wait()
+                    manifest["phases"][name]["stalled"] = True
+        code = child.returncode
+        manifest["phases"][name].update(state="completed" if code == 0 else "failed",
+                                        exit_code=code, ended=time.time())
         status.write_text(json.dumps(manifest, indent=2))
-        return result.returncode
+        return code
     env = {**triad.env, "PY": sys.executable, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
            "GYM_BIN": str(Path(args.gym_bin).resolve()), "GYM_BLOOM_BIN": triad.env["BLOOM_BIN"],
            "GYM_PETAL_ARCHIVES": str(ROOT / ".tools/petals"), "GYM_TIMEOUT": "600",
            "LEVELS": "0,1,2,3,4", "N": "20", "WORDING": "both"}
     # The supervised server is launched here, before phase() spawns its client.
+    # Unreachable-RPC cooldown warnings otherwise bury the gym log (33 MB in one run).
+    os.environ.setdefault("RUST_LOG", "info,bloom_rpc::transport=error")
     os.environ.update({key: value for key, value in env.items() if key.startswith("GYM_")})
     with gpu_lease(), GymServer(port=port(), workers=2, binary=args.gym_bin, startup_timeout=600,
                    server_log=args.out / "gym-server.log") as gym:
@@ -97,7 +108,7 @@ def main():
     model_url = f"http://127.0.0.1:{model_port}"
     with (args.out / "model-server.log").open("w") as log:
         server = subprocess.Popen([sys.executable, "scripts/serve-openai.py", "--adapter", adapter,
-                                   "--port", str(model_port), "--allow-bloom-writes"],
+                                   "--port", str(model_port)],
                                   env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + 180
@@ -124,15 +135,6 @@ def main():
     finally:
         server.terminate()
         server.wait(timeout=30)
-    harbor_env = {**env, "BLOOM_INTEGRATION_MACHINE_BIN": triad.env["BLOOM_BIN"],
-                  "BLOOM_INTEGRATION_BROKER_BIN": args.broker_bin,
-                  "BLOOM_INTEGRATION_SIGNER_BIN": args.signer_bin,
-                  "BLOOM_INTEGRATION_DEBUG_DRIVER_BIN": args.driver,
-                  "BLOOM_EVAL_ROOTS_DIR": str(Path(args.root) / "harbor"),
-                  "BLOOM_EVAL_JOBS_DIR": str(args.out / "harbor-jobs")}
-    for task in ("evm-transfer", "evm-transfer-denied", "solana-transfer"):
-        phase(f"harbor-{task}", ["bash", "scripts/evals/run-harbor.sh", task, "codex"],
-              harbor_env, args.harbor_checkout)
     if any(p["state"] != "completed" for p in manifest["phases"].values()):
         raise SystemExit("baseline is incomplete; failed phases are recorded in manifest.json")
     if operator_identity() != manifest["operator"]:

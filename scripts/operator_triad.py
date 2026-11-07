@@ -137,22 +137,6 @@ class DevTriad:
                 self.cli("petals", "install", str(archive))
                 print(f'installed {pin["name"]} {pin["version"]}', flush=True)
 
-    def config(self):
-        lines = ['default_chain = "ethereum"', '']
-        rows = {name: (chain, "POL" if name == "polygon" else "ETH", f"http://127.0.0.1:{port}")
-                for name, (chain, port) in CHAINS.items()}
-        rows.update({name: (chain, symbol, f"http://127.0.0.1:28754/{chain}")
-                     for name, (chain, symbol) in EMPTY_CHAINS.items()})
-        rows["anvil"] = (31337, "ETH", "http://127.0.0.1:1")
-        for name, (chain, symbol, rpc) in rows.items():
-            lines.extend([f"[chains.{name}]", f'name = "{name}"', f"chain_id = {chain}",
-                          f'rpc_urls = ["{rpc}"]', f'native_symbol = "{symbol}"', ''])
-        # Config migration adds this network when absent; pin it to loopback too.
-        lines.extend(['[solana_chains.solana-mainnet]', 'name = "solana-mainnet"',
-                      'endpoints = [{url = "http://127.0.0.1:1"}]',
-                      'expected_genesis_base58 = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"'])
-        (self.root / "local.toml").write_text("\n".join(lines))
-
     def tokens(self):
         address = self.cli("wallet", "address", "main").strip()
         for chain in CHAINS:
@@ -177,13 +161,32 @@ class DevTriad:
         print("curated tokens return real zero-balance ERC-20 reads on local nodes", flush=True)
 
 
+def write_config(root):
+    """The Machine chain config; it must exist before the Triad starts."""
+    lines = ['default_chain = "ethereum"', '']
+    rows = {name: (chain, "POL" if name == "polygon" else "ETH", f"http://127.0.0.1:{port}")
+            for name, (chain, port) in CHAINS.items()}
+    rows.update({name: (chain, symbol, f"http://127.0.0.1:28754/{chain}")
+                 for name, (chain, symbol) in EMPTY_CHAINS.items()})
+    for name, (chain, symbol, rpc) in rows.items():
+        lines.extend([f"[chains.{name}]", f'name = "{name}"', f"chain_id = {chain}",
+                      f'rpc_urls = ["{rpc}"]', f'native_symbol = "{symbol}"', ''])
+    # Config migration adds this network when absent; pin it to loopback too.
+    lines.extend(['[solana_chains.solana-mainnet]', 'name = "solana-mainnet"',
+                  'endpoints = [{url = "http://127.0.0.1:1"}]',
+                  'expected_genesis_base58 = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"'])
+    (Path(root) / "local.toml").write_text("\n".join(lines))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--triad-env", required=True)
+    parser.add_argument("--triad-env")
     parser.add_argument("--root", required=True)
-    parser.add_argument("--driver", required=True)
+    parser.add_argument("--driver")
     parser.add_argument("action", choices=["init", "config", "tokens"])
     args = parser.parse_args()
+    if args.action == "config":
+        return write_config(args.root)
     getattr(DevTriad(args.triad_env, args.root, args.driver), args.action)()
 
 

@@ -124,20 +124,29 @@ class ToolDescriptionParity(unittest.TestCase):
         self.assertEqual(SERVER.normalize_bloom_tools([actual]), [expected])
         self.assertEqual(actual, untouched)
 
-    def test_unknown_tool_instructions_or_argument_schemas_are_not_rewritten(self):
+    def test_tools_that_are_not_a_single_bash_command_tool_are_not_rewritten(self):
         import copy
-        for change in ("description", "parameters"):
+        for change in ("name", "parameters"):
             tool = copy.deepcopy(self.contract())
-            tool["function"]["description"] = tool["function"]["description"].replace(
-                "`/tmp/opencode`", "`/other/temp/opencode`")
-            if change == "description":
-                tool["function"]["description"] += "\nA different client's additional instruction."
+            if change == "name":
+                tool["function"]["name"] = "shell"
             else:
-                tool["function"]["parameters"]["properties"]["extra"] = {"type": "string"}
+                del tool["function"]["parameters"]["properties"]["command"]
             tools = [tool]
             self.assertIs(SERVER.normalize_bloom_tools(tools), tools)
         for tools in (None, [], [self.contract(), self.contract()]):
             self.assertIs(SERVER.normalize_bloom_tools(tools), tools)
+
+    def test_pi_bash_renders_the_trained_schema_and_gets_its_own_arguments(self):
+        # Pi 1.x advertises `command` plus a timeout in seconds.
+        pi = [{"type": "function", "function": {
+            "name": "bash", "description": "Execute bash commands (ls, grep, find, etc.)",
+            "parameters": {"type": "object", "required": ["command"], "properties": {
+                "command": {"type": "string"}, "timeout": {"type": "number"}}}}}]
+        self.assertEqual(SERVER.normalize_bloom_tools(pi), [self.contract()])
+        args = {"command": "bloom vfs ls /wallets", "description": "list", "timeout": 120000}
+        self.assertEqual(SERVER.client_arguments(args, pi), {"command": "bloom vfs ls /wallets"})
+        self.assertEqual(SERVER.client_arguments(args, [self.contract()]), args)
 
 
 class DeploymentEvaluationParity(unittest.TestCase):

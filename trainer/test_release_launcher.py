@@ -5,14 +5,6 @@ import unittest
 
 
 class ReleaseLauncher(unittest.TestCase):
-    def test_unknown_write_mode_is_refused_before_startup(self):
-        script = Path(__file__).resolve().parents[1] / "scripts" / "bloom-opencode.sh"
-        result = subprocess.run(["bash", str(script)], capture_output=True, text=True,
-                                timeout=5, env={**os.environ, "BLOOM_OPERATOR_MODE": "automatic"})
-        self.assertEqual(result.returncode, 64)
-        self.assertIn("must be inspection or supervised", result.stderr)
-        self.assertNotIn("starting Bloom model server", result.stderr)
-
     def test_client_overrides_are_refused_before_startup(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "bloom-opencode.sh"
         for arguments in [["run", "--auto", "read balances"], ["--auto=true"],
@@ -27,10 +19,10 @@ class ReleaseLauncher(unittest.TestCase):
 
 
 class Launchers(unittest.TestCase):
-    def test_pi_refuses_a_reused_server_with_wrong_mode_or_adapter(self):
+    def test_pi_refuses_a_reused_server_without_writes_or_with_another_adapter(self):
         self.check_launcher("bloom-pi.sh", "pi", "#!/bin/sh\necho PI_STARTED\n", "PI_STARTED")
 
-    def test_opencode_refuses_a_reused_server_with_wrong_mode_or_adapter(self):
+    def test_opencode_refuses_a_reused_server_without_writes_or_with_another_adapter(self):
         fake = '#!/bin/sh\n[ "$1" = --version ] && { echo 1.18.16; exit 0; }\necho OPENCODE_STARTED\n'
         self.check_launcher("bloom-opencode.sh", "opencode", fake, "OPENCODE_STARTED")
 
@@ -79,17 +71,18 @@ class Launchers(unittest.TestCase):
             env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "PY": sys.executable,
                    "MODEL_URL": f"http://127.0.0.1:{server.server_port}", "ADAPTER": str(adapter)}
             try:
-                def launch(mode):
+                def launch():
                     return subprocess.run(["bash", str(work / "scripts" / script), "run", "hi"],
-                                          capture_output=True, text=True, timeout=60,
-                                          env={**env, "BLOOM_OPERATOR_MODE": mode})
-                supervised = launch("supervised")
-                self.assertIn(started, supervised.stdout, supervised.stderr)
-                refused = launch("inspection")
+                                          capture_output=True, text=True, timeout=60, env=env)
+                accepted = launch()
+                self.assertIn(started, accepted.stdout, accepted.stderr)
+                served["allow_bloom_writes"] = False
+                refused = launch()
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn("does not serve", refused.stderr)
+                served["allow_bloom_writes"] = True
                 served["adapter_identity"] = {"sha256": "other"}
-                self.assertIn("does not serve", launch("supervised").stderr)
+                self.assertIn("does not serve", launch().stderr)
             finally:
                 server.shutdown()
                 server.server_close()

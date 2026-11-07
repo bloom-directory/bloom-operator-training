@@ -461,17 +461,17 @@ class ObjectiveTests(unittest.TestCase):
         self.assertGreater(metrics["sampling_importance_max"], 1)
         self.assertEqual(good["sampled_logps"][0], good["old_training_logps"][0] - 0.10)
 
-    def test_accumulated_small_drift_cannot_evade_the_trajectory_bound(self):
+    def test_accumulated_small_drift_is_clipped_to_the_trajectory_bound(self):
         model = tiny_model()
-        turns = [example_turn(model) for _ in range(4)]
+        turns = [example_turn(model, (5, 6)) for _ in range(4)]
         for turn in turns:
             turn["sampled_logps"] = [value - 0.1 for value in turn["sampled_logps"]]
-        rows = [dict(task_id="a", seed=1, turns=copy.deepcopy(turns), reward=r) for r in (1, -1)]
-        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
-        with patch.object(opt, "step") as step:
-            with self.assertRaisesRegex(ValueError, "trajectory log ratio"):
-                update_policy(model, rows, opt)
-            step.assert_not_called()
+        rows = [dict(task_id="a", seed=1, turns=turns, reward=1),
+                dict(task_id="a", seed=1, turns=[example_turn(model, (8, 9))], reward=-1)]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01, weight_decay=0)
+        metrics = update_policy(model, rows, opt, max_tokens=4, max_turns=4)
+        self.assertAlmostEqual(rows[0]["sampling_importance_weight"], 2.0, places=5)
+        self.assertEqual(metrics["sampling_importance_clipped_rows"], 1)
 
     def test_nonrepeatable_training_likelihoods_prevent_an_update(self):
         model = tiny_model()

@@ -1086,7 +1086,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--corpus", default="runs/imitation/corpus.jsonl")
     ap.add_argument("--out", default="runs/imitation/sft")
-    ap.add_argument("--model", default="Qwen/Qwen3-0.6B")
+    ap.add_argument("--model", default="Qwen/Qwen2.5-Coder-3B-Instruct")
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--verify-reload", action="store_true",
                     help="compare saved-adapter logits with the training model on short and longest contexts")

@@ -868,9 +868,8 @@ class StartAwarePrompt(unittest.TestCase):
         for start in ("mounted", "neutral"):
             msgs = initial_messages(self.Ep(start))
             self.assertEqual(msgs[0]["content"], SYSTEM_BY_START[start])
-            self.assertIn("Show me the balance.", msgs[1]["content"])
-            self.assertIn("AGENTS.md", msgs[1]["content"])
-            self.assertNotIn("/tmp/", msgs[1]["content"])
+            # Exactly what a person types in Pi; no gym observation.
+            self.assertEqual(msgs[1]["content"], "Show me the balance.")
 
 
 class UnescapedToolCallRepair(unittest.TestCase):
@@ -1097,8 +1096,8 @@ class VagueRequestCoverage(unittest.TestCase):
             "an instruction that names the chain defeats the point of the family",
         )
         self.assertIn('kind = "all_chain_balances_reported"', body)
-        # v0.4.2 discovers wallets/chains before a labelled native-balance sweep.
-        self.assertIn('expected_commands = 3', body)
+        # A named wallet needs only its chain listing and one labelled sweep.
+        self.assertIn('expected_commands = 2', body)
 
     def test_the_plural_family_asks_about_more_than_one_wallet(self):
         import re

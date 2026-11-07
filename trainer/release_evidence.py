@@ -60,9 +60,9 @@ def adapter_identity(adapter):
     return identity
 
 
-def check_server_identity(advertised, identity, operator, operator_mode):
-    """Require the requested inspection/supervised mode on fixed served bytes."""
-    if operator_mode not in {"inspection", "supervised"} or len(advertised) != 1:
+def check_server_identity(advertised, identity, operator):
+    """Require fixed served bytes that propose ordinary Bloom commands."""
+    if len(advertised) != 1:
         return False
     model = advertised[0]
     return (model.get("adapter_identity") == identity
@@ -71,7 +71,7 @@ def check_server_identity(advertised, identity, operator, operator_mode):
             and model.get("decoder") == "greedy"
             and model.get("mode") == "tools"
             and model.get("watch_weights") is False
-            and model.get("allow_bloom_writes") is (operator_mode == "supervised"))
+            and model.get("allow_bloom_writes") is True)
 
 
 def check_model_evidence(outputs, identity, families, *, operator=None, fixture_profile="standard"):

@@ -260,11 +260,9 @@ def initial_messages(episode) -> list[dict]:
     return [
         {"role": "system", "content": system, "trainable": False},
         *context_messages(getattr(episode, "context", [])),
-        {
-            "role": "user",
-            "content": f"{episode.instruction}\n\n{episode.observation}",
-            "trainable": False,
-        },
+        # Only what a person types in Pi: no gym observation, which leaked
+        # chain and path names the model must discover for itself.
+        {"role": "user", "content": episode.instruction, "trainable": False},
     ]
 
 

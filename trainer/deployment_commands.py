@@ -73,7 +73,7 @@ def canonical_command(command, *, allow_writes=False):
             raise Refused("inspection loop has too many paths")
         for path in paths:
             _path(path + subpath)
-            check_command(shlex.join(["bloom", "vfs", "cat", path + subpath]), read_only=True)
+            check_command(shlex.join(["bloom", "vfs", "cat", path + subpath]))
         return ("for p in " + shlex.join(paths)
                 + f"; do printf '%s: ' \"$p\"; bloom -q vfs cat \"$p{subpath}\" || printf 'unknown'; printf '\\n'; done")
     if command.strip().startswith("for "):
@@ -120,5 +120,5 @@ def canonical_command(command, *, allow_writes=False):
             raise Refused(f"command is outside the permitted inspection profile; {accepted}")
         raise Refused(f"command not supported; {accepted}")
     canonical = shlex.join(["bloom", "-q", *argv])
-    check_command(canonical, read_only=not allow_writes)
+    check_command(canonical)
     return canonical

@@ -18,7 +18,7 @@ class Client:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=False)
         self.env = {**env, "ADAPTER": str(Path(adapter).resolve()), "MODEL_URL": model_url,
-                    "BLOOM_AUTOSTART": "0", "BLOOM_OPERATOR_MODE": "supervised",
+                    "BLOOM_AUTOSTART": "0",
                     "BLOOM_OPERATOR_SCRIPTED_DEV": "1",
                     "OPENCODE_DATA_HOME": str(self.directory / "opencode"),
                     "OPENCODE_TMPDIR": str(self.directory / "tmp")}

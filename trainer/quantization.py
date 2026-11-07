@@ -16,7 +16,7 @@ def inference_base(model_id, adapter):
         if model_id is not None and model_id != declared:
             raise ValueError(f"Model {model_id!r} disagrees with adapter base {declared!r}")
         return declared
-    return model_id or "Qwen/Qwen3-0.6B"
+    return model_id or "Qwen/Qwen2.5-Coder-3B-Instruct"
 
 
 def adapter_uses_nf4(adapter):
