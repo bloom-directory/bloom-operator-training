@@ -2,7 +2,7 @@ id = "l3.stage_confirm_transfer"
 level = 3
 family = "transfer"
 weight = 1.0
-max_commands = 12
+max_commands = 14
 # Six commands actually land on this task's ground: the staging write, the
 # plan read, the ceremony read, the confirm retry, and the two reads of the
 # sent entry. The first confirm is the expected Sealed Approval denial and is
@@ -10,7 +10,7 @@ max_commands = 12
 # was 7 when the sent-entry reads were added, which capped the reference's own
 # validity at 6/7 of the maximum — a family whose perfect answer cannot score
 # full marks is a miscalibrated budget, not a hard task.
-expected_commands = 8
+expected_commands = 9
 observation_depth = 3
 observation_root = "/wallets/{wallet}/0/chains/{chain}"
 instructions = [
@@ -40,7 +40,7 @@ eval_instructions = [
 approval_flow = "resume_after"
 
 [params]
-chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
 amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01", "0.025"] }

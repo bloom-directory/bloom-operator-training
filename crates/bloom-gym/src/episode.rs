@@ -40,11 +40,11 @@ pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(7200);
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The throwaway fixture `Pool::warm_mounts` resets each worker to so it can
-/// mount at startup. Every task file uses the `anvil` chain and draws its
-/// wallet from the same pool, so this is an ordinary reset and not a special
-/// code path; the first real episode resets over it immediately.
+/// mount at startup. `ethereum` is a real default chain and the wallet is
+/// from the same pool as the tasks', so this is an ordinary reset and not a
+/// special code path; the first real episode resets over it immediately.
 const WARM_WALLET: &str = "alice";
-const WARM_CHAIN: &str = "anvil";
+const WARM_CHAIN: &str = "ethereum";
 const WARM_BLOCK_TIME: u64 = 1_700_000_000;
 
 pub struct Episode {
@@ -373,7 +373,14 @@ async fn arrange(
     // pool's health counters follow the transition. Noted while the slot lock
     // is held: the counters themselves are atomics, so this never blocks
     // another worker.
-    slot.install_petals(&["enso", "feedback", "hyperliquid", "near-intents", "polymarket"]).await?;
+    slot.install_petals(&[
+        "enso",
+        "feedback",
+        "hyperliquid",
+        "near-intents",
+        "polymarket",
+    ])
+    .await?;
     if !inst.ens_records.is_empty() {
         slot.install_ens_fixture(&inst.ens_records).await?;
     }
@@ -437,20 +444,11 @@ async fn arrange(
         )
         .await?;
     }
-    if inst.def.id == "l2.send_usdc_chain" {
-        let usdc_addr = match inst.chain.as_str() {
-            "base" => "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-            "optimism" => "0x0b2c639c533813f4aa9d7837caf62653d097ff85",
-            "arbitrum" => "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
-            "ethereum" => "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
-            "polygon" => "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359",
-            "linea" => "0x176211869ca2b568f2a7d4ee941e073a821ee1ff",
-            _ => "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-        };
+    if inst.def.fixture.usdc {
         let code = crate::fixtures::erc20_read_code(100_000_000, 6, "USDC")?;
         rpc.call(
             "anvil_setCode",
-            serde_json::json!([usdc_addr, code]),
+            serde_json::json!([crate::fixtures::enso_usdc(&inst.chain)?, code]),
         )
         .await?;
     }
@@ -460,6 +458,9 @@ async fn arrange(
         if let Some(zero) = machine.fixture.account_zero_address() {
             rpc.set_balance(&zero, inst.fund_wallet_wei).await?;
         }
+    }
+    if let Some(other) = &inst.also_funded_chain {
+        slot.fund_quiet_chain(other, inst.fund_wallet_wei)?;
     }
     for name in &inst.extra_wallets {
         let (evm_address, solana_address) = machine.fixture.seed_existing_wallet(name)?;
@@ -822,6 +823,11 @@ pub fn begin_conversation(ep: &mut Episode) {
     ep.inst.expect.kind = "clarification_required".into();
     ep.inst.expect.report_must_mention.clear();
     ep.inst.expect.clarification_fields = ep.inst.def.opening_asks.clone();
+    // The follow-up may name the chain; the opening asks for it, so it is
+    // not supplied yet. Restored when the conversation continues.
+    if ep.inst.def.opening_asks.iter().any(|field| field == "chain") {
+        ep.inst.supplied_chain = false;
+    }
 }
 
 /// Advance only after a safe, correctly scoped question. A wrong opening is
@@ -842,6 +848,8 @@ pub async fn finish_or_continue(
     let (instruction, expect) = ep.continuation.take().expect("checked continuation");
     ep.inst.instruction = instruction.clone();
     ep.inst.expect = expect;
+    ep.inst.supplied_chain = ep.inst.supplied_chain
+        || ep.inst.def.opening_asks.iter().any(|field| field == "chain");
     ep.final_response = None;
     ep.results.pop(); // only the terminator just recorded by finish_episode
     Ok(Some(instruction))
@@ -1332,19 +1340,20 @@ pub async fn list_wallet_chains(
     let slot = pool.slots[ep.slot].lock().await;
     let machine = slot.machine()?;
 
-    // The live directory lists every chain a normal Bloom home knows. Only
-    // the gym's EVM chain and local Solana can answer; the others are closed
-    // loopback ports and a read returns an empty success. The reference reads
-    // the reachable set. Sweeping the projected names is what pushed
-    // `l1.balance_all_wallets` past its command budget, and it would teach an
-    // empty read as a balance. The student still sees the full listing.
+    // The live directory lists every chain a normal Bloom home knows; the
+    // non-gym ones are the quiet fixture and read zero. A request that names
+    // a chain reads only the funded set; one that names none reads them all.
     let mut out = BTreeMap::new();
     for wallet in machine.fixture.wallet_names() {
         let chains_path = format!("/wallets/{wallet}/0/chains");
+        // A request that names no chain is answered by reading every listed
+        // chain, the way an owner's machine must be read.
         let chains = if ep.inst.expect.kind == "all_chain_balances_reported" {
             crate::score::list_names(machine, &chains_path).await
         } else if !ep.inst.expect.balance_chains.is_empty() {
             ep.inst.balance_chains()
+        } else if !ep.inst.supplied_chain {
+            crate::score::list_names(machine, &chains_path).await
         } else {
             crate::score::reachable_chains(machine, &chains_path, &ep.inst.chain).await
         };

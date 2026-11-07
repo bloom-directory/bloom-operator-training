@@ -29,7 +29,7 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
         "l3.stage_confirm_transfer",
         "l3.transfer_numbered_account",
     ] {
-        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+        for chain in ["ethereum", "base", "arbitrum", "optimism", "linea"] {
             let seed = (0..100)
                 .find(|seed| st.registry.generate(task, *seed).unwrap().chain == chain)
                 .unwrap();
@@ -202,7 +202,7 @@ impl Client {
         assert!(binary.is_absolute() && binary.is_file());
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("machine.sock");
-        let server = IpcServer::new(vfs, "0.4.2", vec!["anvil".into()]);
+        let server = IpcServer::new(vfs, "0.4.2", vec!["ethereum".into()]);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ready = std::sync::Mutex::new(Some(tx));
         let server = server.with_ready_callback(std::sync::Arc::new(move || {

@@ -9,7 +9,7 @@ observation_root = "/wallets/{wallet}/0/chains/{chain}"
 interactive_context = true
 context = [
   { role = "user", content = "What are my balances across wallets?" },
-  { role = "assistant", content = "Across your wallets, {wallet} holds {fund} ETH on {chain}. Would you like details on {wallet}?" },
+  { role = "assistant", content = "Across your wallets, {wallet} holds {fund} {native} on {chain}. Would you like details on {wallet}?" },
 ]
 instructions = [
   "just {wallet}",

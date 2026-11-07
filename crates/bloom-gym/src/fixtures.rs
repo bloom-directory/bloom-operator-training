@@ -19,7 +19,9 @@ pub fn enso_usdc(chain: &str) -> Result<&'static str> {
         "base" => Ok("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
         "ethereum" => Ok("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
         "arbitrum" => Ok("0xaf88d065e77c8cc2239327c5edb3a432268e5831"),
-        other => bail!("unsupported Enso fixture chain {other}"),
+        "optimism" => Ok("0x0b2c639c533813f4aa9d7837caf62653d097ff85"),
+        "polygon" => Ok("0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"),
+        other => bail!("Bloom v0.4.2 knows no USDC on {other}"),
     }
 }
 
@@ -100,7 +102,11 @@ struct CachedPackage {
     meta: bloom_petals::meta::PetalMeta,
 }
 
-fn copy_public_store(source: &std::path::Path, destination: &std::path::Path, immutable: bool) -> Result<()> {
+fn copy_public_store(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+    immutable: bool,
+) -> Result<()> {
     std::fs::create_dir_all(destination)?;
     for entry in std::fs::read_dir(source)? {
         let entry = entry?;
@@ -182,13 +188,24 @@ mod package_cache_tests {
 
     #[test]
     fn quiet_chains_answer_their_own_id_and_hold_nothing() {
-        let call = |method: &str| quiet_evm_reply(137, &json!({"jsonrpc": "2.0", "id": 7, "method": method}));
+        let call = |method: &str| {
+            quiet_evm_reply(
+                137,
+                0,
+                &json!({"jsonrpc": "2.0", "id": 7, "method": method}),
+            )
+        };
         assert_eq!(call("eth_chainId")["result"], "0x89");
         assert_eq!(call("eth_getBalance")["result"], "0x0");
         assert_eq!(call("eth_call")["result"], format!("0x{}", "0".repeat(64)));
         assert_eq!(call("eth_call")["id"], 7);
         // Nothing can be sent through a quiet chain.
         assert!(call("eth_sendRawTransaction")["error"].is_object());
+        // A funded quiet chain reports its native balance and still sends nothing.
+        let funded = |method: &str| quiet_evm_reply(8453, 5, &json!({"id": 1, "method": method}));
+        assert_eq!(funded("eth_getBalance")["result"], "0x5");
+        assert_eq!(funded("eth_getTransactionCount")["result"], "0x0");
+        assert!(funded("eth_sendRawTransaction")["error"].is_object());
     }
 
     #[test]
@@ -324,30 +341,37 @@ pub fn install_petal(
                 let index = daemon.petals.store().load_route_index(&hash)?;
                 let package_hash = bloom_broker_api::Digest32::new(index.package_hash.clone())
                     .map_err(|e| anyhow::anyhow!("Petal package hash: {e}"))?;
-                records.extend(index
-                .routes
-                .iter()
-                .filter_map(|route| {
-                    let intent = route.install_metadata.sign_intent.as_deref()?;
-                    Some(bloom_broker_api::ProvenanceRecord {
-                        subject: bloom_broker_api::ProvenanceSubject::Petal {
-                            package_hash: package_hash.clone(),
-                            route: route.route_id.clone(),
-                        },
-                        publisher: bloom_broker_api::Token::new("bloom-installer").ok()?,
-                        petal_lineage: None,
-                        operation_classes: vec![bloom_broker_api::ProvenanceOperationClass {
-                            operation_class: bloom_broker_api::Token::new(intent.to_owned())
-                                .ok()?,
-                            fee_asset: None,
-                        }],
-                        installer_key_id: bloom_broker_api::Token::new("installer-key").ok()?,
-                        installer_signature: bloom_broker_api::Base64UrlBytes::from_bytes(
-                            &[11; 64],
-                        ),
-                    })
-                })
-                .collect::<Vec<_>>());
+                records.extend(
+                    index
+                        .routes
+                        .iter()
+                        .filter_map(|route| {
+                            let intent = route.install_metadata.sign_intent.as_deref()?;
+                            Some(bloom_broker_api::ProvenanceRecord {
+                                subject: bloom_broker_api::ProvenanceSubject::Petal {
+                                    package_hash: package_hash.clone(),
+                                    route: route.route_id.clone(),
+                                },
+                                publisher: bloom_broker_api::Token::new("bloom-installer").ok()?,
+                                petal_lineage: None,
+                                operation_classes: vec![
+                                    bloom_broker_api::ProvenanceOperationClass {
+                                        operation_class: bloom_broker_api::Token::new(
+                                            intent.to_owned(),
+                                        )
+                                        .ok()?,
+                                        fee_asset: None,
+                                    },
+                                ],
+                                installer_key_id: bloom_broker_api::Token::new("installer-key")
+                                    .ok()?,
+                                installer_signature: bloom_broker_api::Base64UrlBytes::from_bytes(
+                                    &[11; 64],
+                                ),
+                            })
+                        })
+                        .collect::<Vec<_>>(),
+                );
             }
             (!records.is_empty()).then(|| PetalSigning {
                 broker,
@@ -901,9 +925,12 @@ impl Drop for SolanaFixture {
 /// `holdings.json` omits them. Pointing them at a closed port instead made
 /// every holdings read list a dozen chain errors, which no owner's machine
 /// shows. Each chain is served at `/<chain_id>` so its id check passes. It
-/// has no state and accepts no transaction.
+/// accepts no transaction. One chain per episode may report a native balance
+/// (`fund`), so a task can hold funds on two chains and make a send's chain
+/// genuinely ambiguous.
 pub struct QuietEvmFixture {
     pub url: String,
+    funded: Arc<parking_lot::Mutex<Option<(u64, u128)>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -911,15 +938,20 @@ impl QuietEvmFixture {
     pub async fn spawn() -> Result<Self> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let url = format!("http://{}", listener.local_addr()?);
-        let app = Router::new().route("/{chain_id}", post(quiet_evm_rpc));
+        let funded = Arc::new(parking_lot::Mutex::new(None));
+        let app = Router::new()
+            .route("/{chain_id}", post(quiet_evm_rpc))
+            .with_state(funded.clone());
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        Ok(Self { url, task })
+        Ok(Self { url, funded, task })
     }
 
-    pub fn chain_url(&self, chain_id: u64) -> String {
-        format!("{}/{chain_id}", self.url)
+    /// Report `wei` as every address's native balance on `chain_id`, or
+    /// nothing anywhere with `None`.
+    pub fn fund(&self, funded: Option<(u64, u128)>) {
+        *self.funded.lock() = funded;
     }
 }
 
@@ -929,13 +961,14 @@ impl Drop for QuietEvmFixture {
     }
 }
 
-fn quiet_evm_reply(chain_id: u64, request: &Value) -> Value {
+fn quiet_evm_reply(chain_id: u64, balance_wei: u128, request: &Value) -> Value {
     let zero_word = format!("0x{}", "0".repeat(64));
     let result = match request["method"].as_str().unwrap_or_default() {
         "eth_chainId" => json!(format!("0x{chain_id:x}")),
         "net_version" => json!(chain_id.to_string()),
         "eth_blockNumber" => json!("0x1"),
-        "eth_getBalance" | "eth_getTransactionCount" => json!("0x0"),
+        "eth_getBalance" => json!(format!("0x{balance_wei:x}")),
+        "eth_getTransactionCount" => json!("0x0"),
         "eth_call" => json!(zero_word),
         "eth_getCode" => json!("0x"),
         "eth_gasPrice" | "eth_maxPriorityFeePerGas" => json!("0x3b9aca00"),
@@ -953,12 +986,22 @@ fn quiet_evm_reply(chain_id: u64, request: &Value) -> Value {
 }
 
 async fn quiet_evm_rpc(
+    State(funded): State<Arc<parking_lot::Mutex<Option<(u64, u128)>>>>,
     axum::extract::Path(chain_id): axum::extract::Path<u64>,
     Json(body): Json<Value>,
 ) -> Json<Value> {
+    let balance = match *funded.lock() {
+        Some((funded_id, wei)) if funded_id == chain_id => wei,
+        _ => 0,
+    };
     Json(match &body {
-        Value::Array(batch) => Value::Array(batch.iter().map(|r| quiet_evm_reply(chain_id, r)).collect()),
-        single => quiet_evm_reply(chain_id, single),
+        Value::Array(batch) => Value::Array(
+            batch
+                .iter()
+                .map(|r| quiet_evm_reply(chain_id, balance, r))
+                .collect(),
+        ),
+        single => quiet_evm_reply(chain_id, balance, single),
     })
 }
 

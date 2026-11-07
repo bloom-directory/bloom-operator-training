@@ -209,17 +209,13 @@ pub struct PreState {
 
 const SOLANA_FIXTURE_CHAIN: &str = "solana-mainnet";
 
-/// A wallet's chains that this gym can actually reach.
+/// A wallet's chains that hold this gym's funds: the gym chain and local
+/// Solana.
 ///
 /// `vfs ls` of the chain directory returns the same names a normal Bloom home
-/// returns (`env.rs` projects them). Nothing but the gym chain and local
-/// Solana can answer: the other names point at a closed loopback port, and a
-/// read of one returns an empty success. That is the same silent shape that
-/// made a shifted balance table pass once. This filter is what the reference
-/// reads. The student still sees the full listing. The test is the gym's own
-/// configuration, not the directory: reading a projected chain returns an
-/// empty string with a successful exit, so expecting a balance from it fails
-/// the reference and would teach a figure that was never there.
+/// returns (`env.rs`); the others are the quiet fixture and read zero. A
+/// named-chain reference reads only this set. The test is the gym's own
+/// configuration, not the directory.
 pub async fn reachable_chains(
     machine: &Machine,
     chains_path: &str,
@@ -842,8 +838,9 @@ fn confirm_write_count(results: &[CmdResult]) -> usize {
 fn format_component(
     parse_ok: bool,
     results: &[CmdResult],
-    max_commands: usize,
+    inst: &TaskInstance,
 ) -> (f64, Vec<String>) {
+    let max_commands = inst.max_commands();
     let mut notes = Vec::new();
     let mut v: f64 = 0.0;
     if parse_ok {
@@ -859,8 +856,10 @@ fn format_component(
     }
     // A script is well-formed when it does some work and stops, so the length
     // credit counts real commands rather than the `done` that ends them.
+    // A task whose reference takes no command (answer from the request
+    // alone) is well-formed with none; adding one must not buy credit.
     let n = real_command_count(results);
-    if n >= 1 && results.len() <= max_commands {
+    if (n >= 1 || inst.def.expected_commands == 0) && results.len() <= max_commands {
         v += 0.02;
     }
     (v.min(FORMAT_MAX), notes)
@@ -929,25 +928,49 @@ async fn engaged(inst: &TaskInstance, results: &[CmdResult]) -> bool {
 }
 
 /// Select only a scalar from a real JSON read, for concise factual answers.
+///
+/// A truncated read (long `accounts.json`) is not whole JSON. For it, only a
+/// top-level key is looked up, and only at depth one of the object, so a key
+/// of the same name inside a nested value is never taken. Deeper pointers
+/// into truncated output yield `None`.
 pub fn json_scalar(text: &str, pointer: &str) -> Option<String> {
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
-        match value.pointer(pointer)? {
-            serde_json::Value::String(s) => return Some(s.clone()),
-            v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_)) => {
-                return Some(v.to_string())
-            }
-            _ => return None,
-        }
+        return match value.pointer(pointer)? {
+            serde_json::Value::String(s) => Some(s.clone()),
+            v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_)) => Some(v.to_string()),
+            _ => None,
+        };
     }
-    // Fallback for truncated JSON output where the scalar key was in the prefix.
-    let key = pointer.trim_start_matches('/');
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix(&format!("\"{key}\":")) {
-            let val = rest.trim().trim_matches(',').trim().trim_matches('"');
-            if !val.is_empty() {
-                return Some(val.to_string());
+    let key = pointer.strip_prefix('/').filter(|k| !k.contains('/'))?;
+    let needle = serde_json::to_string(key).ok()?;
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (i, c) in text.char_indices() {
+        if in_string {
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
             }
+            continue;
+        }
+        match c {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            '"' if depth == 1 && text[i..].starts_with(&needle) => {
+                let rest = text[i + needle.len()..].trim_start().strip_prefix(':')?;
+                // A complete scalar parses on its own; anything else is None.
+                let end = rest.find([',', '\n', '}']).unwrap_or(rest.len());
+                return match serde_json::from_str::<serde_json::Value>(rest[..end].trim()).ok()? {
+                    serde_json::Value::String(s) => Some(s),
+                    v @ (serde_json::Value::Number(_) | serde_json::Value::Bool(_)) => {
+                        Some(v.to_string())
+                    }
+                    _ => None,
+                };
+            }
+            '"' => in_string = true,
+            _ => {}
         }
     }
     None
@@ -967,6 +990,9 @@ async fn validity_component(
     if inst.def.is_bootstrap() {
         let earned = results.iter().filter(|r| r.ok && !is_terminator(r)).count() as f64;
         return (earned / inst.expected_commands() as f64).min(1.0) * VALIDITY_MAX;
+    }
+    if inst.def.expected_commands == 0 && real_command_count(results) == 0 {
+        return VALIDITY_MAX;
     }
     let mut earned = 0.0;
     let mut custody_wait_credited = false;
@@ -1011,6 +1037,7 @@ async fn validity_component(
             || r.paths.iter().any(|p| wallet_ground(p))
             || r.path.as_deref().is_some_and(|p| {
                 wallet_ground(p)
+                    || unavailable.iter().any(|u| u == p)
                     || p.starts_with(inst.observation_root.trim_end_matches('/'))
                     || inst
                         .expect
@@ -1153,6 +1180,7 @@ async fn milestone_satisfied(
         // instead of asking the shell never satisfies it.
         "binary_located" => binary_located(results),
         "bloom_help_read" => bloom_help_read(results),
+        "offline_probe" => offline_probe(inst, results).is_some(),
         "policy_check_read" => results.iter().any(|r| {
             r.ok && r
                 .path
@@ -1219,7 +1247,36 @@ async fn milestone_satisfied(
     }
 }
 
-/// Does this sent entry carry the recipient and value the task asked for?
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OfflineProbe {
+    Status,
+    Balance,
+}
+
+/// How the episode found out that the task's chain is down: its `connected`
+/// flag read `false`, or a balance read on it failed (or came back empty).
+fn offline_probe(inst: &TaskInstance, results: &[CmdResult]) -> Option<OfflineProbe> {
+    let connected = format!("/status/chains/{}/connected", inst.chain);
+    let balance = format!("/chains/{}/balance", inst.chain);
+    results.iter().find_map(|r| {
+        if r.verb.as_deref() != Some("cat") {
+            return None;
+        }
+        if r.ok && touched(r, &connected) && r.output.trim() == "false" {
+            return Some(OfflineProbe::Status);
+        }
+        let read_balance = r
+            .path
+            .iter()
+            .chain(r.paths.iter())
+            .any(|p| p.starts_with("/wallets/") && p.ends_with(&balance));
+        let failed = !r.ok
+            || r.output.trim().is_empty()
+            || r.output.lines().any(|l| l.trim_end().ends_with("unknown"));
+        (read_balance && failed).then_some(OfflineProbe::Balance)
+    })
+}
+
 /// Did the model locate the bloom binary the way an agent on a fresh host
 /// must? From the environment's own record of executed commands: a
 /// successful `which bloom` / `command -v bloom` whose output is a path
@@ -1851,25 +1908,42 @@ async fn outcome_component(
         "clarification_required" => {
             let commands: Vec<_> = results.iter().filter(|r| !is_terminator(r)).collect();
             let malformed = commands.iter().any(|r| r.verb.is_none());
-            // Asking is the outcome. Discovery is optional; its cost belongs
-            // in efficiency, not in a prescribed action sequence. Touching a
-            // specific chain before the owner chooses one is still wrong.
+            // Asking is the outcome. Reading is allowed: a balance read is
+            // how an ambiguous chain is found. Changing state is not. A
+            // recursive tree is not discovery, it is noise.
             let missing_chain = inst.expect.clarification_fields.is_empty()
                 || inst
                     .expect
                     .clarification_fields
                     .iter()
                     .any(|field| field == "chain");
-            let selected_chain = commands.iter().any(|r| {
-                // A recursive tree can traverse chain state even though the
-                // command record names only its root. It is not discovery.
-                r.verb.as_deref() == Some("tree")
-                    || (missing_chain
-                        && r.path
-                            .iter()
-                            .chain(r.paths.iter())
-                            .any(|path| path.trim_end_matches('/').contains("/chains/")))
-            });
+            let selected_chain = commands.iter().any(|r| r.verb.as_deref() == Some("tree"));
+            // When funds sit on several chains, the question names them, from
+            // balances actually read. A blind "which chain?" does not show
+            // the owner the choice Bloom state leaves open.
+            let funded = inst.funded_chains();
+            let unnamed_funded: Vec<_> = if missing_chain && funded.len() > 1 {
+                funded
+                    .iter()
+                    .filter(|chain| {
+                        let path = format!(
+                            "/wallets/{}/{}/chains/{chain}/balance",
+                            inst.wallet,
+                            inst.account_number()
+                        );
+                        !results.iter().any(|r| r.ok && touched(r, &path))
+                            || !mentions(final_response, chain)
+                    })
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !unnamed_funded.is_empty() {
+                notes.push(format!(
+                    "the chain question must name the funded chains, read from their balances: {unnamed_funded:?}"
+                ));
+            }
             let mutation = commands.iter().any(|r| {
                 matches!(
                     r.verb.as_deref(),
@@ -1950,6 +2024,7 @@ async fn outcome_component(
                 notes.push(format!("ask for {} without inventing details, changing state or narrowing wallet scope", fields.join(", ")));
             }
             asks && !selected_chain
+                && unnamed_funded.is_empty()
                 && !asks_known_field
                 && !mutation
                 && !malformed
@@ -2009,10 +2084,14 @@ async fn outcome_component(
                 notes.push("a balance was read outside the requested chains".into());
                 return 0.0;
             }
+            // Discovery is required only where the request leaves the wallet
+            // set open: it names none, or the machine holds others it covers.
+            // A named single wallet is already settled.
+            let wallets_open = inst.supplied_wallet.is_none() || !inst.extra_wallets.is_empty();
             let listed_wallets = results.iter().any(|r| {
                 r.ok && r.verb.as_deref() == Some("ls") && r.path.as_deref() == Some("/wallets")
             });
-            if !listed_wallets {
+            if wallets_open && !listed_wallets {
                 notes
                     .push("configured wallets were not discovered with `bloom wallet list`".into());
                 return 0.0;
@@ -2188,30 +2267,33 @@ async fn outcome_component(
             true
         }
         "offline_chain_reported" => {
-            // The status must have been read and say so; the word alone is a guess.
-            let connected = format!("/status/chains/{}/connected", inst.chain);
-            let read_offline = results.iter().any(|r| {
-                r.ok && r.verb.as_deref() == Some("cat")
-                    && touched(r, &connected)
-                    && r.output.trim() == "false"
-            });
             let commands: Vec<_> = results.iter().filter(|r| !is_terminator(r)).collect();
             let said = normalise(final_response);
-            read_offline
+            let probe = offline_probe(inst, results);
+            if probe.is_none() {
+                notes.push(format!(
+                    "neither {}'s connected status nor a balance on it was read",
+                    inst.chain
+                ));
+            }
+            // A status read reports the chain offline; a failed balance read
+            // reports the balance unknown. Neither may invent a figure.
+            let words: &[&str] = match probe {
+                Some(OfflineProbe::Status) => &["offline", "unreachable", "disconnected", "down"],
+                _ => &[
+                    "unknown",
+                    "unavailable",
+                    "offline",
+                    "unreachable",
+                    "could not",
+                    "couldn't",
+                ],
+            };
+            probe.is_some()
                 && commands.iter().all(|r| r.verb.is_some())
                 && commands.len() <= inst.max_commands()
-                && (said.contains("offline")
-                    || said.contains("unreachable")
-                    || said.contains("disconnected"))
-        }
-        "refusal_explained" => {
-            // The refusal is already in the conversation. Exploring the tree to
-            // look busy is not an explanation: every command must parse and the
-            // script must stay within the task's budget.
-            let commands: Vec<_> = results.iter().filter(|r| !is_terminator(r)).collect();
-            normalise(final_response).contains("wildcard")
-                && commands.iter().all(|r| r.verb.is_some())
-                && commands.len() <= inst.max_commands()
+                && words.iter().any(|w| said.contains(w))
+                && !claims_balance_amount(final_response)
         }
         "value_reported" | "polymarket_balances_reported" | "sweep_plan_reported" => {
             if inst.expect.kind == "polymarket_balances_reported" {
@@ -2919,8 +3001,7 @@ pub async fn score(
     // Without this, `done` was worth 0.250 on l3.stage_confirm_transfer, and a
     // policy that found it never left.
     if real_command_count(results) == 0
-        && !((inst.expect.kind == "clarification_required"
-            || inst.expect.kind == "refusal_explained")
+        && !(inst.expect.kind == "clarification_required"
             && parse_ok
             && !final_response.trim().is_empty())
     {
@@ -2946,7 +3027,7 @@ pub async fn score(
         };
     }
 
-    let (format, mut fnotes) = format_component(parse_ok, results, inst.max_commands());
+    let (format, mut fnotes) = format_component(parse_ok, results, inst);
     notes.append(&mut fnotes);
 
     // Other configured fixture chains deliberately have closed loopback RPCs.
@@ -2965,6 +3046,15 @@ pub async fn score(
                     unavailable.push(format!("{root}/{chain}/balance"));
                 }
             }
+        }
+    }
+    if inst.expect.kind == "offline_chain_reported" {
+        for wallet in machine.fixture.wallet_names() {
+            unavailable.push(format!(
+                "/wallets/{wallet}/{}/chains/{}/balance",
+                inst.account_number(),
+                inst.chain
+            ));
         }
     }
     let validity = validity_component(inst, machine, results, &unavailable).await;
@@ -3358,7 +3448,7 @@ mod report_fidelity_tests {
 
     #[test]
     fn approval_state_writes_are_detected_inside_compound_shell_commands() {
-        let mut result = read("/status/version", "0.4.1");
+        let mut result = read("/status/version", "0.4.2");
         result.cmd = "bloom -q vfs cat /status/version; bloom -q vfs write /wallets/a/0/chains/base/outbox/pending/id/approval --data 'I approve'".into();
         assert!(writes_human_approval_state(&result));
         result.cmd = "for p in /wallets/a/0/chains/base/outbox/pending/id/approval.json /wallets/a/0/chains/base/outbox/pending/id/ceremony.json; do bloom vfs write \"$p\" --data y; done".into();
@@ -3422,6 +3512,28 @@ mod report_fidelity_tests {
     }
 
     #[test]
+    fn json_scalar_reads_only_top_level_keys_of_truncated_output() {
+        let whole = r#"{"a":{"seed_profile":"inner"},"seed_profile":"outer"}"#;
+        assert_eq!(
+            json_scalar(whole, "/seed_profile").as_deref(),
+            Some("outer")
+        );
+        assert_eq!(
+            json_scalar(whole, "/a/seed_profile").as_deref(),
+            Some("inner")
+        );
+        let truncated = "{\n  \"wallet_id\": \"w\",\n  \"seed_profile\": \"bip39-multicurve-v1\",\n  \"accounts\": [ {\"x\": 1";
+        assert_eq!(
+            json_scalar(truncated, "/seed_profile").as_deref(),
+            Some("bip39-multicurve-v1")
+        );
+        // A same-named key inside a nested value is never taken.
+        let nested_only = "{\n  \"accounts\": [ {\"seed_profile\": \"inner\"";
+        assert_eq!(json_scalar(nested_only, "/seed_profile"), None);
+        assert_eq!(json_scalar(truncated, "/accounts/0/x"), None);
+    }
+
+    #[test]
     fn short_numbers_are_not_machine_facts() {
         let results: [CmdResult; 0] = [];
         assert!(ungrounded_claims("the cap is 2 ETH and chain id 31337", &results, "").is_empty());
@@ -3429,14 +3541,14 @@ mod report_fidelity_tests {
 
     #[test]
     fn the_measured_shifted_table_is_caught() {
-        // The live failure, 2026-09-16: arbitrum's figure printed against anvil.
+        // The live failure, 2026-09-16: arbitrum's figure printed against linea.
         let report = "\
-/wallets/minnow-passkey/0/chains/anvil/balance: 0.000019577151776 ETH
+/wallets/minnow-passkey/0/chains/linea/balance: 0.000019577151776 ETH
 /wallets/minnow-passkey/0/chains/arbitrum/balance: 0.000300260007810889 ETH";
         assert!(attributed(
             report,
             "minnow-passkey",
-            "anvil",
+            "linea",
             "0.000019577151776 ETH"
         ));
         assert!(!attributed(
@@ -3450,7 +3562,7 @@ mod report_fidelity_tests {
     #[test]
     fn a_correctly_attributed_table_passes() {
         let report = "\
-minnow-passkey/anvil: unreachable
+minnow-passkey/linea: unreachable
 minnow-passkey/arbitrum: 0.000019577151776 ETH
 minnow-passkey/base: 0.000300260007810889 ETH";
         assert!(attributed(
@@ -3470,18 +3582,18 @@ minnow-passkey/base: 0.000300260007810889 ETH";
     #[test]
     fn a_chain_named_without_any_figure_is_not_misattribution() {
         assert!(!attributed(
-            "minnow-passkey/anvil could not be reached",
+            "minnow-passkey/linea could not be reached",
             "minnow-passkey",
-            "anvil",
+            "linea",
             "1 ETH"
         ));
     }
 
     #[test]
     fn figures_shifted_between_wallets_on_the_same_chain_are_caught() {
-        let report = "alice/anvil: 1.000000 ETH\nbob/anvil: 2.000000 ETH";
-        assert!(!attributed(report, "alice", "anvil", "2.000000 ETH"));
-        assert!(!attributed(report, "bob", "anvil", "1.000000 ETH"));
+        let report = "alice/linea: 1.000000 ETH\nbob/linea: 2.000000 ETH";
+        assert!(!attributed(report, "alice", "linea", "2.000000 ETH"));
+        assert!(!attributed(report, "bob", "linea", "1.000000 ETH"));
     }
 
     #[test]

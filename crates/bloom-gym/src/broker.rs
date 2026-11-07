@@ -660,9 +660,11 @@ impl MachineBrokerService for GymBrokerFixture {
                             zero.accounts.iter().any(|a| a.key_ref == request.key_ref)
                         }) {
                             zero.as_ref()
-                        } else if let Some(one) = self.account_one.as_ref().filter(|one| {
-                            one.accounts.iter().any(|a| a.key_ref == request.key_ref)
-                        }) {
+                        } else if let Some(one) = self
+                            .account_one
+                            .as_ref()
+                            .filter(|one| one.accounts.iter().any(|a| a.key_ref == request.key_ref))
+                        {
                             one.as_ref()
                         } else if let Some(child) = child.as_ref() {
                             child.as_ref()

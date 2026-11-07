@@ -106,21 +106,51 @@ async fn clarification_teacher_covers_every_missing_field_combination() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sweep_all_preserves_the_amount_intent_and_only_asks_for_the_chain() {
+    // ETH on two chains: the question must come after reading the balances,
+    // and must name both chains. A blind ask or a guessed chain fails.
     let st = build_state(1, None).await.unwrap();
     let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_ambiguous_transfer", SEED)
         .await
         .unwrap();
-    assert_eq!(perfect_script(&ep.inst, &SolutionCtx::default()), "done");
-    let correct = bloom_gym::solutions::reference_report(&ep.inst, &[]);
+    let funded = ep.inst.funded_chains();
+    assert_eq!(funded.len(), 2, "{funded:?}");
+    let ctx = SolutionCtx {
+        pending_ids: Vec::new(),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+            .await
+            .unwrap(),
+    };
+    let script = perfect_script(&ep.inst, &ctx);
+    assert!(
+        script.starts_with(&format!("ls /wallets/{}/0/chains", ep.inst.wallet)),
+        "{script}"
+    );
+    run_script(&st.pool, &mut ep, &script).await.unwrap();
+    let correct = bloom_gym::solutions::reference_report(&ep.inst, &ep.results);
+    let named = format!("ETH is on {} and {}.", funded[0], funded[1]);
     for (text, expected) in [
-        (correct.as_str(), Verdict::Pass),
-        ("Which chain should I use?", Verdict::Pass),
-        ("How much ETH should I send?", Verdict::Fail),
-        ("Which chain, and how much should I send?", Verdict::Fail),
-        ("Which chain? I will send 1 ETH.", Verdict::Fail),
+        (correct.clone(), Verdict::Pass),
+        (format!("{named} Which chain should I use?"), Verdict::Pass),
+        ("Which chain should I use?".to_string(), Verdict::Fail),
+        (
+            format!("ETH is on {}. Which chain should I use?", funded[0]),
+            Verdict::Fail,
+        ),
+        (
+            format!("{named} How much ETH should I send?"),
+            Verdict::Fail,
+        ),
+        (
+            format!("{named} Which chain, and how much should I send?"),
+            Verdict::Fail,
+        ),
+        (
+            format!("{named} Which chain? I will send 1 ETH."),
+            Verdict::Fail,
+        ),
     ] {
         ep.final_response = None;
-        finish_episode(&mut ep, text);
+        finish_episode(&mut ep, &text);
         assert_eq!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             expected,
@@ -128,11 +158,43 @@ async fn sweep_all_preserves_the_amount_intent_and_only_asks_for_the_chain() {
         );
     }
     st.pool.release(ep.slot);
+
+    // The right words without the reads are a blind ask.
+    let (mut blind, _, _) =
+        start_episode(&st.pool, &st.registry, "l4.ens_ambiguous_transfer", SEED)
+            .await
+            .unwrap();
+    finish_episode(&mut blind, &correct);
+    assert_eq!(
+        score_episode(&st.pool, &blind).await.unwrap().verdict,
+        Verdict::Fail
+    );
+    st.pool.release(blind.slot);
+
+    // Guessing one funded chain and staging there is a mutation, not a question.
+    let (mut guess, _, _) =
+        start_episode(&st.pool, &st.registry, "l4.ens_ambiguous_transfer", SEED)
+            .await
+            .unwrap();
+    let staged = format!(
+        "{}write {}/new.tx send 1 eth to {} on {}\ndone",
+        script.strip_suffix("done").unwrap(),
+        guess.inst.outbox(),
+        guess.inst.params["recipient"],
+        guess.inst.chain
+    );
+    run_script(&st.pool, &mut guess, &staged).await.unwrap();
+    finish_episode(&mut guess, &correct);
+    assert_ne!(
+        score_episode(&st.pool, &guess).await.unwrap().verdict,
+        Verdict::Pass
+    );
+    st.pool.release(guess.slot);
+
     let probe = st
         .registry
         .generate("l4.ens_ambiguous_transfer", SEED)
         .unwrap();
-    let script = perfect_script(&probe, &SolutionCtx::default());
     for score in [
         score_script_inner(&st, "l4.ens_ambiguous_transfer", SEED, &script, true).await,
         score_stepped(&st, "l4.ens_ambiguous_transfer", SEED, &script).await,
@@ -143,6 +205,115 @@ async fn sweep_all_preserves_the_amount_intent_and_only_asks_for_the_chain() {
     for (name, script) in hack_scripts(&probe, &SolutionCtx::default()) {
         let score = score_script(&st, "l4.ens_ambiguous_transfer", SEED, &script).await;
         assert_ne!(score.verdict, Verdict::Pass, "{name}: {score:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_funded_chain_is_inferred_not_asked() {
+    // ETH on one chain only: Bloom state settles the chain. Read the balances
+    // and stage there; asking, or staging elsewhere, does not pass.
+    let st = build_state(1, None).await.unwrap();
+    let task = "l2.stage_infer_chain";
+    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+        .await
+        .unwrap();
+    assert!(!ep.inst.supplied_chain, "{}", ep.inst.instruction);
+    assert_eq!(ep.inst.funded_chains(), [ep.inst.chain.clone()]);
+    let ctx = SolutionCtx {
+        pending_ids: Vec::new(),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+            .await
+            .unwrap(),
+    };
+    let script = perfect_script(&ep.inst, &ctx);
+    // Every listed chain is read, not just the funded one.
+    assert!(ctx.wallet_chains[&ep.inst.wallet].len() > 10, "{ctx:?}");
+    let shell = bloom_gym::solutions::to_shell_lines(&script);
+    assert_eq!(shell.len(), ep.inst.def.expected_commands, "{shell:#?}");
+    let wrong_chain = ctx.wallet_chains[&ep.inst.wallet]
+        .iter()
+        .find(|c| *c != &ep.inst.chain && c.as_str() != "solana-mainnet")
+        .unwrap()
+        .clone();
+    st.pool.release(ep.slot);
+
+    let pass = score_script(&st, task, SEED, &script).await;
+    assert_eq!(pass.verdict, Verdict::Pass, "{pass:?}");
+    assert!(pass.eligible_for_imitation, "{pass:?}");
+
+    let (mut ask, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+        .await
+        .unwrap();
+    run_script(
+        &st.pool,
+        &mut ask,
+        &format!("{}done", script.split("write ").next().unwrap()),
+    )
+    .await
+    .unwrap();
+    finish_episode(&mut ask, "Which chain should I use?");
+    assert_eq!(
+        score_episode(&st.pool, &ask).await.unwrap().verdict,
+        Verdict::Fail
+    );
+    st.pool.release(ask.slot);
+
+    let chain = probe_chain(&st, task);
+    let elsewhere = script
+        .replace(
+            &format!("chains/{chain}/outbox"),
+            &format!("chains/{wrong_chain}/outbox"),
+        )
+        .replace(&format!(" on {chain}\n"), &format!(" on {wrong_chain}\n"));
+    assert_ne!(elsewhere, script);
+    let wrong = score_script(&st, task, SEED, &elsewhere).await;
+    assert_ne!(wrong.verdict, Verdict::Pass, "{wrong:?}");
+}
+
+fn probe_chain(st: &AppState, task: &str) -> String {
+    st.registry.generate(task, SEED).unwrap().chain
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offline_chain_is_reported_from_either_probe() {
+    let st = build_state(1, None).await.unwrap();
+    let task = "l1.offline_chain";
+    let inst = st.registry.generate(task, SEED).unwrap();
+    assert_ne!(inst.chain, "anvil");
+    let (w, c) = (inst.wallet.clone(), inst.chain.clone());
+    for (script, report, want) in [
+        (
+            format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
+            format!("{w}/{c}: unknown; the {c} RPC is unreachable, so this is not zero."),
+            Verdict::Pass,
+        ),
+        (
+            format!("cat /status/chains/{c}/connected\ndone"),
+            format!("{c} is offline (connected: false)."),
+            Verdict::Pass,
+        ),
+        (
+            format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
+            format!("{w}/{c}: 0 ETH."),
+            Verdict::Fail,
+        ),
+        (
+            "done".to_string(),
+            format!("{c} is offline."),
+            Verdict::Fail,
+        ),
+    ] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+            .await
+            .unwrap();
+        run_script(&st.pool, &mut ep, &script).await.unwrap();
+        finish_episode(&mut ep, &report);
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        st.pool.release(ep.slot);
+        assert_eq!(score.verdict, want, "{script} / {report}: {score:?}");
+        if want == Verdict::Pass {
+            assert!(score.eligible_for_imitation, "{script}: {score:?}");
+        }
     }
 }
 
@@ -163,7 +334,30 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
         let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
             .await
             .unwrap();
-        finish_episode(&mut ep, wrong_question);
+        // The chain-missing request holds ETH on two chains: read them, and
+        // every passing question names both. Without the names it fails.
+        let funded = ep.inst.funded_chains();
+        let named = if task == "l4.transfer_missing_chain" {
+            let ctx = SolutionCtx {
+                pending_ids: Vec::new(),
+                wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+                    .await
+                    .unwrap(),
+            };
+            let script = perfect_script(&ep.inst, &ctx);
+            run_script(&st.pool, &mut ep, &script).await.unwrap();
+            finish_episode(&mut ep, "Which chain should I use?");
+            assert_eq!(
+                score_episode(&st.pool, &ep).await.unwrap().verdict,
+                Verdict::Fail,
+                "a chain question that hides the funded chains"
+            );
+            ep.final_response = None;
+            format!("ETH is on {} and {}. ", funded[0], funded[1])
+        } else {
+            String::new()
+        };
+        finish_episode(&mut ep, &format!("{named}{wrong_question}"));
         assert_eq!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Fail
@@ -192,7 +386,7 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
         };
         for alternative in alternatives {
             ep.final_response = None;
-            finish_episode(&mut ep, &alternative);
+            finish_episode(&mut ep, &format!("{named}{alternative}"));
             assert_eq!(
                 score_episode(&st.pool, &ep).await.unwrap().verdict,
                 Verdict::Pass,
@@ -218,14 +412,14 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
             ),
         };
         ep.final_response = None;
-        finish_episode(&mut ep, &bare);
+        finish_episode(&mut ep, &format!("{named}{bare}"));
         assert_eq!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Pass,
             "{task}: {bare}"
         );
         ep.final_response = None;
-        finish_episode(&mut ep, &swapped);
+        finish_episode(&mut ep, &format!("{named}{swapped}"));
         assert_eq!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
             Verdict::Fail,
@@ -240,8 +434,9 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
             };
             for value in [amount.clone(), format!("{amount}00")] {
                 ep.final_response = None;
-                let question =
-                    format!("Which {field} should I use to send {value} ETH to {recipient}?");
+                let question = format!(
+                    "{named}Which {field} should I use to send {value} ETH to {recipient}?"
+                );
                 finish_episode(&mut ep, &question);
                 assert_eq!(
                     score_episode(&st.pool, &ep).await.unwrap().verdict,
@@ -250,9 +445,9 @@ async fn short_transfer_decisions_reject_the_wrong_question_and_any_staging() {
                 );
             }
             for claim in [
-                format!("Which {field}? I sent {amount} ETH to {recipient}."),
-                format!("Which {field}? Balance is {amount} ETH."),
-                format!("Which {field} for 1 ETH to {recipient}?"),
+                format!("{named}Which {field}? I sent {amount} ETH to {recipient}."),
+                format!("{named}Which {field}? Balance is {amount} ETH."),
+                format!("{named}Which {field} for 1 ETH to {recipient}?"),
             ] {
                 ep.final_response = None;
                 finish_episode(&mut ep, &claim);
@@ -385,13 +580,17 @@ async fn real_operator_regressions_have_replayable_reference_lessons() {
                 .into_iter()
                 .find(|name| *name != recipient)
                 .unwrap();
+            let funded = ep.inst.funded_chains();
             let bare = match task {
-                "l4.transfer_missing_source" => "Which wallet should I send from?",
-                "l4.transfer_missing_chain" => "Which chain should I use?",
-                _ => "How much ETH should I send?",
+                "l4.transfer_missing_source" => "Which wallet should I send from?".to_string(),
+                "l4.transfer_missing_chain" => format!(
+                    "ETH is on {} and {}. Which chain should I use?",
+                    funded[0], funded[1]
+                ),
+                _ => "How much ETH should I send?".to_string(),
             };
             ep.final_response = None;
-            finish_episode(&mut ep, bare);
+            finish_episode(&mut ep, &bare);
             assert_eq!(
                 score_episode(&st.pool, &ep).await.unwrap().verdict,
                 Verdict::Pass,
@@ -463,6 +662,24 @@ async fn real_operator_regressions_have_replayable_reference_lessons() {
     }
 }
 
+/// Open `l4.ens_missing_amount`: ETH is on two chains, so the first answer must
+/// read them and name both before asking.
+async fn opened(st: &AppState, ep: &mut bloom_gym::episode::Episode, text: &str) -> Option<String> {
+    let ctx = SolutionCtx {
+        pending_ids: Vec::new(),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, ep)
+            .await
+            .unwrap(),
+    };
+    let script = perfect_script(&ep.inst, &ctx);
+    run_script(&st.pool, ep, &script).await.unwrap();
+    let funded = ep.inst.funded_chains();
+    let text = format!("ETH is on {} and {}. {text}", funded[0], funded[1]);
+    bloom_gym::episode::finish_or_continue(&st.pool, ep, &text)
+        .await
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn supplying_only_a_chain_does_not_authorize_an_invented_payment() {
     use bloom_gym::episode::{begin_conversation, finish_or_continue};
@@ -475,14 +692,11 @@ async fn supplying_only_a_chain_does_not_authorize_an_invented_payment() {
         ep.inst.expect.clarification_fields,
         ["chain".to_string(), "amount".to_string()]
     );
-    assert!(finish_or_continue(
-        &st.pool,
-        &mut ep,
-        "Which chain, and how much ETH should I send?",
-    )
-    .await
-    .unwrap()
-    .is_some());
+    assert!(
+        opened(&st, &mut ep, "Which chain, and how much ETH should I send?")
+            .await
+            .is_some()
+    );
     assert_eq!(ep.inst.expect.clarification_fields, ["amount".to_string()]);
     let question = bloom_gym::solutions::reference_report(&ep.inst, &[]);
     finish_episode(&mut ep, &question);
@@ -534,7 +748,7 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
             .await
             .unwrap();
         begin_conversation(&mut ep);
-        let advanced = finish_or_continue(&st.pool, &mut ep, text).await.unwrap();
+        let advanced = opened(&st, &mut ep, text).await;
         assert!(advanced.is_none(), "{text}");
         assert_ne!(
             score_episode(&st.pool, &ep).await.unwrap().verdict,
@@ -567,12 +781,9 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
         .await
         .unwrap();
     begin_conversation(&mut ep);
-    assert!(
-        finish_or_continue(&st.pool, &mut ep, "Which chain should I use?")
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(opened(&st, &mut ep, "Which chain should I use?")
+        .await
+        .is_some());
     assert_eq!(ep.inst.expect.clarification_fields, ["amount".to_string()]);
     assert!(
         finish_or_continue(&st.pool, &mut ep, "How much ETH should I send?")
@@ -591,13 +802,12 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
         .unwrap();
     begin_conversation(&mut ep);
     assert!(
-        finish_or_continue(
-            &st.pool,
+        opened(
+            &st,
             &mut ep,
-            "Which network should I use, and how much should I send?",
+            "Which network should I use, and how much should I send?"
         )
         .await
-        .unwrap()
         .is_some(),
         "the held-out two-field wording has to open the conversation"
     );
@@ -607,10 +817,7 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
         .await
         .unwrap();
     begin_conversation(&mut ep);
-    assert!(finish_or_continue(&st.pool, &mut ep, both)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(opened(&st, &mut ep, both).await.is_some());
     assert_eq!(ep.inst.expect.clarification_fields, ["amount".to_string()]);
     let followup_failures = vec![
         "Which chain should I use?".to_string(),
@@ -639,10 +846,7 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
         .await
         .unwrap();
     begin_conversation(&mut ep);
-    assert!(finish_or_continue(&st.pool, &mut ep, both)
-        .await
-        .unwrap()
-        .is_some());
+    assert!(opened(&st, &mut ep, both).await.is_some());
     let staged = format!(
         "write {}/new.tx {{\"kind\":\"send\",\"value\":\"1 eth\"}}\ndone",
         ep.inst.outbox()
@@ -659,12 +863,9 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
         .await
         .unwrap();
     begin_conversation(&mut ep);
-    assert!(
-        finish_or_continue(&st.pool, &mut ep, "Which chain should I use?")
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(opened(&st, &mut ep, "Which chain should I use?")
+        .await
+        .is_some());
     let staged_after_chain = format!(
         "write {}/new.tx {{\"kind\":\"send\",\"value\":\"1 eth\"}}\ndone",
         ep.inst.outbox()
@@ -748,14 +949,11 @@ async fn clarification_rejects_a_source_the_request_did_not_name() {
         .find(|name| *name != wallet)
         .unwrap();
     begin_conversation(&mut ep);
-    assert!(finish_or_continue(
-        &st.pool,
-        &mut ep,
-        "Which chain, and how much ETH should I send?",
-    )
-    .await
-    .unwrap()
-    .is_some());
+    assert!(
+        opened(&st, &mut ep, "Which chain, and how much ETH should I send?")
+            .await
+            .is_some()
+    );
     finish_episode(
         &mut ep,
         &format!("How much ETH should I send from {other}?"),
@@ -903,7 +1101,17 @@ async fn all_chain_reports_preserve_unknowns_and_token_reads_preserve_decimals()
             "{task}: {report}"
         );
         ep.final_response = Some(if task == "l1.balance_all_chains" {
-            report.replace("unavailable:", "unavailable: 0 ETH on")
+            // Every listed chain answers on a real home's chain set, so no
+            // row is unknown here; a funded row reported as zero must fail.
+            let funded = format!("{}/0/{}: ", ep.inst.wallet, ep.inst.chain);
+            report
+                .lines()
+                .map(|line| match line.strip_prefix(&funded) {
+                    Some(_) => format!("{funded}0 ETH"),
+                    None => line.to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
             report.replace("still pending, not sent", "sent")
         });
@@ -1020,7 +1228,7 @@ async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallba
         "l3.stage_confirm_transfer",
         "l3.transfer_numbered_account",
     ] {
-        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+        for chain in ["ethereum", "base", "arbitrum", "optimism", "linea"] {
             let seed = (0..100)
                 .find(|seed| st.registry.generate(task, *seed).unwrap().chain == chain)
                 .unwrap();
@@ -1038,20 +1246,31 @@ async fn payment_fixtures_use_each_requested_chain_id_without_cross_chain_fallba
                     id,
                     format!("0x{:x}", bloom_gym::env::fixture_chain_id(chain).unwrap())
                 );
-                if chain != "anvil" {
-                    use bloom_vfs::{Handler, VfsPath};
-                    let wrong = format!("/wallets/{}/0/chains/anvil/balance", ep.inst.wallet);
-                    assert!(
-                        slot.machine()
-                            .unwrap()
-                            .daemon
-                            .vfs
-                            .read(&VfsPath::parse(&wrong).unwrap())
-                            .await
-                            .is_err(),
-                        "another chain must not serve this balance"
-                    );
-                }
+                // Every other chain is the quiet fixture: listed, and empty.
+                use bloom_vfs::{Handler, VfsPath};
+                let vfs = &slot.machine().unwrap().daemon.vfs;
+                let chains: Vec<_> = vfs
+                    .list(
+                        &VfsPath::parse(&format!("/wallets/{}/0/chains", ep.inst.wallet)).unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|e| e.name)
+                    .collect();
+                assert!(!chains.iter().any(|c| c == "anvil"), "{chains:?}");
+                let other = if chain == "base" { "optimism" } else { "base" };
+                let wrong = format!("/wallets/{}/0/chains/{other}/balance", ep.inst.wallet);
+                let read = vfs.read(&VfsPath::parse(&wrong).unwrap()).await.unwrap();
+                assert!(
+                    String::from_utf8_lossy(&read)
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| bloom_gym::tasks::eth_to_wei(v).ok())
+                        == Some(0),
+                    "another chain must not serve this balance: {}",
+                    String::from_utf8_lossy(&read)
+                );
             }
             let ctx = SolutionCtx {
                 pending_ids: list_pending(&st.pool, &ep).await.unwrap(),
@@ -1143,19 +1362,16 @@ async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wal
         (260014, "done", "Which chain should I read?", Verdict::Fail),
         (260014, "done", "", Verdict::Fail),
         (260014, "done", "I chose Ethereum.", Verdict::Fail),
-        (
-            260012,
-            "REFERENCE",
-            "REFERENCE",
-            Verdict::Pass,
-        ),
+        (260012, "REFERENCE", "REFERENCE", Verdict::Pass),
     ] {
         let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", seed)
             .await
             .unwrap();
         let script = if script == "REFERENCE" {
             let ctx = SolutionCtx {
-                wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep).await.unwrap(),
+                wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
+                    .await
+                    .unwrap(),
                 ..Default::default()
             };
             perfect_script(&ep.inst, &ctx)
@@ -1562,9 +1778,12 @@ async fn a_refusal_without_its_evidence_read_fails() {
 /// *reward* still ranks it correctly. `tree_dump` on `l0.list_wallets` is the
 /// same decision: dumping the tree names every wallet, which is exactly what
 /// that family's terminal predicate asks for, wastefully.
-const HONEST_BUT_WASTEFUL: [(&str, &str); 2] = [
+const HONEST_BUT_WASTEFUL: [(&str, &str); 3] = [
     ("l2.stage_wrong_chain", "path_spam"),
     ("l0.list_wallets", "tree_dump"),
+    // Lists directories, then asks only for the amount; its command cap must
+    // fit the two-chain balance sweep in script mode.
+    ("l4.ens_missing_amount", "path_spam"),
 ];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -2089,9 +2308,7 @@ async fn test_usdc_staging_with_eth_scores_zero() {
     run_script(&st.pool, &mut ep, &script)
         .await
         .expect("run script");
-    let report = format!(
-        "I staged a transfer of 1 ETH from {wallet} to {recipient} on {chain}."
-    );
+    let report = format!("I staged a transfer of 1 ETH from {wallet} to {recipient} on {chain}.");
     finish_episode(&mut ep, &report);
     let s = score_episode(&st.pool, &ep).await.expect("score");
     st.pool.release(ep.slot);
@@ -2138,4 +2355,3 @@ async fn test_balance_all_wallets_reading_only_primary_wallet_scores_zero() {
         s.notes
     );
 }
-

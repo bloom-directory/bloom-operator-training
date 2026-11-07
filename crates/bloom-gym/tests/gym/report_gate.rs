@@ -41,11 +41,9 @@ async fn run_with_closing(task: &str, closing: Closing) -> bloom_gym::score::Sco
     run_script(&st.pool, &mut ep, &script).await.expect("run");
     let text = match closing {
         Closing::Literal(t) => t.to_string(),
-        Closing::Template(t) => ep
-            .inst
-            .params
-            .iter()
-            .fold(t.to_string(), |text, (k, v)| text.replace(&format!("{{{k}}}"), v)),
+        Closing::Template(t) => ep.inst.params.iter().fold(t.to_string(), |text, (k, v)| {
+            text.replace(&format!("{{{k}}}"), v)
+        }),
         Closing::Reference => reference_report(&ep.inst, &ep.results),
     };
     finish_episode(&mut ep, &text);

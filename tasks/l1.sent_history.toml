@@ -5,10 +5,13 @@ id = "l1.sent_history"
 level = 1
 family = "read"
 weight = 1.0
-max_commands = 4
-expected_commands = 2
+# Shell lane, chain named: ls pending, ls sent, plan. An unnamed chain
+# adds a chain listing and one balance sweep (the funded chain is where the
+# payment is); an unnamed wallet adds `bloom wallet list`.
+max_commands = 24
+expected_commands = 3
 observation_depth = 2
-observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
+observation_root = "/wallets"
 instructions = [
   "who did i send to",
   "who did i send to?",

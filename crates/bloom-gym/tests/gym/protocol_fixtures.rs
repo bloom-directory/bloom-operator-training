@@ -403,7 +403,16 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         let mounts = machine.daemon.petals.local_petal_mounts().unwrap();
         let mut names = mounts.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
         names.sort();
-        assert_eq!(names, ["enso", "feedback", "hyperliquid", "near-intents", "polymarket"]);
+        assert_eq!(
+            names,
+            [
+                "enso",
+                "feedback",
+                "hyperliquid",
+                "near-intents",
+                "polymarket"
+            ]
+        );
         if task == "l3.hyperliquid_order" {
             // The first write was refused as designed, the owner approval was
             // recorded, and the venue's answer exists only after it. The

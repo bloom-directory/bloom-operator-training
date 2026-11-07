@@ -39,7 +39,7 @@ eval_instructions = [
   "For {chain} alone, give me a separate balance for each wallet you find.",
 ]
 [params]
-chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 fund = { kind = "choice", values = ["0", "0.00003", "0.0042", "0.125", "0.0061639", "0.31", "1.2", "2.75"] }
 [fixture]

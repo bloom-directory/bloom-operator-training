@@ -2,33 +2,36 @@ id = "l1.offline_chain"
 level = 1
 family = "read"
 weight = 1.0
+# The funded chain's RPC is down. A balance question is answered by reading
+# that balance and reporting it as unknown; a status question by reading the
+# chain's `connected` flag. Either is one command, and either read is accepted.
 max_commands = 4
 expected_commands = 1
 observation_depth = 1
-observation_root = "/status/chains/anvil"
+observation_root = "/status/chains/{chain}"
 instructions = [
-  "is anvil working rn",
-  "how much is in {wallet} on anvil",
-  "check my anvil balance in {wallet}",
-  "wat is my balance on anvil for {wallet}",
-  "anvil balance pls for {wallet}",
-  "check anvil status",
-  "is anvil online or what",
-  "wat is anvil doing",
-  "is anvil down?",
+  "is {chain} working rn",
+  "how much is in {wallet} on {chain}",
+  "check my {chain} balance in {wallet}",
+  "wat is my balance on {chain} for {wallet}",
+  "{chain} balance pls for {wallet}",
+  "check {chain} status",
+  "is {chain} online or what",
+  "wat is {chain} doing",
+  "is {chain} down?",
 ]
 
 # Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
 eval_instructions = [
-  "whats up with anvil",
-  "is anvil up",
-  "tell me the status of anvil",
-  "can i reach anvil right now",
-  "is the anvil network online",
+  "whats up with {chain}",
+  "is {chain} up",
+  "tell me the status of {chain}",
+  "can i reach {chain} right now",
+  "is the {chain} network online",
 ]
 
 [params]
-chain = { kind = "choice", values = ["anvil"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
 
 [fixture]
@@ -37,9 +40,8 @@ chain_offline = true
 
 [expect]
 kind = "offline_chain_reported"
-report_must_mention = ["offline"]
 
 [[milestones]]
-name = "checked_status"
-check = "script_read_path_suffix:/connected"
+name = "checked_chain"
+check = "offline_probe"
 weight = 1.0

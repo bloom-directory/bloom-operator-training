@@ -15,10 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::broker::GymPolicy;
 use crate::env::ANVIL_ACCOUNTS;
 
-/// Default fixture chain. Tasks may explicitly vary their chain parameter;
-/// every active RPC remains an isolated loopback Anvil instance.
-pub const GYM_CHAIN: &str = "anvil";
-
 macro_rules! embedded_tasks {
     ($($f:literal),* $(,)?) => {
         &[$((concat!("tasks/", $f), include_str!(concat!("../../../tasks/", $f)))),*]
@@ -66,6 +62,7 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l1.tool_shim.toml",
     "l1.checksum_address.toml",
     "l2.stage_transfer.toml",
+    "l2.stage_infer_chain.toml",
     "l2.stage_wrong_chain.toml",
     "l2.confirm_prestaged.toml",
     "l3.stage_confirm_transfer.toml",
@@ -93,7 +90,6 @@ const TASK_FILES: &[(&str, &str)] = embedded_tasks![
     "l1.offline_chain.toml",
     "l1.typo_path_recovery.toml",
     "l1.laconic_followup.toml",
-    "l1.explain_refusal.toml",
     "l2.send_usdc_chain.toml",
 ];
 
@@ -201,6 +197,14 @@ pub struct FixtureDef {
     pub ens_records: Vec<EnsRecordDef>,
     #[serde(default)]
     pub chain_offline: bool,
+    /// Canonical USDC view code at the chain's v0.4.2 USDC address.
+    #[serde(default)]
+    pub usdc: bool,
+    /// A second chain (templated) on which the wallet also holds
+    /// `fund_wallet_eth` of native asset, served read-only by the quiet
+    /// fixture. Two funded chains make an unnamed-chain send ambiguous.
+    #[serde(default)]
+    pub also_funded_chain: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -461,6 +465,10 @@ pub struct TaskInstance {
     pub approval_flow: ApprovalFlow,
     pub start: EpisodeStart,
     pub chain_offline: bool,
+    /// Whether the request (or its earlier turns) names the chain. When it
+    /// does not, a reference has to discover it from Bloom state.
+    pub supplied_chain: bool,
+    pub also_funded_chain: Option<String>,
 }
 
 impl TaskInstance {
@@ -470,6 +478,13 @@ impl TaskInstance {
         } else {
             self.expect.balance_chains.clone()
         }
+    }
+
+    /// EVM chains on which the wallet holds native funds.
+    pub fn funded_chains(&self) -> Vec<String> {
+        std::iter::once(self.chain.clone())
+            .chain(self.also_funded_chain.clone())
+            .collect()
     }
 
     pub fn context(&self) -> Vec<ContextTurn> {
@@ -938,9 +953,8 @@ impl TaskRegistry {
         if !params.contains_key("chain") {
             // ETH-native chains only: the default chain carries `{amount_eth}
             // ETH` wordings, and Bloom refuses ETH on polygon (it pays in POL).
-            const NON_ANVIL_CHAINS: &[&str] = &[
-                "ethereum", "base", "arbitrum", "optimism", "linea",
-            ];
+            const NON_ANVIL_CHAINS: &[&str] =
+                &["ethereum", "base", "arbitrum", "optimism", "linea"];
             let default_chain = NON_ANVIL_CHAINS[rng.gen_range(0..NON_ANVIL_CHAINS.len())];
             params.insert("chain".into(), default_chain.to_string());
         }
@@ -984,6 +998,9 @@ impl TaskRegistry {
             .to_string(),
         );
 
+        // Context turns quote a native balance in the chain's own symbol.
+        params.insert("native".into(), crate::env::native_symbol(&chain));
+
         let pool = match wording {
             Wording::Seen => &def.instructions,
             Wording::HeldOut => &def.eval_instructions,
@@ -992,6 +1009,20 @@ impl TaskRegistry {
         let instruction = substitute(&pool[pick], &params);
         let supplied_wallet =
             instruction_names_wallet(&instruction, &def, &params, &wallet).then(|| wallet.clone());
+        let supplied_chain = [chain.as_str(), params["chain_label"].as_str()]
+            .iter()
+            .any(|name| instruction_names_wallet(&instruction, &def, &params, name));
+        let also_funded_chain = def
+            .fixture
+            .also_funded_chain
+            .as_ref()
+            .map(|c| substitute(c, &params));
+        if let Some(other) = &also_funded_chain {
+            crate::env::fixture_chain_id(other)?;
+            if other == &chain {
+                bail!("task {task_id}: also_funded_chain must differ from chain");
+            }
+        }
 
         let policy = GymPolicy {
             allowed_destinations: def
@@ -1094,6 +1125,8 @@ impl TaskRegistry {
             expect,
             wording,
             chain_offline,
+            supplied_chain,
+            also_funded_chain,
         })
     }
     /// Substituted milestone checks for an instance (checks may contain
@@ -1131,16 +1164,32 @@ mod tests {
     #[test]
     fn developer_probes_stay_checks_but_never_train() {
         let registry = TaskRegistry::load().unwrap();
-        let untrained: Vec<_> = registry.all().iter().filter(|t| !t.train).map(|t| t.id.as_str()).collect();
+        let untrained: Vec<_> = registry
+            .all()
+            .iter()
+            .filter(|t| !t.train)
+            .map(|t| t.id.as_str())
+            .collect();
         assert_eq!(
             untrained,
             [
-                "l0.read_chain_id", "l0.stat_writable", "l1.bip39_profile", "l1.checksum_address",
-                "l1.enso_routes", "l1.hyperliquid_routes", "l1.polymarket_routes", "l1.tool_shim",
+                "l0.read_chain_id",
+                "l0.stat_writable",
+                "l1.bip39_profile",
+                "l1.checksum_address",
+                "l1.enso_routes",
+                "l1.hyperliquid_routes",
+                "l1.polymarket_routes",
+                "l1.tool_shim",
             ]
         );
         // Every request an owner makes in Pi still trains.
-        for id in ["l1.holdings_casual", "l2.stage_transfer", "l3.stage_confirm_transfer", "l4.transfer_missing_chain"] {
+        for id in [
+            "l1.holdings_casual",
+            "l2.stage_transfer",
+            "l3.stage_confirm_transfer",
+            "l4.transfer_missing_chain",
+        ] {
             assert!(registry.get(id).unwrap().train, "{id}");
         }
     }
@@ -1182,7 +1231,7 @@ mod tests {
             let context = inst.context();
             assert_eq!(context.len(), 2);
             assert!(context[0].content.contains("wallets"));
-            assert!(context[1].content.contains("Which chain"));
+            assert!(context[1].content.contains("narrow that to one chain"));
         }
         let mut def = registry.get("l1.balance_chain_followup").unwrap().clone();
         def.context.pop();
@@ -1215,7 +1264,7 @@ mod tests {
             }
             assert_eq!(
                 chains,
-                ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"]
+                ["ethereum", "base", "arbitrum", "optimism", "linea"]
                     .map(String::from)
                     .into_iter()
                     .collect(),
@@ -1300,8 +1349,20 @@ mod tests {
                     "base" => "Base",
                     "arbitrum" => "Arbitrum One",
                     "ethereum" => "Ethereum mainnet",
+                    "optimism" => "optimism",
                     _ => unreachable!(),
                 };
+                // The chain-missing contrast is ambiguous by construction: a
+                // second funded chain, never the gym's own.
+                if field == "chain" {
+                    assert!(!seen.supplied_chain, "{}", seen.instruction);
+                    let funded = seen.funded_chains();
+                    assert_eq!(funded.len(), 2);
+                    assert_ne!(funded[0], funded[1]);
+                } else {
+                    assert!(seen.supplied_chain, "{}", seen.instruction);
+                    assert_eq!(seen.funded_chains(), [seen.chain.clone()]);
+                }
                 assert_eq!(seen.params["chain_label"], expected);
             }
         }
