@@ -10,10 +10,9 @@
 # and savings are throwaway; ceremonies are completed by Broker's debug driver.
 # Never use the custody ceremony port 18734.
 #
-# Required: BLOOM_REPO (Bloom checkout at the gym's release, built with
-# `cargo build -p bloom --features triad-dev-harness`), BROKER_BIN (built with
-# `--features triad-dev-harness`), SIGNER_BIN, DRIVER_BIN
-# (bloom-broker-debug-driver).
+# Required: BLOOM_REPO (Bloom checkout at the gym's release), BROKER_BIN,
+# SIGNER_BIN and DRIVER_BIN (bloom-broker-debug-driver). Build Machine, Broker
+# and Signer with `--features triad-dev-harness`. Needs a systemd user session.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PORT=${PORT:-28749}
