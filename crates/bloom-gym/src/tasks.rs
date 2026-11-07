@@ -1361,7 +1361,7 @@ mod tests {
                     assert_ne!(funded[0], funded[1]);
                 } else {
                     assert!(seen.supplied_chain, "{}", seen.instruction);
-                    assert_eq!(seen.funded_chains(), [seen.chain.clone()]);
+                    assert_eq!(seen.funded_chains(), std::slice::from_ref(&seen.chain));
                 }
                 assert_eq!(seen.params["chain_label"], expected);
             }

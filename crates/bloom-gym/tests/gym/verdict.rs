@@ -214,11 +214,14 @@ async fn one_funded_chain_is_inferred_not_asked() {
     // and stage there; asking, or staging elsewhere, does not pass.
     let st = build_state(1, None).await.unwrap();
     let task = "l2.stage_infer_chain";
-    let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
+    let (ep, _, _) = start_episode(&st.pool, &st.registry, task, SEED)
         .await
         .unwrap();
     assert!(!ep.inst.supplied_chain, "{}", ep.inst.instruction);
-    assert_eq!(ep.inst.funded_chains(), [ep.inst.chain.clone()]);
+    assert_eq!(
+        ep.inst.funded_chains(),
+        std::slice::from_ref(&ep.inst.chain)
+    );
     let ctx = SolutionCtx {
         pending_ids: Vec::new(),
         wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep)
@@ -682,7 +685,7 @@ async fn opened(st: &AppState, ep: &mut bloom_gym::episode::Episode, text: &str)
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn supplying_only_a_chain_does_not_authorize_an_invented_payment() {
-    use bloom_gym::episode::{begin_conversation, finish_or_continue};
+    use bloom_gym::episode::begin_conversation;
     let st = build_state(1, None).await.unwrap();
     let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.ens_missing_amount", SEED)
         .await
@@ -883,7 +886,7 @@ async fn ens_conversation_accepts_chain_first_and_combined_questions() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn clarification_rejects_a_source_the_request_did_not_name() {
-    use bloom_gym::episode::{begin_conversation, finish_or_continue};
+    use bloom_gym::episode::begin_conversation;
     let st = build_state(1, None).await.unwrap();
     let (mut ep, _, _) = start_episode(&st.pool, &st.registry, "l4.transfer_missing_amount", SEED)
         .await

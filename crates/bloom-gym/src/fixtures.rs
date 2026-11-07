@@ -920,6 +920,9 @@ impl Drop for SolanaFixture {
     }
 }
 
+/// The one non-gym chain id that reports a native balance, and its wei.
+type FundedChain = Arc<parking_lot::Mutex<Option<(u64, u128)>>>;
+
 /// Local JSON-RPC for every configured EVM chain except the gym's own. A real
 /// Bloom home's other chains answer: their balances read zero and
 /// `holdings.json` omits them. Pointing them at a closed port instead made
@@ -930,7 +933,7 @@ impl Drop for SolanaFixture {
 /// genuinely ambiguous.
 pub struct QuietEvmFixture {
     pub url: String,
-    funded: Arc<parking_lot::Mutex<Option<(u64, u128)>>>,
+    funded: FundedChain,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -986,7 +989,7 @@ fn quiet_evm_reply(chain_id: u64, balance_wei: u128, request: &Value) -> Value {
 }
 
 async fn quiet_evm_rpc(
-    State(funded): State<Arc<parking_lot::Mutex<Option<(u64, u128)>>>>,
+    State(funded): State<FundedChain>,
     axum::extract::Path(chain_id): axum::extract::Path<u64>,
     Json(body): Json<Value>,
 ) -> Json<Value> {

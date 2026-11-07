@@ -825,7 +825,13 @@ pub fn begin_conversation(ep: &mut Episode) {
     ep.inst.expect.clarification_fields = ep.inst.def.opening_asks.clone();
     // The follow-up may name the chain; the opening asks for it, so it is
     // not supplied yet. Restored when the conversation continues.
-    if ep.inst.def.opening_asks.iter().any(|field| field == "chain") {
+    if ep
+        .inst
+        .def
+        .opening_asks
+        .iter()
+        .any(|field| field == "chain")
+    {
         ep.inst.supplied_chain = false;
     }
 }
@@ -849,7 +855,12 @@ pub async fn finish_or_continue(
     ep.inst.instruction = instruction.clone();
     ep.inst.expect = expect;
     ep.inst.supplied_chain = ep.inst.supplied_chain
-        || ep.inst.def.opening_asks.iter().any(|field| field == "chain");
+        || ep
+            .inst
+            .def
+            .opening_asks
+            .iter()
+            .any(|field| field == "chain");
     ep.final_response = None;
     ep.results.pop(); // only the terminator just recorded by finish_episode
     Ok(Some(instruction))
