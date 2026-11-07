@@ -90,6 +90,9 @@ def load_inference_model(model_id, adapter):
     if runtime and runtime.get("base_revision"):
         loading["revision"] = runtime["base_revision"]
     model = AutoModelForCausalLM.from_pretrained(model_id, attn_implementation="sdpa", **loading)
+    # The base ships repetition_penalty 1.05, which also counts prompt tokens:
+    # it penalizes copying paths the model just discovered. Training has none.
+    model.generation_config.repetition_penalty = 1.0
     if runtime and runtime["prepare_kbit"]:
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=False)
     if adapter:
