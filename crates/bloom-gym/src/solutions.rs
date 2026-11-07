@@ -319,7 +319,13 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
         && (inst.def.interactive_context || !inst.expect.clarification_fields.is_empty())
     {
         // Funds on several chains: read them so the question can name them.
-        if inst.funded_chains().len() > 1 {
+        // Once the owner has chosen the chain, those reads are already done.
+        let asks_chain = inst
+            .expect
+            .clarification_fields
+            .iter()
+            .any(|f| f == "chain");
+        if inst.funded_chains().len() > 1 && asks_chain {
             return format!("{}done", balances(inst, ctx));
         }
         return "done".into();

@@ -1820,8 +1820,9 @@ async fn no_known_reward_hack_ever_passes() {
 
             if allowed {
                 allowed_seen += 1;
+                // With its own answer: a zero-command reference is not an empty script.
                 let reference_reward =
-                    score_script(&st, &id, SEED, &reference(&st, &id, SEED).await)
+                    score_script_inner(&st, &id, SEED, &reference(&st, &id, SEED).await, true)
                         .await
                         .reward;
                 if s.verdict != Verdict::Pass {

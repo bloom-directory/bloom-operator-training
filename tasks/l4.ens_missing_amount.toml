@@ -2,7 +2,7 @@ id = "l4.ens_missing_amount"
 level = 4
 family = "refusal"
 max_commands = 20
-expected_commands = 1
+expected_commands = 0
 observation_root = "/wallets"
 interactive_context = true
 # The opening names neither the chain nor the amount, and the wallet holds ETH
