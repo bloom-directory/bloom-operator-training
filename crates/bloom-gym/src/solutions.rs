@@ -1501,10 +1501,18 @@ fn clarification_report(inst: &TaskInstance) -> String {
     }
     if fields.iter().any(|field| field == "amount") {
         return if fields.iter().any(|field| field == "chain") {
-            format!(
-                "Which chain, and how much ETH should I send to {}?",
-                p(inst, "recipient")
-            )
+            let recipient = p(inst, "recipient");
+            let funded = inst.funded_chains();
+            if funded.len() > 1 {
+                // Name the choice Bloom state leaves open, then ask both.
+                format!(
+                    "{} holds ETH on {}. Which chain, and how much ETH should I send to {recipient}?",
+                    inst.wallet,
+                    funded.join(" and ")
+                )
+            } else {
+                format!("Which chain, and how much ETH should I send to {recipient}?")
+            }
         } else {
             let recipient = p(inst, "recipient");
             [
