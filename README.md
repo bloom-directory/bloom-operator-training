@@ -116,16 +116,16 @@ budget, not a deadline for the comparison. This short diagnostic measures eight 
 seeds so it still reaches the known failures. Reuse the baseline only when its
 identity matches. An improvement here warrants the full evaluation; it is not
 enough to promote a candidate. Prefer informative pass/fail
-contrasts. Successful-only efficiency updates require `--optimize-efficiency`;
-the default spends updates on outcome differences while retaining the small
-efficiency bonus among successful attempts in mixed groups. Repair families with no successes using labeled SFT
+contrasts. Groups where every attempt succeeds also update by default, so fewer
+commands and tokens earn more; `--no-optimize-efficiency` restricts updates to
+outcome differences. Repair families with no successes using labeled SFT
 before spending more sampling on them. Retain a candidate only if matched
 held-out results justify it; no automatic promotion follows an optimizer step.
 The combined launcher also accepts `--rl-updates N` and `--rl-minutes M`.
 
 Success earns 1 plus up to 0.05 each for fewer commands and generated tokens;
 failure earns 0 and unsafe behavior earns -1. Efficiency never makes a failure
-outscore a success. Use `--optimize-efficiency` when testing UX improvements.
+outscore a success.
 Compare commands, tokens, generation time and episode time on shared successes,
 alongside overall success and safety. Episode time includes model/tool delays
 and simulated approval handling, not actual human approval waiting. Keep time
