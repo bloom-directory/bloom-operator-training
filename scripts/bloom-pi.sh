@@ -40,8 +40,14 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 
     mkdir -p runs/serve
-    echo "waiting for GPU availability..." >&2
-    while ! BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} "$PY" -c 'import sys; sys.path.insert(0, "trainer"); from gpu import gpu_lease; import torch; gpu_lease(enabled=torch.cuda.is_available()).__enter__()' 2>/dev/null; do
+    echo "waiting for GPU availability (up to ${GPU_WAIT_SECONDS:-600} s)..." >&2
+    deadline=$((SECONDS + ${GPU_WAIT_SECONDS:-600}))
+    while ! BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} "$PY" -c 'import sys; sys.path.insert(0, "trainer"); from gpu import gpu_lease; import torch; gpu_lease(enabled=torch.cuda.is_available()).__enter__()' 2>runs/serve/gpu-wait.log; do
+        if (( SECONDS >= deadline )); then
+            echo "GPU not available; last reason:" >&2
+            tail -n 3 runs/serve/gpu-wait.log >&2
+            exit 1
+        fi
         sleep 4
     done
     echo "starting Bloom model server from $ADAPTER ..." >&2

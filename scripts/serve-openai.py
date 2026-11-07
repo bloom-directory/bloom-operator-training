@@ -18,9 +18,9 @@ would be measuring a different model than the one that was trained
 (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 1).
 
 **`trainer/blackbox.py` against this server is a harness smoke test, not
-OpenCode-compatibility evidence.** The real compatibility gate is
-`scripts/gate-opencode.sh`, which drives pinned OpenCode itself against a
-mounted episode (`opencode run --format json --dir <mount>`).
+OpenCode-compatibility evidence.** Real-client evidence comes from
+`scripts/run-operator-baseline.py`, which drives pinned OpenCode and Pi, and
+from launching the adapter with `scripts/bloom-pi.sh`.
 
 With `--watch-weights`, the server hot-reloads its weights: a background thread fingerprints the model
 (and adapter) directories, and when the files settle on a new state — e.g.

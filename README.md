@@ -160,13 +160,14 @@ Before accepting an improvement, evaluate all families at the saved deployment
 precision, then use the existing test-only `--fixture-profile shifted` gym to
 check unfamiliar wallets, account numbers, recipients and balances. Reserve
 these fixtures for evaluation. This measures fixture generalization, not unseen
-task families. Normal OpenCode use against the real triad remains the practical
-completion test.
+task families. Normal Pi use against the real triad remains the completion test.
 
-The release training contract is pinned to Bloom PR #375 (`0c867e8f`), Broker
-`5a09d5ed`, Signer `c157444a`, and the v0.4.1 Petal releases. Collect and replay
-fresh data against this release; do not present 0.4.0 corpus certificates or
-scores as 0.4.1 evidence.
+The training contract is pinned to released Bloom v0.4.2 (`0cd3bcf8`), Broker
+`76bb7e09`, Signer `3f880d7b` and the Petals in `fixtures/petals.toml`. Collect
+and replay fresh data against this release; earlier corpora and scores are not
+v0.4.2 evidence. `scripts/dev-triad.sh up` starts the disposable v0.4.2 Triad
+that `scripts/run-operator-baseline.py` evaluates against; it needs a systemd
+user session.
 
 ## Shared GPU
 
@@ -176,26 +177,27 @@ existing jobs must continue coordinating after the repository rename. On another
 host, set `GRPO_GPU_LOCK` to one shared writable path before launching any job.
 
 These entry points refuse to start when device memory usage is already at least
-1024 MiB, including graphics applications and multiple small processes. They
+1024 MiB (serving from `bloom-pi.sh` allows 4000 MiB), including graphics
+applications and multiple small processes. They
 leave other processes untouched. The check is conservative admission control,
 not a GPU reservation against unrelated programs starting later. On the shared
 8 GiB RTX 3070, schedule training and local serving sequentially. Low-level and
 legacy training scripts do not all acquire this lock; use the operator launcher
 for continuation runs. Do not stop another user's GPU workload to make room.
 
-## Use the adapter in OpenCode
+## Use the adapter in Pi
 
 ```bash
-ADAPTER=/absolute/path/to/selected/adapter scripts/bloom-opencode.sh
+ADAPTER=/absolute/path/to/selected/adapter scripts/bloom-pi.sh
 ```
 
-Use the pinned OpenCode 1.18.16 client. The launcher starts the model server if
-needed and defaults to supervised Bloom commands against the **real triad**.
-OpenCode asks before execution; Bloom independently requires the human signature
-before funds move. An unspecified chain must prompt a question.
+The launcher starts the model server if needed and opens Pi against the
+**real triad**. The model proposes ordinary Bloom commands; Bloom requires the
+human signature before funds move. `scripts/bloom-opencode.sh` does the same
+for the pinned OpenCode 1.18.16 client.
 
-A training run is not complete until this launcher opens normal OpenCode on the
-selected adapter, its model server is healthy, and real Bloom commands work.
+A training run is not complete until `bloom-pi.sh` opens Pi on the selected
+adapter, its model server is healthy, and real Bloom commands work.
 Gym scores alone are insufficient. Confirm the endpoint's adapter identity if
 reusing a running server. `scripts/release-adapter` records the existing local
 selection; a fresh clone does not contain its ignored model weights.
@@ -204,6 +206,7 @@ selection; a fresh clone does not contain its ignored model weights.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s trainer
+(cd scripts && ../.venv/bin/python -m unittest discover -p 'test_*.py')
 cargo test --release -p bloom-gym
 cargo clippy --all-targets --all-features -- -D warnings
 ```
@@ -219,7 +222,8 @@ be copied into training.
 | `trainer/collect.py`, `trajectory.py`, `sft.py` | Labeled data and supervised training |
 | `trainer/rl.py`, `rollout.py` | Agent RL and sampled-policy evidence |
 | `scripts/run-operator-training.py` | SFT continuation and optional RL |
-| `scripts/serve-openai.py`, `bloom-opencode.sh` | Model serving and real operator use |
+| `scripts/run-operator-baseline.py`, `dev-triad.sh` | Frozen gym, casual-read and transaction evaluation |
+| `scripts/serve-openai.py`, `bloom-pi.sh`, `bloom-opencode.sh` | Model serving and real operator use |
 | `docs/run-records/` | Experiment evidence and limitations |
 
 `PLAN.md`, early numbered specifications, `trainer/train.py` and

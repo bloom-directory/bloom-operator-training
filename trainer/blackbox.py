@@ -7,9 +7,8 @@ ordinary OpenAI-tool-style loop — choosing several `bash` calls itself,
 reading each result before continuing — against mounted gym episodes, with the
 gym certifying the final state. It is NOT evidence of OpenCode compatibility
 and no release claim may rest on it: the harness here is a Python loop, not
-OpenCode. The OpenCode compatibility gate is `scripts/gate-opencode.sh`,
-which runs pinned OpenCode itself (`opencode run --format json --dir <mount>`)
-and lets OpenCode execute every tool call.
+OpenCode. Real-client evidence comes from `scripts/run-operator-baseline.py`
+(pinned OpenCode and Pi execute every tool call) and `scripts/bloom-pi.sh`.
 
 What still makes it useful:
 
