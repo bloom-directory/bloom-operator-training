@@ -94,13 +94,33 @@ pub fn bloom_status_text(
 }
 
 pub fn write_bloom_shim(scratch: &Path, mount: &Path) -> std::io::Result<()> {
-    use std::io::Write as _;
     let bin = scratch.join("bin");
     std::fs::create_dir_all(&bin)?;
-    let path = bin.join("bloom");
-    let mut f = std::fs::File::create(&path)?;
-    f.write_all(shim_script(mount).as_bytes())?;
-    set_executable(&path)
+    write_executable(&bin.join("bloom"), shim_script(mount).as_bytes())
+}
+
+pub(crate) fn write_executable(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    file.write_all(contents)?;
+    set_executable(file.path())?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn replacing_an_executable_preserves_existing_readers() {
+    use std::io::Read as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bloom");
+    write_executable(&path, b"old").unwrap();
+    let mut old = std::fs::File::open(&path).unwrap();
+    write_executable(&path, b"new").unwrap();
+    let mut contents = String::new();
+    old.read_to_string(&mut contents).unwrap();
+    assert_eq!(contents, "old");
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
 }
 
 /// The shim's text for one worker's mount.
