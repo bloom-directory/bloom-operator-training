@@ -32,6 +32,23 @@ def assessment(summary):
     return "validation_passed", "launch this adapter with scripts/bloom-pi.sh against the real triad"
 
 
+def base_reference(adapter, out):
+    """Copy an adapter with every LoRA B zeroed: the base model in the adapter's saved runtime.
+
+    A run without a parent compares its candidate with this copy, so both sides
+    use the same NF4 loading, tokenizer and serving profile.
+    """
+    import shutil
+    from safetensors.torch import load_file, save_file
+    shutil.copytree(adapter, out)
+    weights = Path(out) / "adapter_model.safetensors"
+    tensors = load_file(weights)
+    if not all(".lora_A." in name or ".lora_B." in name for name in tensors):
+        raise ValueError("Only pure LoRA adapters have an exact base reference")
+    save_file({name: t.zero_() if ".lora_B." in name else t for name, t in tensors.items()}, weights)
+    return str(out)
+
+
 def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
     """RL or a comparison, measured on the launcher's reserved seeds.
 
@@ -52,7 +69,7 @@ def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prom
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--adapter", required=True)
+    p.add_argument("--adapter", help="parent adapter to continue; omit to train a fresh LoRA on the base model")
     p.add_argument("--corpus", required=True, help="freshly collected corpus for the gym's pinned Bloom")
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
@@ -83,6 +100,8 @@ def main():
             or (args.rl_minutes is not None and
                 (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
         p.error("time budgets must be positive and finite; RL updates must be nonnegative")
+    if args.evaluate_only and not args.adapter:
+        p.error("--evaluate-only needs --adapter")
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
                       GYM_BLOOM_BIN=str(Path(args.bloom_bin).resolve()))
@@ -162,7 +181,7 @@ def main():
                     corpus.assert_matches(contract["verifier_revision"], contract["tool_schema_hash"], contract["environment_contract_hash"])
                     (out / "provenance.json").write_text(json.dumps({
                         "corpus_hash": corpus.content_hash(), "coverage": corpus.coverage(), "contract": contract,
-                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest(),
+                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest() if args.adapter else None,
                         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                     }, indent=2) + "\n")
                     common = ["trainer/sft.py", "--model", model, "--corpus", args.corpus,
@@ -176,11 +195,14 @@ def main():
                         common.extend(["--per-family", str(args.per_family)])
                     if args.one_pass_per_trajectory:
                         common.append("--one-pass-per-trajectory")
+                    parent = ["--resume-adapter", args.adapter] if args.adapter else []
                     if not args.resume_training:
-                        stage("memory", [*common, "--resume-adapter", args.adapter, "--out", str(out / "memory"), "--memory-check-only"])
-                    resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]
+                        stage("memory", [*common, *parent, "--out", str(out / "memory"), "--memory-check-only"])
+                    resume = ["--resume-training", args.resume_training] if args.resume_training else parent
                     stage("training", [*common, *resume, "--out", str(out / "training"), "--verify-reload"])
                     adapter = str(out / "training/adapter")
+                    reference = out / "base-reference"
+                    compared = args.adapter or (str(reference) if reference.exists() else base_reference(adapter, reference))
                 if args.evaluate_only:
                     stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
                         "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
@@ -192,7 +214,7 @@ def main():
                     remaining = (args.rl_minutes if args.rl_minutes is not None else
                                  max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15))
                     rl = reinforcement_command(
-                        adapter if args.rl_updates else args.adapter,
+                        adapter if args.rl_updates else compared,
                         out / "reinforcement", remaining, args.rl_updates,
                         args.validation_seeds, args.prompt_plan, args.development_tasks)
                     if not args.rl_updates:
