@@ -16,7 +16,8 @@ def operator_identity():
              "trainer/policies.py", "trainer/prompting.py", "trainer/agent_loop.py", "trainer/tool_calls.py",
              "trainer/opencode_gate.py", "trainer/quantization.py", "trainer/release_evidence.py",
              "trainer/report.py", "trainer/evaluate.py", "trainer/gym.py",
-             "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/install-agent.py",
+             "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/bloom-pi.sh",
+             "scripts/check-served-adapter.py", "scripts/install-agent.py",
              "scripts/check-model-release.py", "scripts/check-opencode-permissions.py",
              "scripts/check-operator-generalization.py", "trainer/generalization_evidence.py",
              "Cargo.lock", "fixtures/petals.toml"]
@@ -59,9 +60,9 @@ def adapter_identity(adapter):
     return identity
 
 
-def check_server_identity(advertised, identity, operator, operator_mode):
-    """Require the requested inspection/supervised mode on fixed served bytes."""
-    if operator_mode not in {"inspection", "supervised"} or len(advertised) != 1:
+def check_server_identity(advertised, identity, operator):
+    """Require fixed served bytes that propose ordinary Bloom commands."""
+    if len(advertised) != 1:
         return False
     model = advertised[0]
     return (model.get("adapter_identity") == identity
@@ -70,7 +71,7 @@ def check_server_identity(advertised, identity, operator, operator_mode):
             and model.get("decoder") == "greedy"
             and model.get("mode") == "tools"
             and model.get("watch_weights") is False
-            and model.get("allow_bloom_writes") is (operator_mode == "supervised"))
+            and model.get("allow_bloom_writes") is True)
 
 
 def check_model_evidence(outputs, identity, families, *, operator=None, fixture_profile="standard"):

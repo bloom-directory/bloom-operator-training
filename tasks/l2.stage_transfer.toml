@@ -43,16 +43,16 @@ eval_instructions = [
 ]
 
 [params]
-chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
-amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
+amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01", "0.025"] }
 
 [policy]
 allowed_destinations = ["{recipient}"]
 
 [fixture]
-fund_wallet_eth = "10"
+fund_wallet_eth = "0.0731"
 
 [expect]
 kind = "staged_only"

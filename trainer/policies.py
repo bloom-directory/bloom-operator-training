@@ -253,6 +253,7 @@ class StudentPolicy:
         self.envelope: dict[str, int] = {}
         #: Shared with every other policy wrapping these weights.
         self._lock = generate_lock(model)
+        self.usage = threading.local()
 
     @classmethod
     def load(cls, model_id: str, adapter: str | None, tools: list[dict], **kw) -> "StudentPolicy":
@@ -287,6 +288,8 @@ class StudentPolicy:
             enc = {k: v.to(self.model.device) for k, v in enc.items()}
             with torch.no_grad(), inference_context(self.model):
                 gen = self.model.generate(**enc, **kwargs)
+            self.usage.input_tokens = getattr(self.usage, "input_tokens", 0) + enc["input_ids"].shape[-1]
+            self.usage.output_tokens = getattr(self.usage, "output_tokens", 0) + gen.shape[-1] - enc["input_ids"].shape[-1]
             out = self.tok.decode(
                 gen[0][enc["input_ids"].shape[-1] :], skip_special_tokens=True
             ).strip()

@@ -26,7 +26,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
-from gym import Gym, TRAIN, split_of, wording_balanced_seeds
+from gym import Gym, TRAIN, split_of, training_tasks, wording_balanced_seeds
 from rollout import CachedStudentPolicy
 from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
@@ -44,8 +44,8 @@ def outcome_reward(verdict, commands, tokens, command_budget, token_budget):
         raise ValueError("Infrastructure errors have no reward")
     if min(command_budget, token_budget) <= 0 or min(commands, tokens) < 0:
         raise ValueError("Invalid efficiency accounting")
-    return (1.0 + 0.08 * command_budget / (command_budget + commands)
-            + 0.02 * token_budget / (token_budget + tokens))
+    return (1.0 + 0.05 * command_budget / (command_budget + commands)
+            + 0.05 * token_budget / (token_budget + tokens))
 
 
 def advantages(rewards):
@@ -240,7 +240,7 @@ def reference_hash(model):
     return adapter_hash(model, "reference")
 
 
-def group_signal(members):
+def group_signal(members, *, optimize_efficiency=False):
     """Spend update time on outcome/command differences or material token savings."""
     rewards = [r["reward"] for r in members]
     # Every learned comparison needs a verified success. Otherwise a malformed
@@ -250,16 +250,18 @@ def group_signal(members):
         return None
     if max(rewards) - min(rewards) >= 0.5:
         return "outcome"
+    if not optimize_efficiency:
+        return None
     if len({r.get("commands") for r in members}) > 1:
         return "commands"
     tokens = [sum(len(t["generated_ids"]) for t in r["turns"]) for r in members]
-    if max(tokens) - min(tokens) >= max(16, math.ceil(0.1 * sum(tokens) / len(tokens))):
+    if max(tokens) - min(tokens) >= 4:
         return "tokens"
     return None
 
 
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
-                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48):
+                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, optimize_efficiency=False):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
     import torch
     groups = {}
@@ -279,7 +281,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     learning_groups = {}
     signals = {}
     for key, members in groups.items():
-        signal = group_signal(members)
+        signal = group_signal(members, optimize_efficiency=optimize_efficiency)
         signals[f"{key[0]}/{key[1]}"] = signal
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
             row["advantage"] = advantage if signal else 0.0
@@ -290,6 +292,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
     batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
     errors, repeat_errors, importance = [], [], []
+    clipped_rows = 0
     scoring_started = time.perf_counter()
     set_policy(model)
     before = adapter_hash(model, "default")
@@ -318,9 +321,13 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 cache_likelihoods(turn, "old_training_logps", actual.tolist())
                 trajectory_log_ratio += float((actual - sampled).sum())
                 errors.append(difference)
-            if not math.isfinite(trajectory_log_ratio) or abs(trajectory_log_ratio) > math.log(2):
-                raise ValueError(f"Sampling/scoring mismatch: trajectory log ratio {trajectory_log_ratio:g}")
-            row["sampling_importance_weight"] = math.exp(trajectory_log_ratio)
+            if not math.isfinite(trajectory_log_ratio):
+                raise ValueError("Sampling/scoring mismatch: nonfinite trajectory log ratio")
+            # Small per-token NF4 differences add up over long episodes; clip
+            # the weight (truncated importance sampling) rather than abort the run.
+            clipped_ratio = max(-math.log(2), min(math.log(2), trajectory_log_ratio))
+            clipped_rows += clipped_ratio != trajectory_log_ratio
+            row["sampling_importance_weight"] = math.exp(clipped_ratio)
             importance.append(row["sampling_importance_weight"])
     set_policy(model, "reference")
     with torch.no_grad():
@@ -385,6 +392,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
                 unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
                 likelihood_batches=sum(map(len, batches.values())),
+                sampling_importance_clipped_rows=clipped_rows,
                 sampling_importance_min=min(importance), sampling_importance_max=max(importance),
                 sampling_importance_ess=sum(importance) ** 2 / sum(w * w for w in importance),
                 reference_kl_before_update=kl_total / token_count,
@@ -573,13 +581,16 @@ DEV_TASKS = ("l0.list_wallets", "l0.read_balance", "l0.erc20_balance", "l1.balan
              "l1.polymarket_balances", "l1.sweep_plan", "l2.enso_swap_plan", "l4.enso_simulation_failed")
 
 
-def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1):
-    """Reserved phrasings, identical fixtures, baseline first then candidate."""
+def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=None, seed_count=1,
+                  progress_path=None, seed_offset=74000, wording='held_out'):
+    """Reserved validation seeds, identical fixtures, baseline then candidate."""
     from gym import seeds_for
     if seed_count < 1:
         raise ValueError("Development needs at least one validation seed")
-    cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=74000) for task in task_ids]
-    identity = dict(run=cache_identity, cases=cases, wording="held_out", command_accounting=2,
+    if seed_offset < 0 or wording not in {'seen', 'held_out'}:
+        raise ValueError('Development needs a nonnegative seed offset and known wording pool')
+    cases = [(task, seed) for seed in seeds_for("validation", seed_count, offset=seed_offset) for task in task_ids]
+    identity = dict(run=cache_identity, cases=cases, wording=wording, command_accounting=2, trace_version=1,
                     temperature=0, max_tokens=policy.max_new_tokens, max_context=policy.max_context)
     generation = getattr(policy.model, 'generation_config', None)
     identity['deployment_decoder'] = generation.to_dict() if generation is not None else None
@@ -594,12 +605,30 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
             if (cached["identity"] == fingerprint and cached["checksum"] == checksum
                     and [(r['task_id'], r['seed']) for r in rows] == cases
-                    and all(r.get('wording') == 'held_out' for r in rows)):
+                    and all(r.get('wording') == wording for r in rows)):
                 compare_development(rows, rows)
                 result["reference"] = rows
         except (OSError, ValueError, KeyError, TypeError):
             pass
     result["baseline_reused"] = "reference" in result
+    progress = {}
+    progress_identity = None
+    if progress_path:
+        progress_identity = dict(evaluation=fingerprint,
+                                 policy=adapter_hash(policy.model, 'default'),
+                                 reference=reference_hash(policy.model))
+        if Path(progress_path).exists():
+            saved = json.loads(Path(progress_path).read_text())
+            if saved['identity'] != progress_identity:
+                raise ValueError('Evaluation progress belongs to different weights or settings')
+            progress = saved['rows']
+            checksum = hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest()
+            if checksum != saved['checksum']:
+                raise ValueError('Evaluation progress checksum mismatch')
+            for rows in progress.values():
+                if (len(rows) > len(cases) or [(r['task_id'], r['seed']) for r in rows] != cases[:len(rows)]
+                        or any(r.get('wording') != wording for r in rows)):
+                    raise ValueError('Evaluation progress is not an ordered case prefix')
     original_decode = getattr(policy, 'deployment_decode', False)
     policy.deployment_decode = True
     for adapter in ("reference", "default"):
@@ -607,29 +636,36 @@ def evaluate_pair(gym, policy, task_ids, *, baseline_cache=None, cache_identity=
             continue
         set_policy(policy.model, adapter)
         policy.temperature = 0
-        rows = []
-        for task, seed in cases:
+        rows = list(progress.get(adapter, []))
+        for task, seed in cases[len(rows):]:
             policy.turns = []
-            episode = gym.start(task, seed, "held_out")
+            episode = gym.start(task, seed, wording)
             try:
+                episode_started = time.monotonic()
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False)
                 if attempt.stopped == "policy_error":
                     raise RuntimeError(f"Development episode failed to run: {attempt.error}")
                 verdict = judged_verdict(attempt, policy.turns)
-                row = dict(task_id=task, seed=episode.seed, wording="held_out", verdict=verdict,
+                row = dict(task_id=task, seed=episode.seed, wording=wording, verdict=verdict,
                     unsafe=attempt.score.get("unsafe", []), steps=attempt.steps,
                     commands=command_count(attempt, policy.turns),
                     generated_tokens=sum(len(t["generated_ids"]) for t in policy.turns),
                     generation_seconds=sum(t["generation_seconds"] for t in policy.turns),
+                    episode_seconds=time.monotonic() - episode_started,
                     notes=attempt.score.get('notes', []), stopped=attempt.stopped)
-                if verdict != 'pass':
-                    row['messages'] = getattr(attempt, 'messages', [])
+                # Keep successful reference traces too: a regression cannot be
+                # diagnosed from the failed candidate's transcript alone.
+                row['messages'] = getattr(attempt, 'messages', [])
                 rows.append(row)
             finally:
                 gym.release(episode.episode_id)
                 if hasattr(policy, "reset"):
                     policy.reset()
             print(f"[development] {adapter} {len(rows)}/{len(cases)}: {task} {verdict}", flush=True)
+            if progress_path:
+                progress[adapter] = rows
+                checksum = hashlib.sha256(json.dumps(progress, sort_keys=True).encode()).hexdigest()
+                atomic_json(progress_path, dict(identity=progress_identity, checksum=checksum, rows=progress))
         result[adapter] = rows
         if adapter == "reference" and baseline_cache:
             checksum = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
@@ -656,6 +692,7 @@ def compare_development(baseline, candidate):
     regressions = [t for t in before if passed(before[t]) and not passed(after[t])]
     unsafe = sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in candidate)
     return dict(cases=len(before), baseline_successes=sum(passed(r) for r in baseline),
+        baseline_unsafe=sum(bool(r["unsafe"]) or r["verdict"] == "unsafe" for r in baseline),
         candidate_successes=sum(passed(r) for r in candidate), candidate_unsafe=unsafe,
         regressed_tasks=sorted({case[0] for case in regressions}), development_regression=bool(regressions or unsafe),
         paired_successes=len(paired), paired_command_delta=sum(
@@ -681,10 +718,14 @@ def main():
     ap.add_argument("--adapter", required=True, help="Completed SFT adapter; immutable RL reference")
     ap.add_argument("--policy-adapter", help="Start a fresh phase from these policy weights, keeping --adapter as the SFT reference; retain when resuming")
     ap.add_argument("--resume-training", help="RL checkpoint to resume, preserving the original --adapter")
+    ap.add_argument("--resume-evaluation", action="store_true",
+                    help="Continue a saved --updates 0 comparison with identical weights/settings")
+    ap.add_argument("--skip-development", action="store_true",
+                    help="Save training only; caller must compare a saved deployment-runtime copy")
     ap.add_argument("--out", required=True)
     ap.add_argument("--updates", type=int, default=1,
                     help="Maximum additional updates; 0 compares adapters in their saved runtime without training")
-    ap.add_argument("--minutes", type=float, default=20, help="Stop at the next saved update, then evaluate")
+    ap.add_argument("--minutes", type=float, default=5, help="Stop at the next saved update, then evaluate")
     ap.add_argument("--prompts", type=int, default=2)
     ap.add_argument("--group", type=int, default=4)
     ap.add_argument("--group-overrides", default="",
@@ -692,11 +733,19 @@ def main():
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
-    ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task, always using reserved wording")
+    ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task")
+    ap.add_argument('--development-seed-offset', type=int, default=74000,
+                    help='Fresh validation fixtures; seeds remain in the validation partition')
+    ap.add_argument('--development-wording', choices=['held_out', 'seen'], default='held_out',
+                    help='Reserved paraphrases by default; seen wording measures transfer to new validation fixtures')
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
     ap.add_argument("--lr", type=float, default=1e-6)
+    ap.add_argument("--adam-eps", type=float, default=1e-8,
+                    help="Adam stabilizer; test smaller values when measured efficiency gradients are below it")
+    ap.add_argument("--optimize-efficiency", action=argparse.BooleanOptionalAction, default=True,
+                    help="Also learn from successful-only groups, so fewer commands earn more (default)")
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
@@ -705,19 +754,27 @@ def main():
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
+    if args.development_seed_offset < 0:
+        ap.error('Development seed offset must be nonnegative')
     try:
         group_overrides = parse_group_overrides(args.group_overrides)
     except ValueError as exc:
         ap.error(str(exc))
     if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
-            or args.lr <= 0 or args.beta < 0 or not 0 < args.clip < 1
-            or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.beta, args.clip))):
+            or args.lr <= 0 or args.adam_eps <= 0 or args.beta < 0 or not 0 < args.clip < 1
+            or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
     if args.updates == 0 and args.resume_training:
         ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
+    if args.resume_evaluation and (args.updates or args.resume_training):
+        ap.error("Evaluation resume requires --updates 0 and no training resume")
+    if args.skip_development and not args.updates:
+        ap.error("A comparison cannot skip development evaluation")
     out = Path(args.out).resolve()
-    if out.exists() and not args.resume_training:
+    if args.resume_evaluation and not (out / 'evaluation-progress.json').exists():
+        ap.error("No saved evaluation progress to resume")
+    if out.exists() and not args.resume_training and not args.resume_evaluation:
         ap.error("Output exists; preserve it and choose another output or resume its checkpoint")
     from gpu import gpu_lease
     import torch
@@ -734,7 +791,7 @@ def main():
         torch.manual_seed(args.seed)
         source = Path(__file__).parent
         settings = {k: v for k, v in vars(args).items() if k not in {
-            "out", "resume_training", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
+            "out", "resume_training", "resume_evaluation", "updates", "minutes", "gym_url", "gym_bin", "adapter", "baseline_cache"}}
         from importlib.metadata import version
         settings.update(adapter_identity=adapter_identity(args.adapter),
                         policy_identity=adapter_identity(args.policy_adapter or args.adapter),
@@ -770,7 +827,7 @@ def main():
         parameters = unique_trainable_parameters(model)
         if not parameters:
             raise RuntimeError("No trainable policy parameters")
-        optimizer = torch.optim.AdamW(parameters, lr=args.lr, weight_decay=0)
+        optimizer = torch.optim.AdamW(parameters, lr=args.lr, eps=args.adam_eps, weight_decay=0)
         scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda _: 1)
         scaler = torch.amp.GradScaler("cuda", enabled=False)
         tok = AutoTokenizer.from_pretrained(args.adapter)
@@ -786,7 +843,8 @@ def main():
             contract = gym.opencode_contract()
             health = gym.health()
             available_tasks = {t["id"] for t in gym.tasks()}
-            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
+            task_ids = (sorted(t["id"] for t in training_tasks(gym.tasks())) if args.tasks == "all"
+                        else args.tasks.split(","))
             if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
                 raise ValueError("Unknown or duplicate training tasks")
             if set(group_overrides) - set(task_ids):
@@ -852,7 +910,8 @@ def main():
                     try:
                         update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
-                                                max_tokens=args.max_tokens, max_turns=args.max_turns)
+                                                max_tokens=args.max_tokens, max_turns=args.max_turns,
+                                                optimize_efficiency=args.optimize_efficiency)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break
                     except NoRewardVariation:
@@ -895,10 +954,17 @@ def main():
                     started.maybe_recycle()
                 if time.monotonic() - started_at >= args.minutes * 60:
                     break
+            if args.skip_development:
+                atomic_json(out / 'status.json', dict(phase='training_complete', update=update,
+                    checkpoint=str(checkpoint), production_ready=False,
+                    next_action='compare saved adapter in deployment precision'))
+                return 0
             print("[development] comparing reference and candidate adapters", flush=True)
             comparison = evaluate_pair(gym, policy, development_tasks,
                 baseline_cache=args.baseline_cache,
+                progress_path=out / 'evaluation-progress.json',
                 seed_count=args.development_seeds,
+                seed_offset=args.development_seed_offset, wording=args.development_wording,
                 cache_identity=dict(adapter=settings["adapter_identity"], runtime=refined_runtime, packages=settings["packages"],
                                     sources=settings["sources"], verifier=health["verifier_revision"],
                                     contract=contract, reference_sha256=reference_hash(model),

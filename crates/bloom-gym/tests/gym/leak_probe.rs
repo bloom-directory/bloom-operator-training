@@ -24,7 +24,7 @@ async fn reset_does_not_retain_memory() {
 
     // Warm up: the first few resets allocate caches that are legitimately kept.
     for _ in 0..5 {
-        slot.reset("main", "anvil", GymPolicy::default(), 1_700_000_000)
+        slot.reset("main", "ethereum", GymPolicy::default(), 1_700_000_000)
             .await
             .expect("warmup reset");
     }
@@ -32,7 +32,7 @@ async fn reset_does_not_retain_memory() {
     println!("after warmup: {start} KiB");
 
     for i in 1..=n {
-        slot.reset("main", "anvil", GymPolicy::default(), 1_700_000_000)
+        slot.reset("main", "ethereum", GymPolicy::default(), 1_700_000_000)
             .await
             .expect("reset");
         if i % 10 == 0 {

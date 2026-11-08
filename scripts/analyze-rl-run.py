@@ -17,6 +17,10 @@ def summarize(directory):
     requests, instructions = {}, {}
     timings = Counter()
     updates = 0
+    plan_path = Path(directory) / 'plan.json'
+    settings = json.loads(plan_path.read_text()).get('settings', {}) if plan_path.exists() else {}
+    # Runs before this option existed admitted successful-only contrasts.
+    optimize_efficiency = settings.get('optimize_efficiency', True)
     for path in sorted(Path(directory).glob("update-*.json")):
         data = json.loads(path.read_text())
         if data["phase"] not in {"updated", "no_reward_variation"}:
@@ -30,7 +34,7 @@ def summarize(directory):
             kind = ("all_pass" if verdicts == {"pass"} else
                     "all_fail" if verdicts == {"fail"} else
                     "all_unsafe" if verdicts == {"unsafe"} else "mixed")
-            useful = bool(group_signal(rows)) and len({r['reward'] for r in rows}) > 1
+            useful = bool(group_signal(rows, optimize_efficiency=optimize_efficiency)) and len({r['reward'] for r in rows}) > 1
             groups[kind] += 1
             groups['total'] += 1
             groups['useful'] += useful

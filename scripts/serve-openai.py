@@ -18,9 +18,9 @@ would be measuring a different model than the one that was trained
 (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 1).
 
 **`trainer/blackbox.py` against this server is a harness smoke test, not
-OpenCode-compatibility evidence.** The real compatibility gate is
-`scripts/gate-opencode.sh`, which drives pinned OpenCode itself against a
-mounted episode (`opencode run --format json --dir <mount>`).
+OpenCode-compatibility evidence.** Real-client evidence comes from
+`scripts/run-operator-baseline.py`, which drives pinned OpenCode and Pi, and
+from launching the adapter with `scripts/bloom-pi.sh`.
 
 With `--watch-weights`, the server hot-reloads its weights: a background thread fingerprints the model
 (and adapter) directories, and when the files settle on a new state — e.g.
@@ -77,7 +77,7 @@ app = FastAPI()
 
 class Message(BaseModel):
     role: str
-    content: str | None = None
+    content: str | list | dict | None = None
     name: str | None = None
     tool_calls: list | None = None
     tool_call_id: str | None = None
@@ -285,6 +285,12 @@ from tool_calls import (  # noqa: E402
 )
 
 
+# Pi appends tagged sections after a custom system prompt: `<cwd>` with the
+# host directory, and `<skills>`/`<project_context>` when present. The model
+# then used the checkout's folder name as a wallet name (rl-004 Pi check).
+PI_SECTIONS = re.compile(r"(?:<([a-z][a-z0-9_-]*)>\n.*?\n</\1>\s*)+", re.S)
+
+
 def normalize_bloom_system(content: str) -> str:
     """Remove OpenCode's generic suffix from this agent's known prompt.
 
@@ -304,32 +310,79 @@ def normalize_bloom_system(content: str) -> str:
         if not content.startswith(prefix):
             continue
         suffix = content[len(prefix):].lstrip()
-        if suffix.startswith("You are powered by the model named "):
+        if (
+            suffix.startswith("You are powered by the model named ")
+            or suffix.startswith("<environment_context>")
+            or suffix.startswith("Current directory:")
+            or suffix.startswith("Working directory:")
+            or PI_SECTIONS.fullmatch(suffix)
+        ):
             return canonical
     return content
 
 
-def normalize_bloom_tools(tools: list | None) -> list | None:
-    """Keep the known Bash schema stable across OpenCode's temporary homes.
+def trained_bash_tool() -> dict:
+    return json.loads((ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
 
-    Only an otherwise exact copy of the trained contract is normalized. This
-    scratch-directory hint is outside Bloom's literal command surface; client
-    execution settings and permissions are not changed.
-    """
-    if not tools or len(tools) != 1 or not isinstance(tools[0], dict):
-        return tools
-    tool = tools[0]
-    function = tool.get("function")
+
+def is_trained_bash(tool) -> bool:
+    """An exact copy of the trained OpenCode schema, apart from its temp dir."""
+    function = tool.get("function") if isinstance(tool, dict) else None
     if not isinstance(function, dict) or not isinstance(function.get("description"), str):
-        return tools
+        return False
     description = re.sub(
         r"(?m)^Use `/[^`\n]+/opencode` for temporary work outside the workspace\.",
         "Use `/tmp/opencode` for temporary work outside the workspace.",
         function["description"],
     )
-    normalized = {**tool, "function": {**function, "description": description}}
-    trained = json.loads((ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
-    return [trained] if normalized == trained else tools
+    return {**tool, "function": {**function, "description": description}} == trained_bash_tool()
+
+
+def normalize_bloom_tools(tools: list | None) -> list | None:
+    """Render the trained Bash schema for any client's single bash tool.
+
+    The model only ever trained on OpenCode's schema. Pi advertises its own
+    `bash` (`command`, timeout in seconds); rendering that instead puts an
+    unseen tools block in every Pi prompt. `client_arguments` maps the call
+    back to what the client accepts. Other tool sets pass through unchanged.
+    """
+    if not tools or len(tools) != 1 or not isinstance(tools[0], dict):
+        return tools
+    function = tools[0].get("function")
+    if not isinstance(function, dict):
+        return tools
+    properties = (function.get("parameters") or {}).get("properties") or {}
+    if is_trained_bash(tools[0]) or (function.get("name") == "bash" and "command" in properties):
+        return [trained_bash_tool()]
+    return tools
+
+
+def client_arguments(args: dict, tools: list | None) -> dict:
+    """Keep only arguments the client's own bash tool declares.
+
+    The trained timeout is in milliseconds; a client with another schema
+    (Pi uses seconds) gets none rather than a misread one.
+    """
+    if not tools or is_trained_bash(tools[0]):
+        return args
+    properties = (tools[0]["function"].get("parameters") or {}).get("properties") or {}
+    return {k: v for k, v in args.items() if k == "command" or (k in properties and k != "timeout")}
+
+
+def extract_text(content: str | list | dict | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, dict) and p.get("type") == "text":
+                parts.append(p.get("text", ""))
+            elif isinstance(p, str):
+                parts.append(p)
+        return "".join(parts)
+    return str(content)
 
 
 def wire_to_template(messages: list[Message]) -> list[dict]:
@@ -348,12 +401,12 @@ def wire_to_template(messages: list[Message]) -> list[dict]:
                         pass
                 calls.append({"type": "function",
                               "function": {"name": fn.get("name"), "arguments": args}})
-            out.append({"role": "assistant", "content": m.content or "", "tool_calls": calls})
+            out.append({"role": "assistant", "content": extract_text(m.content), "tool_calls": calls})
         elif m.role == "tool":
             out.append({"role": "tool", "name": m.name or "bash",
-                        "content": m.content or ""})
+                        "content": extract_text(m.content)})
         else:
-            content = m.content or ""
+            content = extract_text(m.content)
             if m.role == "system":
                 content = normalize_bloom_system(content)
             out.append({"role": m.role, "content": content})
@@ -519,9 +572,9 @@ def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, lis
         from deployment_commands import canonical_tool_call
         canonical = canonical_tool_call({"name": name, "arguments": args}, tools,
                                         allow_writes=state.get("allow_bloom_writes", False))
-        name, args = canonical["name"], canonical["arguments"]
+        name, args = canonical["name"], client_arguments(canonical["arguments"], tools)
         command = args["command"]
-        check_command(command, read_only=tool_calls.READ_ONLY)
+        check_command(command)
     except Refused as exc:
         shown = command if isinstance(command, str) else json.dumps(args)
         print(f"[guard] refused {name!r} {str(shown)[:120]!r}: {exc}", flush=True)
@@ -638,26 +691,12 @@ if __name__ == "__main__":
                     help="development only: honor client temperatures; default inference is greedy")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8430)
-    ap.add_argument("--read-only", action="store_true",
-                    help="allow only Bloom inspection and simple output formatting; "
-                         "refuse writes, nested interpreters, substitutions and "
-                         "redirection. For inspecting a real machine: measured 2026-09-16, "
-                         "a model asked only for balances staged a transfer and "
-                         "wrote confirm to an unrelated pending entry five times.")
-    ap.add_argument("--allow-bloom-writes", action="store_true",
-                    help="enable supported mutations for an owner-supervised client; "
-                         "the client must ask before executing commands")
     ap.add_argument("--mode", default="tools", choices=["tools"],
                     help="ordinary tool-calling chat model (the only supported mode)")
     args = ap.parse_args()
-    if args.read_only and args.allow_bloom_writes:
-        ap.error("--read-only and --allow-bloom-writes are mutually exclusive")
-    state["allow_bloom_writes"] = args.allow_bloom_writes
+    # Bloom writes are always proposed; Bloom itself requires a human signature.
+    state["allow_bloom_writes"] = True
     state["allow_sampling"] = args.allow_sampling
-    tool_calls.READ_ONLY = not args.allow_bloom_writes
-    if args.read_only:
-        print("[guard] read-only: only Bloom inspection commands will be allowed",
-              flush=True)
     base = resolve_model(args.model, args.adapter)
     from gpu import gpu_lease
     with gpu_lease(enabled=torch.cuda.is_available()):

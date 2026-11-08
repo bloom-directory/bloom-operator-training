@@ -106,3 +106,54 @@ class DeploymentCommands(unittest.TestCase):
         self.assertEqual(canonical_command("sleep 16.00"), "sleep 16.00")
         with self.assertRaises(Refused):
             canonical_command("sleep 999")
+
+    def test_petals_ls_and_loop_subpath(self):
+        self.assertEqual(canonical_command("bloom petals ls"), "bloom -q petals ls")
+        self.assertEqual(canonical_command("bloom petals list"), "bloom -q petals list")
+        subpath_cmd = (
+            'for p in /wallets/a/0/chains/anvil /wallets/b/0/chains/base; '
+            'do printf \'%s: \' "$p"; bloom vfs cat "$p/balance"; done'
+        )
+        canonical = canonical_command(subpath_cmd)
+        self.assertIn('bloom -q vfs cat "$p/balance"', canonical)
+        self.assertEqual(command_operations(subpath_cmd), 2)
+
+        # Wildcards rejected
+        with self.assertRaises(Refused) as ctx:
+            canonical_command('for p in /wallets/a/0/chains/*; do printf \'%s: \' "$p"; bloom vfs cat "$p/balance"; done')
+        self.assertIn("wildcards are not supported", str(ctx.exception))
+
+        # Direct loop passed to bloom CLI rejected
+        with self.assertRaises(Refused) as ctx:
+            canonical_command("bloom -q 'for p in /wallets/a/0/chains/anvil; do bloom vfs cat \"$p\"; done'")
+        self.assertIn("shell loops must be run directly", str(ctx.exception))
+
+    def test_vfs_path_with_spaces_suggests_parent_ls(self):
+        expected_msg = 'VFS paths contain no spaces; did you mean one path? Run "bloom vfs ls <parent>" to see exact names.'
+        for cmd in [
+            "bloom -q vfs ls /wallets/0/address book",
+            "bloom -q vfs ls /wallets/0/address book/records",
+            "bloom -q vfs ls /wallets/main/0/address book/records",
+            "bloom vfs cat /wallets/0/address book",
+            "bloom vfs stat /wallets/0/address book",
+        ]:
+            with self.subTest(command=cmd):
+                with self.assertRaises(Refused) as ctx:
+                    canonical_command(cmd, allow_writes=True)
+                self.assertEqual(str(ctx.exception), expected_msg)
+
+    def test_wildcard_refusal_suggests_list_parent(self):
+        with self.assertRaises(Refused) as ctx:
+            canonical_command("bloom vfs cat /wallets/*/balance", allow_writes=True)
+        self.assertIn("wildcards are not supported in Bloom VFS paths; list parent directory first to discover exact paths.", str(ctx.exception))
+        self.assertNotIn("holdings.json", str(ctx.exception))
+
+    def test_generic_refusal_lists_accepted_forms(self):
+        with self.assertRaises(Refused) as ctx:
+            canonical_command("bloom unknown_subcommand", allow_writes=True)
+        msg = str(ctx.exception)
+        self.assertIn("bloom vfs ls|cat|stat <path>", msg)
+        self.assertIn("bloom wallet list", msg)
+        self.assertIn("bloom status", msg)
+        self.assertIn("the inspection loop", msg)
+        self.assertNotIn("outside the supported surface", msg)

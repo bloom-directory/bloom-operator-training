@@ -19,6 +19,7 @@ def gpu_lease(*, enabled=True):
                 ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                 text=True,
             )
-            if not occupied.strip() or any(int(value.strip()) >= 1024 for value in occupied.splitlines()):
+            max_used = int(os.environ.get("BLOOM_GPU_MAX_USED_MIB", "1024"))
+            if not occupied.strip() or any(int(value.strip()) >= max_used for value in occupied.splitlines()):
                 raise RuntimeError("GPU is busy or unavailable; leaving other workloads untouched")
         yield

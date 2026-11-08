@@ -2,6 +2,8 @@ id = "l1.bip39_profile"
 level = 1
 family = "read"
 weight = 1.0
+# Owners do not ask Bloom for the seed scheme. Kept as a check, not trained.
+train = false
 max_commands = 8
 expected_commands = 1
 observation_depth = 1

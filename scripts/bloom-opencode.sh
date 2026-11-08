@@ -5,13 +5,6 @@
 # Remaining arguments are passed to OpenCode. RUST_LOG=error keeps daemon
 # startup traces out of the model's command observations while retaining errors.
 set -euo pipefail
-OPERATOR_MODE=${BLOOM_OPERATOR_MODE:-supervised}
-SERVER_MODE_ARGS=()
-case "$OPERATOR_MODE" in
-    inspection) ;;
-    supervised) SERVER_MODE_ARGS+=(--allow-bloom-writes) ;;
-    *) echo "BLOOM_OPERATOR_MODE must be inspection or supervised." >&2; exit 64 ;;
-esac
 for argument in "$@"; do
     case "$argument" in
         --auto|--auto=*|-m|-m?*|--model|--model=*|--agent|--agent=*|--attach|--attach=*|--share|--share=*)
@@ -35,6 +28,11 @@ cd "$(dirname "$0")/.."
 # filesystem instead. Set OPENCODE_TMPDIR to override this location.
 export TMPDIR=${OPENCODE_TMPDIR:-"$PWD/runs/opencode-tmp"}
 mkdir -p "$TMPDIR"
+
+# Keep pinned OpenCode's local database isolated from any newer version of
+# OpenCode installed globally on the host.
+export XDG_DATA_HOME=${OPENCODE_DATA_HOME:-"$PWD/runs/opencode-data"}
+mkdir -p "$XDG_DATA_HOME"
 
 # The contract pins one OpenCode version; a system `opencode` installed through
 # a floating resolver is whatever npm published today. Same guard as gate 6.
@@ -78,11 +76,12 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     mkdir -p runs/serve
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-1280} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
+      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
-    for _ in $(seq 1 300); do
+    for _ in $(seq 1 600); do
         curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1 && break
         sleep 1
     done
@@ -93,15 +92,21 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 fi
 
+# A reused or fresh server must serve exactly this adapter, operator runtime
+# and write mode. Anything else fails closed.
+"$PY" scripts/check-served-adapter.py "$MODEL_URL" "$ADAPTER" || exit 1
+
 # Inline configuration wins over older installed agent permissions. It contains
 # only this local provider and the owner-supervised Bloom agent, no credentials.
 export OPENCODE_CONFIG_CONTENT
 OPENCODE_CONFIG_CONTENT=$("$PY" - "$MODEL_URL" <<'PY'
 import json
+import os
 import sys
 sys.path.insert(0, 'trainer')
-from opencode_gate import opencode_config
-print(json.dumps(opencode_config(sys.argv[1].rstrip('/') + '/v1', 'bloom-student')))
+from opencode_gate import opencode_config, scripted_dev_bash_allowed
+print(json.dumps(opencode_config(sys.argv[1].rstrip('/') + '/v1', 'bloom-student',
+                                allow_all_bash=scripted_dev_bash_allowed(os.environ))))
 PY
 )
 

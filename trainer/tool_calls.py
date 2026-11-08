@@ -14,11 +14,6 @@ import re
 
 from command_guard import Refused, check_command, refusal_message
 
-#: Set by `serve-openai.py --read-only`: refuse every state-changing Bloom
-#: command for a session that is only meant to inspect.
-READ_ONLY = False
-
-
 _TAGGED_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
 
 
@@ -187,7 +182,7 @@ def guard_call(candidate: str, call: dict, kind: str) -> tuple[str, dict | None,
             arguments = None
     command = arguments.get("command") if isinstance(arguments, dict) else None
     try:
-        check_command(command, read_only=READ_ONLY)
+        check_command(command)
     except Refused as exc:
         shown = command if isinstance(command, str) else json.dumps(arguments)
         print(f"[guard] refused {shown[:120]!r}: {exc}", flush=True)

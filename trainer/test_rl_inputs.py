@@ -23,6 +23,8 @@ class RLInputTests(unittest.TestCase):
             count = len(training_wordings(task))
             rows = [p for p in plan['prompts'] if p['task_id']==task]
             self.assertEqual({wording_index(task,p['seed'],count) for p in rows},set(range(count)))
+            for index in range(count):
+                self.assertEqual(sum(wording_index(task,p['seed'],count)==index for p in rows),3)
             self.assertTrue(all(split_of(p['seed'])==TRAIN and p['wording']=='seen' for p in rows))
 
     def test_duplicate_tasks_and_negative_seed_are_rejected(self):

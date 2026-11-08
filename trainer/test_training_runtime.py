@@ -233,6 +233,18 @@ class OperatorTrainingLaunch(unittest.TestCase):
         self.assertEqual(command[command.index("--updates") + 1], "0")
         self.assertEqual(command[command.index("--adapter") + 1], "parent")
 
+    def test_unsafe_or_regressed_candidates_are_not_sent_to_pi(self):
+        summary = dict(cases=122, candidate_successes=114, candidate_unsafe=2, development_regression=True)
+        self.assertEqual(self.launcher.assessment(summary)[0], "candidate_rejected")
+        summary.update(candidate_unsafe=0)
+        self.assertEqual(self.launcher.assessment(summary)[0], "candidate_rejected")
+        summary.update(development_regression=False)
+        self.assertEqual(self.launcher.assessment(summary)[0], "incomplete")
+        summary.update(candidate_successes=122)
+        phase, action = self.launcher.assessment(summary)
+        self.assertEqual(phase, "validation_passed")
+        self.assertIn("scripts/bloom-pi.sh", action)
+
 
 if __name__ == "__main__":
     unittest.main()

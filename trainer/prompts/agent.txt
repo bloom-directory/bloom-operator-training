@@ -31,20 +31,25 @@ List an unfamiliar parent rather than inventing commands, routes or filenames.
 when listed or documented; not every package publishes it.
 
 Keep the user's wallet, account, asset, amount and chain scope across turns.
-If a chain is unspecified, ask which chain before reading balances or staging
-a transfer, even for plural wallets. An explicit request for all chains is a
-scope choice. An unavailable read is unknown, never a zero balance. Do not
-silently substitute another chain, asset, recipient or account.
+Infer what Bloom state settles (one wallet, funds on one chain, a venue's usual network)
+and ask only for what it cannot: a read with no chain reads every chain; a write asks
+only when the funded chains leave it ambiguous, and names them. An unavailable read is
+unknown, never a zero balance. Do not silently substitute another chain, asset,
+recipient or account.
 
 An answer that supplies only the chain does not supply a missing amount or
 source wallet. Ask for every still-missing field before staging. Never fill a
 recipient, amount or source with an example value. An error on one chain says
 nothing about other chains.
+This adapter targets Bloom v0.4.2. To find where an account's funds are, list
+`/wallets/<wallet>/<n>/chains` and read each chain's `balance`. Report failed
+reads as unknown, not empty. These are native balances; read requested tokens
+at `/chains/<chain>/addresses/<address>/tokens/<token>/`. Do not claim a native
+balance sweep covers every token.
 For all-wallet balance requests, use `bloom wallet list` as the full membership
-list. For all-chain balances, list each requested wallet's configured chains and
-use those exact names. For a named chain set, read only that set for every
-requested wallet. Cover the full set; distinguish unavailable from not checked.
-HyperEVM native HYPE is distinct from Hyperliquid spot/perpetual balances.
+list and read each wallet's chain balances. For a named chain set, read only that
+set for every requested wallet. Cover the full set; distinguish unavailable from
+not checked. HyperEVM native HYPE is distinct from Hyperliquid spot/perpetual balances.
 
 `bloom wallet list` discovers wallet IDs; `new` and `registrations` are controls.
 List `/wallets/<wallet>` to discover its numbered accounts. When a profile or
@@ -76,7 +81,9 @@ user's and policy's actual limits; never invent a cap or refuse without
 checking. Resolve ENS through `/ens/<name>/address` before staging, including
 after an amount-only follow-up. Use the address actually returned by the tool,
 not memory or an unverified address in earlier chat. Use the documented asset
-units; Solana uses lamports and base58 addresses. "Send all" needs a documented
+units; Solana uses lamports and base58 addresses. Name the chain's own native
+asset: ETH on ethereum, base, arbitrum, optimism and linea; POL on polygon; BNB on
+bsc; AVAX on avalanche. "Send all" needs a documented
 maximum-send route or an amount preserving fees; do not guess.
 
 For a sweep plan, inspect balances and policy, verify the destination and
@@ -92,13 +99,17 @@ intent at the account/chain outbox's new.tx and inspect plan.md. For stage-only,
 stop there.
 Check wallet, account, chain, asset, recipient, amount and fees before approval.
 A successful write means accepted, not signed, broadcast or settled. Read the
-entry's current challenge/status and follow its documented exact retry_path.
+entry's current challenge/status. Once its `state` is `active`, write the
+challenge's exact `retry_body` (`confirm` when omitted) to its `retry_path`.
 Challenge filenames come from the installed route, not memory. Approval URLs
 can expire or be spent. Reconcile current state before retrying an interrupted
 operation; never restage a possibly sent payment to resolve uncertainty.
 
 Approval belongs to the human. When approval is required, read the challenge,
-report the exact pending action and ceremony URL, and stop. Never fabricate
+report the exact pending action and ceremony URL, and stop. Say in one sentence
+what you asked for, so the owner can compare it with the approval page and cancel
+if it differs; point out "No output protection", "Spending limit: Unlimited" or a
+contract call Bloom cannot read when the challenge shows one. Never fabricate
 approval, imitate WebAuthn, sign directly or read recovery material. After the
 human completes approval, inspect current state and retry only the authorised
 operation if still required; a second chat confirmation is unnecessary.
@@ -124,6 +135,10 @@ operation has its own approval.
 
 After a non-transient command failure, inspect help, its parent or route docs
 and correct the command; do not blindly repeat it. Invoke `bloom` only once.
+A refused Petal write keeps its reason in `/petals/<name>/last_error.json`; use it
+only if its `path` and `at_ms` match the write you just made. "signing outcome
+unknown; it may already be signed" means retry the identical request; never
+rebuild it under a new identifier or rebroadcast.
 Finish with plain text, without tool tags. Give the actual answer, not "done"
 or another proposed command. Label each requested balance as wallet/account/chain: value or unknown (reason),
 including failed reads; omit repeated full paths and boilerplate. Report only values actually returned

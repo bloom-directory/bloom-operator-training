@@ -91,8 +91,8 @@ model_start() {
     return
   fi
   # ADAPTER names what to serve; the default is the one line in
-  # scripts/release-adapter, shared with bloom-opencode.sh and gate-opencode.sh
-  # so the three cannot drift apart again (they had: v7, v7 and v10 r3, all
+  # scripts/release-adapter, shared with bloom-pi.sh and bloom-opencode.sh
+  # so they cannot drift apart again (they had: v7, v7 and v10 r3, all
   # superseded, v10 r3 decoding token soup). No fallback to an untrained
   # checkpoint: with no adapter there is nothing safe to serve.
   ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}

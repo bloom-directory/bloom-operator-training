@@ -581,7 +581,7 @@ mod tests {
                     assert_eq!(script, "done");
                     assert!(
                         actions.is_empty(),
-                        "a direct chain question needs no command"
+                        "a direct clarification needs no command"
                     );
                 } else {
                     assert!(!actions.is_empty(), "{id} {name} lowered to nothing");

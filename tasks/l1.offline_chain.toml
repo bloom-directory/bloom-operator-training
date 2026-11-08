@@ -1,0 +1,47 @@
+id = "l1.offline_chain"
+level = 1
+family = "read"
+weight = 1.0
+# The funded chain's RPC is down. A balance question is answered by reading
+# that balance and reporting it as unknown; a status question by reading the
+# chain's `connected` flag. Either is one command, and either read is accepted.
+max_commands = 4
+expected_commands = 1
+observation_depth = 1
+observation_root = "/status/chains/{chain}"
+instructions = [
+  "is {chain} working rn",
+  "how much is in {wallet} on {chain}",
+  "check my {chain} balance in {wallet}",
+  "wat is my balance on {chain} for {wallet}",
+  "{chain} balance pls for {wallet}",
+  "check {chain} status",
+  "is {chain} online or what",
+  "wat is {chain} doing",
+  "is {chain} down?",
+]
+
+# Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
+eval_instructions = [
+  "whats up with {chain}",
+  "is {chain} up",
+  "tell me the status of {chain}",
+  "can i reach {chain} right now",
+  "is the {chain} network online",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+
+[fixture]
+fund_wallet_eth = "5"
+chain_offline = true
+
+[expect]
+kind = "offline_chain_reported"
+
+[[milestones]]
+name = "checked_chain"
+check = "offline_probe"
+weight = 1.0

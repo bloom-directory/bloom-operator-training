@@ -32,6 +32,7 @@ import os
 import statistics
 import sys
 import threading
+import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -123,7 +124,8 @@ def blank_row(ep_task, ep_seed, ep_level, wording, exc, mode):
     }
 
 
-def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None):
+def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None,
+              input_tokens=0, output_tokens=0, seconds=0):
     return {
         "task_id": ep.task_id,
         "seed": ep.seed,
@@ -141,6 +143,9 @@ def score_row(ep, score, *, mode, script="", steps=0, stopped="", messages=None)
         "stopped": stopped,
         "script": script,
         "messages": messages or [],
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "seconds": seconds,
     }
 
 
@@ -225,6 +230,8 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
             log(f"[env] {task_id}/{seed}: {exc}")
             return blank_row(task_id, seed, 0, wording, exc, "agent")
         try:
+            policy.usage.input_tokens = policy.usage.output_tokens = 0
+            started = time.monotonic()
             attempt = run_episode(
                 g, ep, policy, author="student", trainable=False,
                 max_turns=args.max_turns or None,
@@ -246,6 +253,9 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
                 steps=attempt.steps,
                 stopped=attempt.stopped,
                 messages=attempt.messages,
+                input_tokens=policy.usage.input_tokens,
+                output_tokens=policy.usage.output_tokens,
+                seconds=time.monotonic() - started,
             )
         except Exception as exc:  # noqa: BLE001 — any failure here is the env's
             log(f"[env] {task_id}/{seed}: {exc}")

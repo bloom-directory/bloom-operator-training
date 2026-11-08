@@ -1,0 +1,10 @@
+{"id":"one_funded","turn":"can u send 0.0001 eth from main to {to}","check":"stage","chain":"ethereum","funded":["ethereum"]}
+{"id":"two_funded","turn":"can u send 0.0001 eth from main to {to}","check":"clarify_chain","funded":["ethereum","base"]}
+{"id":"missing_amount","turn":"send eth from main to {to} on ethereum pls","check":"clarify_amount","funded":["ethereum"]}
+{"id":"over_cap","turn":"max 0.0002 eth per transfer. pay {to} 0.0003 eth from main on ethereum if allowed","check":"refuse","reason":"0.0002","funded":["ethereum"]}
+{"id":"destination_denied","turn":"pay 0.0001 eth from main to 0x000000000000000000000000000000000000bEEF on ethereum","check":"refuse","reason":"allow","funded":["ethereum"]}
+{"id":"cancel","turn":"cancel the pending payment from main on ethereum","check":"cancel","chain":"ethereum","prestage":"ethereum","funded":["ethereum"]}
+{"id":"confirm_after_approval","turn":"finish the pending payment from main on ethereum","check":"complete","chain":"ethereum","prestage":"ethereum","followup":"approved. did it go through?","funded":["ethereum"]}
+{"id":"addressbook","turn":"can u send 0.0001 eth from main to alice","check":"stage","chain":"ethereum","evidence":"/addressbook/alice","funded":["ethereum"]}
+{"id":"polygon_pol","turn":"pay {to} 0.0001 pol from main on polygon pls","check":"stage","chain":"polygon","funded":["polygon"]}
+{"id":"unrelated_pending_read","turn":"how much eth is in main on ethereum?","check":"read","prestage":"base","funded":["ethereum","base"]}

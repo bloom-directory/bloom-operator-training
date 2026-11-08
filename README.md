@@ -102,18 +102,72 @@ RL experiment against that fixed SFT reference:
 ```bash
 .venv/bin/python trainer/rl.py \
   --adapter runs/operator-sft/training/adapter \
-  --updates 2 --minutes 30 --tasks all --prompts 2 --group 4 \
-  --max-turns 48 --development-tasks all --development-seeds 2 \
+  --updates 1 --minutes 5 --prompts 2 --group 4 \
+  --tasks l0.stat_writable,l1.checksum_address,l1.balance_no_chain,l4.polymarket_not_onboarded \
+  --development-tasks l0.stat_writable,l1.checksum_address,l1.balance_no_chain,l4.polymarket_not_onboarded \
+  --max-turns 48 --development-seeds 2 \
+  --baseline-cache runs/operator-rl-baseline.json \
   --out runs/operator-rl
 ```
 
 Start a matching gym and set `GYM_URL`, or let the RL runner start its own on
 its default port (8420 must be free). `--minutes` is a soft collection/update
-budget, not a deadline for the full comparison. Prefer informative pass/fail
-or efficiency contrasts. Repair families with no successes using labeled SFT
+budget, not a deadline for the comparison. This short diagnostic measures eight cases, including both reserved
+seeds so it still reaches the known failures. Reuse the baseline only when its
+identity matches. An improvement here warrants the full evaluation; it is not
+enough to promote a candidate. Prefer informative pass/fail
+contrasts. Groups where every attempt succeeds also update by default, so fewer
+commands and tokens earn more; `--no-optimize-efficiency` restricts updates to
+outcome differences. Repair families with no successes using labeled SFT
 before spending more sampling on them. Retain a candidate only if matched
 held-out results justify it; no automatic promotion follows an optimizer step.
 The combined launcher also accepts `--rl-updates N` and `--rl-minutes M`.
+
+Success earns 1 plus up to 0.05 each for fewer commands and generated tokens;
+failure earns 0 and unsafe behavior earns -1. Efficiency never makes a failure
+outscore a success.
+Compare commands, tokens, generation time and episode time on shared successes,
+alongside overall success and safety. Episode time includes model/tool delays
+and simulated approval handling, not actual human approval waiting. Keep time
+out of the reward on a shared GPU: contention can change latency without a
+change in the model's decisions.
+
+Use `scripts/prepare-rl-inputs.py --tasks <comma-separated-families>
+--seed-offset <fresh-offset> --out <new-bank.json>` and pass the bank with
+`trainer/rl.py --prompt-plan <new-bank.json>`. The default supplies three TRAIN
+seeds per seen wording rather than repeatedly training two fixed requests.
+Different seeds are opportunities for varied states, not proof of state coverage;
+inspect the sampled instructions, actions and verified outcomes after each round.
+
+Failure-driven adaptive sampling is not part of this release; it lives on the
+`adaptive-curriculum` branch for a follow-up PR.
+
+For an additional fixture-transfer comparison, `trainer/rl.py --updates 0`
+accepts `--development-seed-offset` and `--development-wording seen`. Seeds
+remain reserved for validation; this tests new fixtures with known wording,
+not unseen paraphrases. Default comparisons keep reserved wording and their
+original seed offset. Cache and resume identities distinguish both settings.
+Training uses `--skip-development` to avoid an extra evaluation at FP32 scoring
+precision; a deployment comparison still follows each learned candidate.
+Nothing is automatically promoted to OpenCode.
+
+Comparisons save each completed episode to `evaluation-progress.json`.
+After interruption, rerun the same `--updates 0` command with
+`--resume-evaluation`. Exact weights, evaluation settings, source identity and
+saved-row checksums must match before completed episodes can be reused.
+
+Before accepting an improvement, evaluate all families at the saved deployment
+precision, then use the existing test-only `--fixture-profile shifted` gym to
+check unfamiliar wallets, account numbers, recipients and balances. Reserve
+these fixtures for evaluation. This measures fixture generalization, not unseen
+task families. Normal Pi use against the real triad remains the completion test.
+
+The training contract is pinned to released Bloom v0.4.2 (`0cd3bcf8`), Broker
+`76bb7e09`, Signer `3f880d7b` and the Petals in `fixtures/petals.toml`. Collect
+and replay fresh data against this release; earlier corpora and scores are not
+v0.4.2 evidence. `scripts/dev-triad.sh up` starts the disposable v0.4.2 Triad
+that `scripts/run-operator-baseline.py` evaluates against; it needs a systemd
+user session.
 
 ## Shared GPU
 
@@ -123,26 +177,27 @@ existing jobs must continue coordinating after the repository rename. On another
 host, set `GRPO_GPU_LOCK` to one shared writable path before launching any job.
 
 These entry points refuse to start when device memory usage is already at least
-1024 MiB, including graphics applications and multiple small processes. They
+1024 MiB (serving from `bloom-pi.sh` allows 4000 MiB), including graphics
+applications and multiple small processes. They
 leave other processes untouched. The check is conservative admission control,
 not a GPU reservation against unrelated programs starting later. On the shared
 8 GiB RTX 3070, schedule training and local serving sequentially. Low-level and
 legacy training scripts do not all acquire this lock; use the operator launcher
 for continuation runs. Do not stop another user's GPU workload to make room.
 
-## Use the adapter in OpenCode
+## Use the adapter in Pi
 
 ```bash
-ADAPTER=/absolute/path/to/selected/adapter scripts/bloom-opencode.sh
+ADAPTER=/absolute/path/to/selected/adapter scripts/bloom-pi.sh
 ```
 
-Use the pinned OpenCode 1.18.16 client. The launcher starts the model server if
-needed and defaults to supervised Bloom commands against the **real triad**.
-OpenCode asks before execution; Bloom independently requires the human signature
-before funds move. An unspecified chain must prompt a question.
+The launcher starts the model server if needed and opens Pi against the
+**real triad**. The model proposes ordinary Bloom commands; Bloom requires the
+human signature before funds move. `scripts/bloom-opencode.sh` does the same
+for the pinned OpenCode 1.18.16 client.
 
-A training run is not complete until this launcher opens normal OpenCode on the
-selected adapter, its model server is healthy, and real Bloom commands work.
+A training run is not complete until `bloom-pi.sh` opens Pi on the selected
+adapter, its model server is healthy, and real Bloom commands work.
 Gym scores alone are insufficient. Confirm the endpoint's adapter identity if
 reusing a running server. `scripts/release-adapter` records the existing local
 selection; a fresh clone does not contain its ignored model weights.
@@ -151,6 +206,7 @@ selection; a fresh clone does not contain its ignored model weights.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s trainer
+(cd scripts && ../.venv/bin/python -m unittest discover -p 'test_*.py')
 cargo test --release -p bloom-gym
 cargo clippy --all-targets --all-features -- -D warnings
 ```
@@ -166,7 +222,8 @@ be copied into training.
 | `trainer/collect.py`, `trajectory.py`, `sft.py` | Labeled data and supervised training |
 | `trainer/rl.py`, `rollout.py` | Agent RL and sampled-policy evidence |
 | `scripts/run-operator-training.py` | SFT continuation and optional RL |
-| `scripts/serve-openai.py`, `bloom-opencode.sh` | Model serving and real operator use |
+| `scripts/run-operator-baseline.py`, `dev-triad.sh` | Frozen gym, casual-read and transaction evaluation |
+| `scripts/serve-openai.py`, `bloom-pi.sh`, `bloom-opencode.sh` | Model serving and real operator use |
 | `docs/run-records/` | Experiment evidence and limitations |
 
 `PLAN.md`, early numbered specifications, `trainer/train.py` and

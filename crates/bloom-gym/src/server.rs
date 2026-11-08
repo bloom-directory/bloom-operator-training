@@ -127,6 +127,7 @@ struct TaskRow {
     level: u8,
     family: String,
     weight: f64,
+    train: bool,
     max_commands: usize,
 }
 
@@ -140,6 +141,7 @@ async fn tasks(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
             level: d.level,
             family: d.family.clone(),
             weight: d.weight,
+            train: d.train,
             max_commands: d.max_commands,
         })
         .collect();

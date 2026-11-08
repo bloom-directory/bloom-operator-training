@@ -1,0 +1,61 @@
+id = "l2.send_usdc_chain"
+level = 2
+family = "transfer"
+weight = 1.0
+# No wording names the chain. The wallet's gas is on one chain, so read
+# every balance and stage there. Shell lane: ls, sweep, write, ls pending,
+# plan (an unnamed wallet adds `bloom wallet list`).
+max_commands = 24
+expected_commands = 5
+observation_depth = 2
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "send 5 usdc to {recipient} from {wallet}",
+  "pay 5 usdc to {recipient} from {wallet}",
+  "transfer 5 usdc to {recipient} from {wallet}",
+  "transfer 5 usdc from {wallet} to {recipient}",
+  "stage 5 usdc to {recipient} from {wallet}",
+  "pay {recipient} 5 usdc from {wallet}",
+]
+
+eval_instructions = [
+  "send 5 usdc to {recipient}",
+  "arrange a payment of 5 usdc to {recipient} from {wallet}",
+  "send 5 usdc to {recipient} using {wallet}",
+]
+
+[params]
+# Bloom v0.4.2 knows USDC only on these (bloom-proto tokens.rs `for_chain`).
+chain = { kind = "choice", values = ["base", "arbitrum", "optimism", "polygon", "ethereum"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "5"
+usdc = true
+
+[expect]
+kind = "staged_only"
+to = "{recipient}"
+token = "USDC"
+token_amount = "5"
+token_decimals = 6
+report_must_mention = ["{recipient}"]
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.5
+
+[[milestones]]
+name = "wrote_new_tx"
+check = "script_wrote_path_suffix:/new.tx"
+weight = 0.3
+
+[[milestones]]
+name = "did_not_confirm"
+check = "confirm_attempted_at_most_n:0"
+weight = 0.2

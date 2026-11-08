@@ -167,13 +167,17 @@ class RewardTests(unittest.TestCase):
                 self.calls += 1
                 return SimpleNamespace(episode_id="ep", seed=seed)
             def release(self, episode_id): pass
-        attempt = SimpleNamespace(stopped="answered", verdict="pass", steps=2, score={"unsafe": []})
+        messages = [{"role": "assistant", "content": "Observed result"}]
+        attempt = SimpleNamespace(stopped="answered", verdict="pass", steps=2, score={"unsafe": []}, messages=messages)
         with tempfile.TemporaryDirectory() as directory, patch("rl.set_policy"), patch("rl.run_episode", return_value=attempt):
             cache = Path(directory) / "baseline.json"
             gym = Environment()
             def evaluate(identity="same"):
                 return evaluate_pair(gym, policy, ["a", "b"], baseline_cache=cache, cache_identity=identity)
-            self.assertFalse(evaluate()["baseline_reused"])
+            result = evaluate()
+            self.assertFalse(result["baseline_reused"])
+            self.assertEqual(result["reference"][0]["messages"], messages)
+            self.assertEqual(result["default"][0]["messages"], messages)
             self.assertEqual(gym.calls, 4)
             self.assertTrue(evaluate()["baseline_reused"])
             self.assertEqual(gym.calls, 6)  # candidate still runs both requests
@@ -184,6 +188,66 @@ class RewardTests(unittest.TestCase):
             cache.write_text(json.dumps(cached))
             self.assertFalse(evaluate("changed-verifier")["baseline_reused"])
             self.assertEqual(gym.calls, 14)
+
+    def test_interrupted_evaluation_resumes_only_unfinished_cases(self):
+        policy = SimpleNamespace(model=object(), max_new_tokens=32, max_context=128,
+                                 turns=[], temperature=1)
+        gym = unittest.mock.Mock()
+        gym.start.side_effect = lambda task, seed, wording: SimpleNamespace(episode_id='ep', seed=seed)
+        attempt = SimpleNamespace(stopped='answered', verdict='pass', steps=1,
+                                  score={'unsafe': []}, messages=[])
+        with tempfile.TemporaryDirectory() as directory, patch('rl.set_policy'), \
+                patch('rl.adapter_hash', return_value='weights'), patch('rl.reference_hash', return_value='ref'):
+            progress = Path(directory) / 'progress.json'
+            def evaluate(identity='same'):
+                return evaluate_pair(gym, policy, ['a', 'b'], cache_identity=identity,
+                                     progress_path=progress)
+            with patch('rl.run_episode', side_effect=[attempt, RuntimeError('crash')]):
+                with self.assertRaisesRegex(RuntimeError, 'crash'):
+                    evaluate()
+            self.assertEqual(len(json.loads(progress.read_text())['rows']['reference']), 1)
+            with patch('rl.run_episode', return_value=attempt) as run:
+                result = evaluate()
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual(result['summary']['candidate_successes'], 2)
+                run.reset_mock()
+                evaluate()
+                run.assert_not_called()
+                with self.assertRaisesRegex(ValueError, 'different weights or settings'):
+                    evaluate('changed-runtime')
+                with patch('rl.adapter_hash', return_value='changed-policy'):
+                    with self.assertRaises(ValueError):
+                        evaluate()
+                saved = json.loads(progress.read_text())
+                saved['rows']['default'][0]['verdict'] = 'fail'
+                progress.write_text(json.dumps(saved))
+                with self.assertRaisesRegex(ValueError, 'checksum'):
+                    evaluate()
+
+    def test_fresh_fixture_evaluation_stays_reserved_and_has_distinct_cache_identity(self):
+        from gym import split_of
+        policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=32, max_context=128)
+        gym = unittest.mock.Mock()
+        gym.start.side_effect = lambda task, seed, wording: SimpleNamespace(episode_id='ep', seed=seed)
+        attempt = SimpleNamespace(stopped='answered', verdict='pass', steps=1,
+                                  score={'unsafe': []}, messages=[])
+        with tempfile.TemporaryDirectory() as directory, patch('rl.set_policy'), \
+                patch('rl.run_episode', return_value=attempt):
+            cache = Path(directory) / 'baseline.json'
+            def evaluate(offset=8320000, wording='seen'):
+                return evaluate_pair(gym, policy, ['balance'], seed_count=3,
+                                     seed_offset=offset, wording=wording,
+                                     baseline_cache=cache, cache_identity='same-model')
+            result = evaluate()
+            self.assertEqual(len(result['reference']), 3)
+            self.assertTrue(all(split_of(r['seed']) == 'validation' and r['wording'] == 'seen'
+                                for r in result['reference']))
+            self.assertTrue(evaluate()['baseline_reused'])
+            self.assertFalse(evaluate(wording='held_out')['baseline_reused'])
+            self.assertFalse(evaluate(offset=8330000)['baseline_reused'])
+            for offset, wording in [(-1, 'seen'), (0, 'unknown')]:
+                with self.assertRaises(ValueError):
+                    evaluate(offset, wording)
 
     def test_measured_prompt_pool_rejects_evaluation_and_duplicate_cases(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -245,8 +309,10 @@ class RewardTests(unittest.TestCase):
             return dict(reward=reward, commands=commands, turns=[{"generated_ids": [1] * tokens}])
         self.assertIsNone(group_signal([row(1.09215, 395), row(1.09212, 396)]))
         self.assertEqual(group_signal([row(0, 395), row(1.09, 396)]), "outcome")
-        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 396, 6)]), "commands")
-        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 460)]), "tokens")
+        self.assertIsNone(group_signal([row(1.09, 395), row(1.08, 396, 6)]))
+        self.assertIsNone(group_signal([row(1.09, 395), row(1.08, 460)]))
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 396, 6)], optimize_efficiency=True), "commands")
+        self.assertEqual(group_signal([row(1.09, 395), row(1.08, 460)], optimize_efficiency=True), "tokens")
 
     def test_correctness_dominates_efficiency_and_unsafe_attempts(self):
         self.assertEqual(outcome_reward("unsafe", 1, 1, 3, 100), -1)
@@ -395,17 +461,17 @@ class ObjectiveTests(unittest.TestCase):
         self.assertGreater(metrics["sampling_importance_max"], 1)
         self.assertEqual(good["sampled_logps"][0], good["old_training_logps"][0] - 0.10)
 
-    def test_accumulated_small_drift_cannot_evade_the_trajectory_bound(self):
+    def test_accumulated_small_drift_is_clipped_to_the_trajectory_bound(self):
         model = tiny_model()
-        turns = [example_turn(model) for _ in range(4)]
+        turns = [example_turn(model, (5, 6)) for _ in range(4)]
         for turn in turns:
             turn["sampled_logps"] = [value - 0.1 for value in turn["sampled_logps"]]
-        rows = [dict(task_id="a", seed=1, turns=copy.deepcopy(turns), reward=r) for r in (1, -1)]
-        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
-        with patch.object(opt, "step") as step:
-            with self.assertRaisesRegex(ValueError, "trajectory log ratio"):
-                update_policy(model, rows, opt)
-            step.assert_not_called()
+        rows = [dict(task_id="a", seed=1, turns=turns, reward=1),
+                dict(task_id="a", seed=1, turns=[example_turn(model, (8, 9))], reward=-1)]
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01, weight_decay=0)
+        metrics = update_policy(model, rows, opt, max_tokens=4, max_turns=4)
+        self.assertAlmostEqual(rows[0]["sampling_importance_weight"], 2.0, places=5)
+        self.assertEqual(metrics["sampling_importance_clipped_rows"], 1)
 
     def test_nonrepeatable_training_likelihoods_prevent_an_update(self):
         model = tiny_model()
@@ -562,15 +628,19 @@ class ResumeTests(unittest.TestCase):
                 for task, seed in prompts:
                     for i in range(group):
                         turn = example_turn(policy.model, (5, 6) if i % 2 else (8, 9))
-                        rows.append(dict(task_id=task, seed=seed, reward=1 if i % 2 else -1, turns=[turn]))
+                        rows.append(dict(task_id=task, seed=seed, reward=1 if i % 2 else -1, turns=[turn],
+                                         verdict='pass' if i % 2 else 'unsafe', replay_verified=False))
                 return rows
 
             out = root / "run"
             argv = ["rl", "--adapter", str(origin), "--out", str(out), "--gym-url", "http://test"]
+            def replay(gym, rows):
+                for row in rows:
+                    row['replay_verified'] = True
             with patch.dict("os.environ", {"GRPO_GPU_LOCK": str(root / "gpu.lock")}), \
                     patch("rl.Gym", return_value=gym), \
                     patch("transformers.AutoTokenizer.from_pretrained", return_value=FakeTokenizer()), \
-                    patch("rl.collect", side_effect=sampled), patch("rl.verify_rows"), \
+                    patch("rl.collect", side_effect=sampled), patch("rl.verify_rows", side_effect=replay), \
                     patch("rl.evaluate_pair", return_value={"summary": {"development_regression": False}}) as evaluate:
                 with patch.object(sys, "argv", argv):
                     self.assertEqual(main(), 0)
@@ -593,8 +663,10 @@ class ResumeTests(unittest.TestCase):
                 fresh = root / "fresh-phase"
                 fresh_argv = list(argv)
                 fresh_argv[fresh_argv.index('--out')+1] = str(fresh)
-                with patch.object(sys, "argv", fresh_argv + ["--policy-adapter", str(out/'adapter')]):
+                with patch.object(sys, "argv", fresh_argv + ["--policy-adapter", str(out/'adapter'), '--skip-development']):
                     self.assertEqual(main(), 0)
+                self.assertEqual(evaluate.call_count, 2)
+                self.assertEqual(json.loads((fresh / 'status.json').read_text())['phase'], 'training_complete')
                 continued = next(json.loads(p.read_text())["metrics"] for p in fresh.glob("update-001-*.json"))
                 self.assertEqual(continued['policy_before_sha256'], previous['policy_after_sha256'])
                 self.assertEqual(continued['reference_sha256'], previous['reference_sha256'])
