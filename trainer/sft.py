@@ -630,6 +630,24 @@ def completion_token_weights(
     return rows
 
 
+def chunked_cross_entropy(logits, target, chunk=256):
+    """Per-token fp32 cross entropy without holding fp32 copies of all logits.
+
+    A long trajectory can label ~1,400 tokens; its fp32 logits, saved
+    log-softmax and gradient are each ~840 MiB over Qwen's 152k vocabulary.
+    That OOMed the 8 GiB card mid-epoch on 2026-11-08. Recomputing each chunk
+    in backward keeps one chunk in fp32 at a time; the values are unchanged.
+    """
+    import torch
+    from torch.utils.checkpoint import checkpoint
+
+    def loss(part, labels):
+        return torch.nn.functional.cross_entropy(part.float(), labels, reduction="none")
+
+    return torch.cat([checkpoint(loss, logits[i:i + chunk], target[i:i + chunk], use_reentrant=False)
+                      for i in range(0, len(target), chunk)])
+
+
 def reduce_completion_loss(per_token, target, token_weights):
     """Return one normalized weighted loss per example."""
     valid = target.ne(IGNORE)
@@ -893,10 +911,8 @@ def train(args, examples, tok, log=print) -> dict:
                         logits_to_keep=keep if one_pass else keep + 1,
                     )
                 if one_pass:
-                    logits = out.logits[0].float()
-                    per_token = torch.nn.functional.cross_entropy(
-                        logits, target, reduction="none"
-                    )
+                    logits = out.logits[0]
+                    per_token = chunked_cross_entropy(logits, target)
                     per_row = one_pass_turn_losses(
                         per_token, targets, span_of, example.spans, device=device,
                         prefix_tokens=getattr(args, "tool_prefix_tokens", 0),

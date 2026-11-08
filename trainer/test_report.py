@@ -270,6 +270,13 @@ class ReportGateTests(unittest.TestCase):
     def test_gate_fixtures(self):
         self.assertEqual(main(), 0, f"report gate failures: {_failures}")
 
+    def test_every_task_family_has_a_gate_bucket(self):
+        import re
+        from report import bucket_of
+        for path in (pathlib.Path(__file__).resolve().parents[1] / "tasks").glob("*.toml"):
+            level = int(re.search(r"^level = (\d+)", path.read_text(), re.M).group(1))
+            bucket_of(path.stem, level)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
