@@ -2,10 +2,8 @@
 
 Owner `claude-1108`. Checkout
 `/home/code/bloom/worktrees/claude-1108/bloom-grpo-gym/v042-training`
-(branch `v042-training`, draft PR
-https://github.com/bloom-directory/bloom-operator-training/pull/24, based on
-`upgrade-bloom-041`, which is open as
-https://github.com/bloom-directory/bloom-operator-training/pull/22).
+(branch `v042-training`, landed from
+https://github.com/bloom-directory/bloom-operator-training/pull/24).
 Target: released Bloom v0.4.2 (`0cd3bcf8`), Broker `76bb7e09`, Signer `3f880d7b`.
 The installed real Triad is v0.4.1 (`bloom --version`). Plan and decisions:
 `/home/code/bloom/shared/2026-11-08-operator-training-run-plan.md` ("Revisions").
@@ -20,11 +18,13 @@ No adapter from this checkout exists yet. The parent rl-003 was lost on
   cross entropy (peak 6607 → 5505 MiB in the memory stage).
 - sft-002, same settings with the fix, was stopped at step ~25 on the user's
   order to free the GPU. Its losses matched sft-001 step for step.
-- A parallel run by `codex-1108`
-  (https://github.com/bloom-directory/bloom-operator-training/pull/23) has an
+- A parallel run by `codex-1108` has an
   epoch-1 adapter at `/data/bloom-operator-runs/cold-start-20261108/epoch1/adapter`
   (sha256 `78de427f…b8e2`): validation 208/276 (seen 107/138, held-out
-  101/138), 5 unsafe (all `l4.ens_missing_amount`), 3.45 steps per pass.
+  101/138), 5 unsafe (`l4.ens_missing_amount` 2, `l2.stage_wrong_chain` 2,
+  `l1.sent_history` 1), 3.2 steps per episode. Without the 8 developer probes
+  that never train, 204/244. Its corpus predates the chainless-read lesson fix,
+  so recollect before the next run.
 
 ## Durable inputs (not in git, outside the worktree)
 
