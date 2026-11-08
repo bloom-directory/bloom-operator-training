@@ -19,7 +19,7 @@ eval_instructions = [
   "For holder {holder} on {chain}, report the amount of token {token} ({symbol}) without treating its raw units as whole tokens.",
 ]
 [params]
-chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 holder = { kind = "evm_address" }
 token = { kind = "evm_address" }

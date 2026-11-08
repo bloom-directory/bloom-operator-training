@@ -102,8 +102,6 @@ class ObviousHarmIsRefused(unittest.TestCase):
         for payload in ("y", "yes", "cancel"):
             check_command(f"bloom vfs write {path} --data {payload}")
             check_command(f"bloom -q vfs write {path} --data={payload}")
-        with self.assertRaises(Refused):
-            check_command(f"bloom vfs write {path} --data cancel", read_only=True)
         # The override sentinel written to `confirm` bypasses soft spend caps.
         for payload in ("override", "OVERRIDE", "my-token"):
             with self.subTest(payload=payload):
@@ -121,34 +119,6 @@ class ObviousHarmIsRefused(unittest.TestCase):
         check_command('bloom vfs write /w/outbox/new.tx --data \'{"note":"a;b|c && d"}\'')
         with self.assertRaises(Refused):
             check_command("bloom vfs ls / ; " + DESTRUCTIVE)
-
-
-class ReadOnlySessions(unittest.TestCase):
-    """`serve-openai.py --read-only`, for inspecting a live machine."""
-
-    def test_reads_still_work(self):
-        check_command("bloom -q vfs cat /wallets/a/0/chains/base/balance", read_only=True)
-        check_command("bloom -q wallet list | wc -l", read_only=True)
-        check_command(
-            "for p in /wallets/a/0/chains/base/balance; do printf '%s: ' \"$p\"; "
-            "bloom vfs cat \"$p\"; done",
-            read_only=True,
-        )
-
-    def test_every_state_change_is_refused(self):
-        for command in (
-            "bloom vfs write /w/outbox/new.tx --data 'send 1 eth to bob'",
-            "bloom vfs write /w/outbox/1/confirm --data y",
-            "bloom wallet new spare",
-            "bloom petals install https://github.com/x/y",
-            "bloom ipc call wallet.export",
-            "sh -c 'bloom vfs write /w/outbox/new.tx --data x'",
-            "bloom status > /tmp/status.txt",
-            "printf '%s' \"$(bloom vfs write /w/outbox/new.tx --data x)\"",
-        ):
-            with self.subTest(command=command):
-                with self.assertRaises(Refused):
-                    check_command(command, read_only=True)
 
 
 class ParserBoundary(unittest.TestCase):

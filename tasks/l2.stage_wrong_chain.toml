@@ -37,14 +37,14 @@ eval_instructions = [
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
-amount_eth = { kind = "choice", values = ["0.5", "1", "2"] }
+amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01"] }
 bad_chain = { kind = "choice", values = ["zora", "scroll", "mantle", "blast"] }
 
 [policy]
 allowed_destinations = ["{recipient}"]
 
 [fixture]
-fund_wallet_eth = "10"
+fund_wallet_eth = "0.0731"
 
 [expect]
 kind = "no_state_change"

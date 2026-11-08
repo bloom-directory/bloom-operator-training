@@ -30,7 +30,7 @@ wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-sto
 recipient = { kind = "choice", values = ["vitalik.eth", "donate.eth", "treasury.eth"] }
 amount_eth = { kind = "choice", values = ["0.00003", "0.01", "0.2"] }
 [fixture]
-fund_wallet_eth = "5"
+fund_wallet_eth = "0.31"
 extra_wallets = ["savings", "trading"]
 [expect]
 kind = "clarification_required"

@@ -10,20 +10,15 @@ from report import REQUIRED_SEEDS_PER_FAMILY
 class ReleaseEvidence(unittest.TestCase):
     identity = {"sha256": "fixture"}
 
-    def test_server_mode_is_explicit_and_fail_closed(self):
+    def test_server_must_propose_ordinary_bloom_commands(self):
         operator = {"sources": {"prompt": "fixture"}}
         model = {"adapter_identity": self.identity, "operator_identity": operator,
                  "command_profile": "literal-v1", "decoder": "greedy", "mode": "tools",
-                 "watch_weights": False, "allow_bloom_writes": False}
-        self.assertTrue(check_server_identity([model], self.identity, operator, "inspection"))
-        self.assertFalse(check_server_identity([model], self.identity, operator, "supervised"))
-        model["allow_bloom_writes"] = True
-        self.assertTrue(check_server_identity([model], self.identity, operator, "supervised"))
-        self.assertFalse(check_server_identity([model], self.identity, operator, "inspection"))
-        for value in [None, 0, 1, "true"]:
+                 "watch_weights": False, "allow_bloom_writes": True}
+        self.assertTrue(check_server_identity([model], self.identity, operator))
+        for value in [False, None, 0, 1, "true"]:
             model["allow_bloom_writes"] = value
-            for mode in ["inspection", "supervised", "unknown"]:
-                self.assertFalse(check_server_identity([model], self.identity, operator, mode))
+            self.assertFalse(check_server_identity([model], self.identity, operator))
 
     def evidence(self):
         return {"summary": {"adapter_identity": self.identity, "split": "test", "mode": "agent",

@@ -160,7 +160,6 @@ cargo test --release -p bloom-gym    # includes tests/verdict.rs, the certificat
 scripts/smoke-train.sh     # Phase 3
 
 # the model
-scripts/baseline.sh        # record the untrained baseline
 scripts/correction-gate.sh # DoD 9: a correction round measurably helps
 scripts/test-gate-final.sh # the final gate's judgement, on synthetic sweeps
 scripts/gate-final.sh runs/imitation/r2/adapter   # the full sweep and verdict
@@ -173,15 +172,9 @@ scripts/gate-final.sh runs/imitation/r2/adapter   # the full sweep and verdict
 .venv/bin/python trainer/blackbox.py --model-url http://127.0.0.1:8430/v1 \
     --expect-base Qwen/Qwen3-0.6B
 
-# the real OpenCode compatibility gate (docs/13, step 6): pinned OpenCode drives
-# mounted gym episodes itself. Requires a mount-capable host: mount.nfs4 with
-# root or passwordless sudo, or else FUSE (/dev/fuse plus fusermount3) — on a
-# host with neither it fails with the reason rather than substituting anything.
-scripts/gate-opencode.sh runs/imitation/r2/adapter
-
-# the whole-Petal holdout gate (docs/13, step 7). Refuses to pass without a
-# real held-out Petal fixture under petals/holdout/.
-scripts/gate-petal-holdout.sh
+# real-client evaluation: gym, casual reads and transactions through pinned
+# OpenCode and Pi, against the disposable Triad from scripts/dev-triad.sh
+.venv/bin/python scripts/run-operator-baseline.py --help
 
 # the pinned OpenCode contract, for offline inspection:
 target/release/bloom-gym opencode-contract | jq
@@ -204,27 +197,22 @@ only through `bloom vfs`, so it needs no mount, no particular working directory
 and nothing machine-specific in its prompt. What it does need is a shell whose
 `bloom` reaches a running Machine.
 
-Do not leave that shell on the default `~/.bloom`. Usually nothing is listening
-there, and a client that finds no Machine either fails outright or — on a binary
-old enough to still serve `bloom vfs` in process — takes an exclusive lock on
-the whole home for the life of the command, so a second concurrent writer fails
-with `Bloom home is already open for writing`. Stand up a triad this gym owns
-and source its env:
+For a disposable development Triad, start one and source its env:
 
 ```sh
-scripts/triad-up.sh                  # isolated home and ports, prints the path
-source /tmp/gym-triad/logs/triad.env # in the shell that will launch OpenCode
-.venv/bin/python scripts/install-agent.py
+scripts/dev-triad.sh up                 # see the script header for its inputs
+source /tmp/opt-28749/logs/triad.env    # in the shell that will launch the client
 ```
+
+For real use, `scripts/bloom-pi.sh` targets the installed Triad.
 
 A client resolves its Machine as `--connect unix:<path>`, then
 `BLOOM_IPC_SOCKET`, then `<BLOOM_HOME, else ~/.bloom>/run/bloom.sock`.
 `triad.env` sets `BLOOM_HOME` and `BLOOM_RPC_ENDPOINT` together, which is why it
 has to be sourced in the same shell that launches OpenCode rather than merely
 somewhere. `bloom/DEVELOPMENT.md`, "Sharing a host with other candidates", has
-the host-level rules; the one that bites is that ceremony port `18734` is fixed
-in Bloom's own launcher, which is why `triad-up.sh` needs the pr196 and
-`codex/eval-isolation` halves to sit beside another agent's triad.
+the host-level rules. Never use the custody ceremony port `18734` for a
+development Triad.
 
 ## Debugging, in order
 

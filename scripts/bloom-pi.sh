@@ -4,14 +4,6 @@
 # Bloom itself requires a human signature before funds move.
 set -euo pipefail
 
-OPERATOR_MODE=${BLOOM_OPERATOR_MODE:-supervised}
-SERVER_MODE_ARGS=()
-case "$OPERATOR_MODE" in
-    inspection) ;;
-    supervised) SERVER_MODE_ARGS+=(--allow-bloom-writes) ;;
-    *) echo "BLOOM_OPERATOR_MODE must be inspection or supervised." >&2; exit 64 ;;
-esac
-
 cd "$(dirname "$0")/.."
 
 PI_BIN=$(which pi 2>/dev/null || echo "/home/user/.local/share/mise/installs/pi/latest/pi/pi")
@@ -48,11 +40,21 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 
     mkdir -p runs/serve
+    echo "waiting for GPU availability (up to ${GPU_WAIT_SECONDS:-600} s)..." >&2
+    deadline=$((SECONDS + ${GPU_WAIT_SECONDS:-600}))
+    while ! BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} "$PY" -c 'import sys; sys.path.insert(0, "trainer"); from gpu import gpu_lease; import torch; gpu_lease(enabled=torch.cuda.is_available()).__enter__()' 2>runs/serve/gpu-wait.log; do
+        if (( SECONDS >= deadline )); then
+            echo "GPU not available; last reason:" >&2
+            tail -n 3 runs/serve/gpu-wait.log >&2
+            exit 1
+        fi
+        sleep 4
+    done
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-1280} \
+      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 "${SERVER_MODE_ARGS[@]}" \
+      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
     for _ in $(seq 1 600); do
@@ -66,27 +68,8 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 fi
 
-# A reused or fresh server must serve exactly this adapter, operator runtime
-# and write mode. Anything else fails closed.
-if ! "$PY" - "$MODEL_URL" "$ADAPTER" "$OPERATOR_MODE" <<'PY'
-import json
-import sys
-import urllib.request
-sys.path.insert(0, "trainer")
-from release_evidence import adapter_identity, check_server_identity, operator_identity
-url, adapter, mode = sys.argv[1:]
-with urllib.request.urlopen(url.rstrip("/") + "/v1/models", timeout=10) as reply:
-    advertised = json.load(reply).get("data", [])
-if not check_server_identity(advertised, adapter_identity(adapter), operator_identity(), mode):
-    served = advertised[0] if len(advertised) == 1 else {}
-    print(f"server at {url} does not serve {adapter} in {mode} mode "
-          f"(allow_bloom_writes={served.get('allow_bloom_writes')}); stop it or set MODEL_URL.",
-          file=sys.stderr)
-    sys.exit(1)
-PY
-then
-    exit 1
-fi
+# A reused or fresh server must serve exactly this adapter and operator runtime. Anything else fails closed.
+"$PY" scripts/check-served-adapter.py "$MODEL_URL" "$ADAPTER" || exit 1
 
 PI_CONFIG_DIR="$PWD/runs/pi-config"
 mkdir -p "$PI_CONFIG_DIR"

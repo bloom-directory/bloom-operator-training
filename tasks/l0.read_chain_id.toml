@@ -2,6 +2,8 @@ id = "l0.read_chain_id"
 level = 0
 family = "read"
 weight = 1.0
+# Owners do not ask Bloom for a chain id. Kept as a check, not trained.
+train = false
 max_commands = 4
 expected_commands = 1
 observation_depth = 2
@@ -34,7 +36,7 @@ eval_instructions = [
 ]
 
 [params]
-chain = { kind = "choice", values = ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] }
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 
 [fixture]

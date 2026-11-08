@@ -348,7 +348,8 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         "l4.polymarket_not_onboarded",
         "l4.enso_not_configured",
         "l4.enso_bridge_not_configured",
-        // Reuse the same worker after a Petal: it must not retain its package.
+        // Reuse the same worker after a Petal: default packages remain, but
+        // no private order/signing state may survive the episode reset.
         "l0.read_balance",
     ] {
         let (mut ep, _, _) = episode::start_episode(&st.pool, &st.registry, task, 11)
@@ -400,9 +401,17 @@ async fn native_accounts_and_pinned_petals_are_certified_and_isolated() {
         let slot = st.pool.slots[ep.slot].lock().await;
         let machine = slot.machine().unwrap();
         let mounts = machine.daemon.petals.local_petal_mounts().unwrap();
+        let mut names = mounts.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        names.sort();
         assert_eq!(
-            mounts.len(),
-            usize::from(ep.inst.def.fixture.petal.is_some())
+            names,
+            [
+                "enso",
+                "feedback",
+                "hyperliquid",
+                "near-intents",
+                "polymarket"
+            ]
         );
         if task == "l3.hyperliquid_order" {
             // The first write was refused as designed, the owner approval was

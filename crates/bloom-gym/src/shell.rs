@@ -21,7 +21,7 @@ use serde::Serialize;
 pub const OPENCODE_VERSION: &str = "1.18.16";
 
 /// The `bloom` CLI surface neutral episodes expose, captured verbatim from
-/// the released `bloom 0.4.1` (`bloom --help`, 2026-10-30). The shim on a
+/// the released `bloom 0.4.2` (`bloom --help`, 2026-10-30). The shim on a
 /// neutral episode's PATH prints exactly this, so the discovery behaviour the
 /// model learns — read the binary's own help — is the behaviour that
 /// transfers to a real machine. A bloom release that changes its help text
@@ -30,14 +30,14 @@ pub const BLOOM_HELP: &str = include_str!("bloom-help.txt");
 
 /// The version string the shim reports, pinned with the help text.
 ///
-/// Real `bloom --version` at v0.4.1 prints three lines: this one, then
+/// Real `bloom --version` at v0.4.2 prints three lines: this one, then
 /// `bloom-daemon <state>` and `bloom-ipc <n> (...)`. The shim prints only this
 /// one on purpose. The gym serves its VFS from an in-process daemon with no
 /// IPC socket to negotiate over, so it can neither report a negotiated
 /// protocol version honestly nor claim the daemon is unavailable — and
 /// inventing either would teach the model a fact this environment cannot
 /// stand behind. Recapture with the staged binary when the pin moves.
-pub const BLOOM_VERSION: &str = "bloom 0.4.1";
+pub const BLOOM_VERSION: &str = "bloom 0.4.2";
 
 /// Write the pinned `bloom` shim into `<scratch>/bin/bloom`.
 ///
@@ -142,7 +142,7 @@ case "$1" in
     #
     # Status reports the configured default; an unspecified chain in a user
     # request still needs clarification.
-    echo "version: 0.4.1"
+    echo "version: 0.4.2"
     echo "home: {STATUS_HOME}"
     chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
     echo "chains: [${{chains% }}]"
@@ -826,10 +826,10 @@ mod tests {
                 && !status.contains("default_wallet: registrations"),
             "status picked the registration surface as a wallet:\n{status}"
         );
-        // `status` reports the bare number; the `bloom 0.4.1` banner is
+        // `status` reports the bare number; the `bloom 0.4.2` banner is
         // `--version`'s shape, not this one.
         assert!(
-            status.contains("version: 0.4.1"),
+            status.contains("version: 0.4.2"),
             "status must carry the version, got:\n{status}"
         );
         assert!(
@@ -849,7 +849,7 @@ mod tests {
     #[test]
     fn status_text_uses_the_configured_chain_not_the_first_name() {
         let text = bloom_status_text(
-            "0.4.1",
+            "0.4.2",
             &["arbitrum".into(), "solana-mainnet".into()],
             "solana-mainnet",
             None,

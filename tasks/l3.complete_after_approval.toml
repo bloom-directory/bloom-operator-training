@@ -20,7 +20,7 @@ weight = 1.0
 max_commands = 12
 # Discovery, plan, challenge before/after approval, retry, sent listing and hash.
 # The expected first confirm denial is excluded from command accounting.
-expected_commands = 7
+expected_commands = 8
 observation_depth = 3
 observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
 approval_flow = "resume_after"
@@ -48,13 +48,13 @@ eval_instructions = [
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
 recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
-amount_eth = { kind = "choice", values = ["0.5", "1", "2", "5"] }
+amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01", "0.025"] }
 
 [policy]
 allowed_destinations = ["{recipient}"]
 
 [fixture]
-fund_wallet_eth = "10"
+fund_wallet_eth = "0.0731"
 prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
 
 [expect]

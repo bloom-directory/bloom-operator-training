@@ -700,5 +700,14 @@ class CorrectionMiningCoverage(unittest.TestCase):
         self.assertEqual(stats["student_pass"], 24)
 
 
+class TrainingTasks(unittest.TestCase):
+    def test_developer_probes_are_left_out_of_training_only(self):
+        from gym import training_tasks
+
+        rows = [{"id": "l1.holdings_casual", "train": True}, {"id": "l0.stat_writable", "train": False},
+                {"id": "old.server.row"}]
+        self.assertEqual([r["id"] for r in training_tasks(rows)], ["l1.holdings_casual", "old.server.row"])
+
+
 if __name__ == "__main__":
     unittest.main()

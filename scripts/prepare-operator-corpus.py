@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "trainer"))
-from gym import Gym
+from gym import Gym, training_tasks
 from supervisor import GymServer
 from trajectory import Corpus
 
@@ -33,7 +33,7 @@ def main():
         subprocess.run([sys.executable, "-u", "scripts/repair-operator-corpus.py",
                         "--corpus", args.corpus, "--out", str(destination)], check=True)
         gym = Gym(server.url)
-        families = sorted({row["id"] for row in gym.tasks()})
+        families = sorted({row["id"] for row in training_tasks(gym.tasks())})
         missing = Corpus(destination).missing_families(families)
         tasks = sorted(set(missing) | set(args.tasks.split(",")))
         subprocess.run([sys.executable, "-u", "trainer/collect.py", "demonstrate", "--teacher", "reference",

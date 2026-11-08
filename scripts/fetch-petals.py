@@ -16,7 +16,7 @@ def main():
         if not archive.exists():
             subprocess.run([
                 "gh", "release", "download", pin["version"], "--repo",
-                f'bloom-directory/bloom-petal-{pin["name"]}', "--pattern",
+                pin.get("repository", f'bloom-directory/bloom-petal-{pin["name"]}'), "--pattern",
                 archive.name, "--dir", str(dest),
             ], check=True)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()

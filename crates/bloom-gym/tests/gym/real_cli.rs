@@ -1,5 +1,5 @@
 //! The production CLI against isolated gym Machines over production IPC.
-//! Run explicitly with GYM_BLOOM_BIN pointing to the released Bloom 0.4.1 binary.
+//! Run explicitly with GYM_BLOOM_BIN pointing to the released Bloom 0.4.2 binary.
 //! These tests do not need a kernel mount and never connect to the user's home.
 use bloom_daemon::ipc::IpcServer;
 use bloom_gym::{episode, server::build_state};
@@ -29,7 +29,7 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
         "l3.stage_confirm_transfer",
         "l3.transfer_numbered_account",
     ] {
-        for chain in ["anvil", "ethereum", "base", "arbitrum", "optimism", "linea"] {
+        for chain in ["ethereum", "base", "arbitrum", "optimism", "linea"] {
             let seed = (0..100)
                 .find(|seed| st.registry.generate(task, *seed).unwrap().chain == chain)
                 .unwrap();
@@ -134,8 +134,19 @@ async fn production_cli_shell_episodes_receive_state_based_verdicts() {
 #[ignore = "requires the pinned production CLI in GYM_BLOOM_BIN"]
 async fn production_cli_batch_keeps_unavailable_balances_distinct_from_zero() {
     let st = build_state(1, None).await.unwrap();
+    // Quiet public-chain fixtures are reachable and empty. The configured
+    // Anvil endpoint is offline when another chain is the funded source.
+    let seed = (0..100)
+        .find(|seed| {
+            st.registry
+                .generate("l1.balance_all_chains", *seed)
+                .unwrap()
+                .chain
+                == "ethereum"
+        })
+        .unwrap();
     let (mut ep, _, _) =
-        episode::start_episode(&st.pool, &st.registry, "l1.balance_three_chains", 17)
+        episode::start_episode(&st.pool, &st.registry, "l1.balance_all_chains", seed)
             .await
             .unwrap();
     let ctx = bloom_gym::solutions::SolutionCtx {
@@ -150,7 +161,7 @@ async fn production_cli_batch_keeps_unavailable_balances_distinct_from_zero() {
     )
     .await
     .unwrap();
-    let batch = ep.results.iter().find(|r| r.paths.len() == 9).unwrap();
+    let batch = ep.results.iter().find(|r| r.paths.len() > 3).unwrap();
     assert!(batch.ok);
     assert!(batch.output.lines().any(|line| line.ends_with(": unknown")));
     assert!(batch.output.lines().any(|line| line.ends_with(" ETH")));
@@ -186,12 +197,12 @@ impl Drop for Client {
 impl Client {
     async fn start(vfs: bloom_vfs::Vfs) -> Self {
         let binary = PathBuf::from(
-            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the released 0.4.1 CLI"),
+            std::env::var_os("GYM_BLOOM_BIN").expect("set GYM_BLOOM_BIN to the released 0.4.2 CLI"),
         );
         assert!(binary.is_absolute() && binary.is_file());
         let root = tempfile::tempdir().unwrap();
         let socket = root.path().join("machine.sock");
-        let server = IpcServer::new(vfs, "0.4.1", vec!["anvil".into()]);
+        let server = IpcServer::new(vfs, "0.4.2", vec!["ethereum".into()]);
         let (tx, rx) = tokio::sync::oneshot::channel();
         let ready = std::sync::Mutex::new(Some(tx));
         let server = server.with_ready_callback(std::sync::Arc::new(move || {

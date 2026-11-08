@@ -56,6 +56,8 @@ pub struct GymBrokerFixture {
     accounts: Vec<DerivedAccountPublic>,
     // A real account-zero signing fixture beside the selected nonzero account.
     account_zero: Option<Arc<GymBrokerFixture>>,
+    // A real account-one signing fixture beside account zero so the wallet lists two accounts like a real home.
+    account_one: Option<Arc<GymBrokerFixture>>,
     solana_active: AtomicBool,
     wallet: String,
     policy: GymPolicy,
@@ -216,6 +218,10 @@ impl GymBrokerFixture {
         self.account_zero.as_ref().map(|zero| zero.address())
     }
 
+    pub fn account_one_address(&self) -> Option<String> {
+        self.account_one.as_ref().map(|one| one.address())
+    }
+
     pub fn solana_address(&self) -> String {
         bs58::encode(self.solana_signer.verifying_key().as_bytes()).into_string()
     }
@@ -282,6 +288,9 @@ impl GymBrokerFixture {
             accounts.extend(zero.public_accounts());
             // Array position must not become the model's account number.
             accounts.reverse();
+        }
+        if let Some(one) = &self.account_one {
+            accounts.extend(one.public_accounts());
         }
         accounts
     }
@@ -651,6 +660,12 @@ impl MachineBrokerService for GymBrokerFixture {
                             zero.accounts.iter().any(|a| a.key_ref == request.key_ref)
                         }) {
                             zero.as_ref()
+                        } else if let Some(one) = self
+                            .account_one
+                            .as_ref()
+                            .filter(|one| one.accounts.iter().any(|a| a.key_ref == request.key_ref))
+                        {
+                            one.as_ref()
                         } else if let Some(child) = child.as_ref() {
                             child.as_ref()
                         } else {
@@ -723,6 +738,16 @@ pub fn gym_broker_at_account(
     policy: GymPolicy,
     test_entropy_hex: &str,
     account_number: u32,
+) -> Result<(MachineBrokerClient, Arc<GymBrokerFixture>)> {
+    gym_broker_inner(wallet, policy, test_entropy_hex, account_number, true)
+}
+
+fn gym_broker_inner(
+    wallet: &str,
+    policy: GymPolicy,
+    test_entropy_hex: &str,
+    account_number: u32,
+    with_sibling: bool,
 ) -> Result<(MachineBrokerClient, Arc<GymBrokerFixture>)> {
     // Public test entropy only. Derive both curves through the pinned Signer
     // implementation; mnemonic/seed/private bytes never enter the VFS.
@@ -804,10 +829,15 @@ pub fn gym_broker_at_account(
                 address_encoding: encoding,
             });
     }
-    let account_zero = if account_number == 0 {
+    let account_zero = if account_number == 0 || !with_sibling {
         None
     } else {
-        Some(gym_broker(wallet, policy.clone(), test_entropy_hex)?.1)
+        Some(gym_broker_inner(wallet, policy.clone(), test_entropy_hex, 0, false)?.1)
+    };
+    let account_one = if account_number == 0 && with_sibling {
+        Some(gym_broker_inner(wallet, policy.clone(), test_entropy_hex, 1, false)?.1)
+    } else {
+        None
     };
     let fixture = Arc::new(GymBrokerFixture {
         active: AtomicBool::new(false),
@@ -816,6 +846,7 @@ pub fn gym_broker_at_account(
         key_ref: accounts[0].key_ref.clone(),
         accounts,
         account_zero,
+        account_one,
         solana_active: AtomicBool::new(true),
         wallet: wallet.to_string(),
         policy,

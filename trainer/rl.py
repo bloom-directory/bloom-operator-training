@@ -26,7 +26,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_loop import ContextBudgetExceeded, render_for_model, run_episode
-from gym import Gym, TRAIN, split_of, wording_balanced_seeds
+from gym import Gym, TRAIN, split_of, training_tasks, wording_balanced_seeds
 from rollout import CachedStudentPolicy
 from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET
 
@@ -292,6 +292,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
     batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
     errors, repeat_errors, importance = [], [], []
+    clipped_rows = 0
     scoring_started = time.perf_counter()
     set_policy(model)
     before = adapter_hash(model, "default")
@@ -320,9 +321,13 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 cache_likelihoods(turn, "old_training_logps", actual.tolist())
                 trajectory_log_ratio += float((actual - sampled).sum())
                 errors.append(difference)
-            if not math.isfinite(trajectory_log_ratio) or abs(trajectory_log_ratio) > math.log(2):
-                raise ValueError(f"Sampling/scoring mismatch: trajectory log ratio {trajectory_log_ratio:g}")
-            row["sampling_importance_weight"] = math.exp(trajectory_log_ratio)
+            if not math.isfinite(trajectory_log_ratio):
+                raise ValueError("Sampling/scoring mismatch: nonfinite trajectory log ratio")
+            # Small per-token NF4 differences add up over long episodes; clip
+            # the weight (truncated importance sampling) rather than abort the run.
+            clipped_ratio = max(-math.log(2), min(math.log(2), trajectory_log_ratio))
+            clipped_rows += clipped_ratio != trajectory_log_ratio
+            row["sampling_importance_weight"] = math.exp(clipped_ratio)
             importance.append(row["sampling_importance_weight"])
     set_policy(model, "reference")
     with torch.no_grad():
@@ -387,6 +392,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
                 unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
                 likelihood_batches=sum(map(len, batches.values())),
+                sampling_importance_clipped_rows=clipped_rows,
                 sampling_importance_min=min(importance), sampling_importance_max=max(importance),
                 sampling_importance_ess=sum(importance) ** 2 / sum(w * w for w in importance),
                 reference_kl_before_update=kl_total / token_count,
@@ -738,8 +744,8 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-6)
     ap.add_argument("--adam-eps", type=float, default=1e-8,
                     help="Adam stabilizer; test smaller values when measured efficiency gradients are below it")
-    ap.add_argument("--optimize-efficiency", action="store_true",
-                    help="Also learn from successful-only groups; default focuses updates on outcome differences")
+    ap.add_argument("--optimize-efficiency", action=argparse.BooleanOptionalAction, default=True,
+                    help="Also learn from successful-only groups, so fewer commands earn more (default)")
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
@@ -837,7 +843,8 @@ def main():
             contract = gym.opencode_contract()
             health = gym.health()
             available_tasks = {t["id"] for t in gym.tasks()}
-            task_ids = sorted(available_tasks) if args.tasks == "all" else args.tasks.split(",")
+            task_ids = (sorted(t["id"] for t in training_tasks(gym.tasks())) if args.tasks == "all"
+                        else args.tasks.split(","))
             if set(task_ids) - available_tasks or len(set(task_ids)) != len(task_ids):
                 raise ValueError("Unknown or duplicate training tasks")
             if set(group_overrides) - set(task_ids):

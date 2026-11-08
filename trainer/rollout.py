@@ -43,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent_loop import render_for_model, run_episode  # noqa: E402
-from gym import Gym, TRAIN, split_of, wording_balanced_seeds  # noqa: E402
+from gym import Gym, TRAIN, split_of, training_tasks, wording_balanced_seeds  # noqa: E402
 from policies import StudentPolicy  # noqa: E402
 
 #: Verdict bases. A pass is then scaled by how quickly it finished.
@@ -276,7 +276,7 @@ def main() -> int:
         health = gym.health()
         contract = gym.opencode_contract()
         tools = [contract["contract"]["tool_contract"]]
-        task_ids = ([t["id"] for t in gym.tasks()] if args.tasks == "all"
+        task_ids = ([t["id"] for t in training_tasks(gym.tasks())] if args.tasks == "all"
                     else [t for t in args.tasks.split(",") if t])
         prompts = prompts_for(task_ids, args.prompts_per_family, args.seed_offset)[: args.limit or None]
         units = [(task_id, seed, sample) for task_id, seed in prompts for sample in range(args.group)]
