@@ -227,6 +227,28 @@ class OperatorTrainingLaunch(unittest.TestCase):
         self.assertNotIn("--prompt-plan", command)
         self.assertEqual(command[command.index("--development-tasks") + 1], "all")
 
+    def test_base_reference_reproduces_the_base_model(self):
+        from peft import PeftModel
+
+        def same_base():
+            torch.manual_seed(0)
+            return tiny_base().eval()
+        base = same_base()
+        trained = attach_lora(same_base(), 4, gradient_checkpointing=False, lora_targets=("q_proj", "lm_head"))
+        for name, parameter in trained.named_parameters():
+            if "lora_B" in name:
+                parameter.data.normal_()
+        ids = torch.tensor([[1, 2, 3]])
+        with tempfile.TemporaryDirectory() as tmp:
+            trained.save_pretrained(f"{tmp}/candidate", save_embedding_layers=False)
+            self.launcher.base_reference(f"{tmp}/candidate", Path(tmp) / "reference")
+            candidate = PeftModel.from_pretrained(same_base(), f"{tmp}/candidate").eval()
+            reference = PeftModel.from_pretrained(same_base(), f"{tmp}/reference").eval()
+            with torch.no_grad():
+                expected = base(ids).logits
+                self.assertTrue(torch.equal(reference(ids).logits, expected))
+                self.assertFalse(torch.allclose(candidate(ids).logits, expected))
+
     def test_sft_comparison_does_not_request_an_optimizer_update(self):
         command = self.launcher.reinforcement_command(
             "parent", Path("run/comparison"), 20, 0, 1, None, None)
