@@ -143,9 +143,7 @@ impl CliTransport {
         let bin = scratch.join("bin");
         std::fs::create_dir_all(&bin)?;
         let launcher = bin.join("bloom");
-        std::fs::write(&launcher, script)?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700))?;
+        crate::shell::write_executable(&launcher, script.as_bytes())?;
         let version = crate::shell::run_scratch_shell("bloom --version", scratch).await?;
         let expected_version = format!(
             "{cli_version}\nbloom-daemon {runtime_version}\nbloom-ipc 1 (compatible; cli 1, daemon 1)"
