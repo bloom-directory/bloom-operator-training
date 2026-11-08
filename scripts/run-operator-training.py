@@ -52,7 +52,7 @@ def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prom
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--adapter", required=True)
+    p.add_argument("--adapter", help="parent adapter; omit to train from the base model")
     p.add_argument("--corpus", required=True, help="freshly collected corpus for the gym's pinned Bloom")
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
@@ -79,6 +79,8 @@ def main():
     p.add_argument("--max-len-cap", type=int, default=8192,
                    help="longest training context allowed; the memory stage probes it before training")
     args = p.parse_args()
+    if not args.adapter and (args.evaluate_only or args.rl_updates):
+        p.error("--evaluate-only and --rl-updates require --adapter")
     if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 0
             or (args.rl_minutes is not None and
                 (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
@@ -162,7 +164,7 @@ def main():
                     corpus.assert_matches(contract["verifier_revision"], contract["tool_schema_hash"], contract["environment_contract_hash"])
                     (out / "provenance.json").write_text(json.dumps({
                         "corpus_hash": corpus.content_hash(), "coverage": corpus.coverage(), "contract": contract,
-                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest(),
+                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest() if args.adapter else None,
                         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                     }, indent=2) + "\n")
                     common = ["trainer/sft.py", "--model", model, "--corpus", args.corpus,
@@ -177,8 +179,10 @@ def main():
                     if args.one_pass_per_trajectory:
                         common.append("--one-pass-per-trajectory")
                     if not args.resume_training:
-                        stage("memory", [*common, "--resume-adapter", args.adapter, "--out", str(out / "memory"), "--memory-check-only"])
-                    resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]
+                        parent = ["--resume-adapter", args.adapter] if args.adapter else []
+                        stage("memory", [*common, *parent, "--out", str(out / "memory"), "--memory-check-only"])
+                    resume = (["--resume-training", args.resume_training] if args.resume_training else
+                              ["--resume-adapter", args.adapter] if args.adapter else [])
                     stage("training", [*common, *resume, "--out", str(out / "training"), "--verify-reload"])
                     adapter = str(out / "training/adapter")
                 if args.evaluate_only:
@@ -186,6 +190,13 @@ def main():
                         "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
                         "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
                     status("evaluated", adapter=adapter, production_ready=False)
+                elif not args.adapter:
+                    evaluation = ["trainer/evaluate.py", "--model", model, "--levels", "all", "--mode", "agent",
+                                  "--wording", "both", "--split", "validation", "--even", "--n", str(args.validation_seeds)]
+                    stage("validation", [*evaluation, "--out", str(out / "base-validation.json")])
+                    stage("validation", [*evaluation, "--adapter", adapter, "--out", str(out / "candidate-validation.json")])
+                    status("evaluated", adapter=adapter, production_ready=False,
+                           next_action="Compare validation results and test the candidate against the real Triad")
                 else:
                     # Measure SFT on its own unless RL was explicitly selected.
                     # Positive update counts retain the soft stopping target.
