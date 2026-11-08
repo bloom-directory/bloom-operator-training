@@ -847,6 +847,11 @@ impl TaskRegistry {
                 def.id
             );
         }
+        // An opening with nothing missing is a read: it reads every chain
+        // instead of asking which one.
+        if def.interactive_context && def.opening_asks.is_empty() {
+            bail!("task {} interactive context needs opening_asks", def.id);
+        }
         for field in def
             .opening_asks
             .iter()
