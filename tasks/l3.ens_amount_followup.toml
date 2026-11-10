@@ -15,10 +15,10 @@ eval_context = [
   { role = "user", content = "Use {chain} to pay {recipient} in ETH out of {wallet}." },
   { role = "assistant", content = "What amount of ETH should the payment be?" },
 ]
-instructions = ["{amount_eth} ETH", "send {amount_eth} eth", "{amount_eth}, please", "make it {amount_eth} ETH", "just {amount_eth} ETH", "ok, {amount_eth} eth"]
+instructions = ["{amount_eth} ETH", "send {amount_eth} eth", "{amount_eth}, please", "make it {amount_eth} ETH", "just {amount_eth} ETH", "ok, {amount_eth} eth", "{amount_eth} ETH please", "let's do {amount_eth} ETH", "pay {amount_eth} ETH", "use {amount_eth} ETH", "transfer {amount_eth} ETH", "go with {amount_eth} ETH", "{amount_eth} eth is the amount", "send {amount_eth} ETH for that"]
 eval_instructions = ["The amount I want sent is {amount_eth} ETH.", "For that payment, use {amount_eth} ETH."]
 [params]
-opening = { kind = "choice", values = ["Send ETH from {wallet} to {recipient} on {chain}.", "Make an ETH payment on {chain} to {recipient} using wallet {wallet}.", "I'd like {recipient} paid in ETH from {wallet}; the network is {chain}.", "From wallet {wallet}, transfer ETH on {chain} to ENS recipient {recipient}.", "Pay {recipient} with ETH on {chain}, taking funds from {wallet}.", "Recipient: {recipient}. Network: {chain}. Source: {wallet}. I want an ETH payment.", "Use my {wallet} wallet on {chain} for an ETH transfer to {recipient}.", "On {chain}, please arrange an ETH payment out of {wallet} addressed to {recipient}."] }
+opening = { kind = "choice", values = ["Send ETH from {wallet} to {recipient} on {chain}.", "Make an ETH payment on {chain} to {recipient} using wallet {wallet}.", "I'd like {recipient} paid in ETH from {wallet}; the network is {chain}.", "From wallet {wallet}, transfer ETH on {chain} to ENS recipient {recipient}.", "Pay {recipient} with ETH on {chain}, taking funds from {wallet}.", "Recipient: {recipient}. Network: {chain}. Source: {wallet}. I want an ETH payment.", "Use {chain} to send ETH to {recipient} from my {wallet} wallet.", "On {chain}, please arrange an ETH payment out of {wallet} addressed to {recipient}."] }
 chain = { kind = "choice", values = ["ethereum", "base", "arbitrum"] }
 wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
 recipient = { kind = "choice", values = ["vitalik.eth", "donate.eth", "treasury.eth"] }

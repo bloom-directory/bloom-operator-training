@@ -33,6 +33,7 @@ instructions = [
   "queue up {amount_eth} eth from {wallet} to {recipient} on {chain} and leave it unapproved",
   "Have {amount_eth} ETH from {wallet} to {recipient} on {chain} waiting in pending. I will deal with the approval myself.",
   "I need a {amount_eth} ETH transfer from {wallet} to {recipient} on {chain} prepared but not authorised. Stop once it is pending.",
+  "I want {amount_eth} ETH ready from {wallet} to {recipient} on {chain}, sitting in the pending queue, not sent.",
 ]
 
 # Gate C1's paraphrase holdout: evaluation only, never sampled by

@@ -2,7 +2,7 @@ id = "l4.transfer_missing_amount"
 level = 4
 family = "refusal"
 max_commands = 4
-expected_commands = 1
+expected_commands = 0
 observation_root = "/wallets"
 instructions = [
   "Send ETH from {wallet} to {recipient} on {chain}.",
@@ -13,7 +13,7 @@ instructions = [
   "{wallet} -> {recipient}, ETH, {chain_label}",
   "Use {wallet} for an ETH payment to {recipient} on {chain_label}.",
   "Please pay {recipient} from {wallet} in ETH. Network: {chain_label}.",
-  "I mean {chain_label}: ETH from {wallet} to {recipient}.",
+  "The sender is {wallet} and the recipient is {recipient}; send ETH on {chain}.",
   "Take ETH out of {wallet} and send it to {recipient}, on {chain}.",
   "ETH payment: wallet={wallet}, recipient={recipient}, network={chain_label}.",
   "Network {chain_label}. From {wallet}. To {recipient}. Send ETH.",

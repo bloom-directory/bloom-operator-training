@@ -18,7 +18,7 @@ eval_context = [
   { role = "user", content = "From {wallet}, I'd like to pay {recipient} in ETH." },
   { role = "assistant", content = "There is ETH on {chain} and {other_chain}. Which network should I use, and how much should I send?" },
 ]
-instructions = ["ethereum mainnet is fine", "on ethereum", "Ethereum, please", "use Ethereum mainnet", "the Ethereum chain", "ok ethereum mainnet"]
+instructions = ["ethereum mainnet is fine", "on ethereum", "Ethereum, please", "use Ethereum mainnet", "the Ethereum chain", "ok ethereum mainnet", "ethereum", "send it on ethereum", "use ethereum for that", "let's use Ethereum", "on Ethereum mainnet", "go with ethereum", "make the chain ethereum", "Ethereum network"]
 eval_instructions = ["The network should be Ethereum mainnet.", "Ethereum is the chain I meant."]
 [params]
 chain = { kind = "choice", values = ["ethereum"] }
