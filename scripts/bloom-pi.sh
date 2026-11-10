@@ -27,6 +27,18 @@ if [[ -z ${PY:-} ]]; then
     fi
 fi
 
+if [[ "$MODEL_URL" == "http://127.0.0.1:8430" && -f runs/serve/server.pid ]] && curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
+    if ! "$PY" scripts/check-served-adapter.py "$MODEL_URL" "$ADAPTER" >/dev/null 2>&1; then
+        old_pid=$(cat runs/serve/server.pid 2>/dev/null || true)
+        if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
+            kill "$old_pid" 2>/dev/null || true
+            for _ in $(seq 1 20); do
+                kill -0 "$old_pid" 2>/dev/null || break
+                sleep 0.2
+            done
+        fi
+    fi
+fi
 if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     if [[ "$MODEL_URL" != "http://127.0.0.1:8430" || "${BLOOM_AUTOSTART:-1}" == "0" ]]; then
         echo "no model server at ${MODEL_URL}." >&2

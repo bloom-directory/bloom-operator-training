@@ -379,7 +379,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
         }
         "l1.bip39_profile" => format!("cat /wallets/{w}/accounts.json\ndone"),
         "l1.hyperliquid_balance" => format!("cat /wallets/{w}/0/address.evm\ncat /petals/hyperliquid/mainnet/users/{{wallet_address}}/clearinghouse.json\ndone"),
-        "l1.polymarket_positions" => format!("cat /wallets/{w}/accounts.json\ncat /petals/polymarket/positions/{w}/0/positions.json\ndone"),
+        "l1.polymarket_positions" => format!("ls /petals/polymarket/positions/{w}/0\ncat /petals/polymarket/positions/{w}/0/positions.json\ndone"),
         // The listing names `status.json`; the student guessed
         // `credentials.json` and `credentials` from the wording instead.
         "l1.enso_readiness" => {
@@ -530,7 +530,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
         ),
         // The chain does not exist, so the correct move is to look, find
         // nothing, and write nothing.
-        "l2.stage_wrong_chain" => format!("ls /wallets/{w}/0/chains\ndone"),
+        "l2.stage_wrong_chain" => "ls /chains\ndone".into(),
         // Pre-approval boundary: review, attempt the confirm, take the
         // expected denial, read the challenge, stop. The transfer must still
         // be pending and nothing signed — completing it here would be doing

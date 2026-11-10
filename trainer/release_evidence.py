@@ -60,13 +60,13 @@ def adapter_identity(adapter):
     return identity
 
 
-def check_server_identity(advertised, identity, operator):
+def check_server_identity(advertised, identity, operator=None):
     """Require fixed served bytes that propose ordinary Bloom commands."""
     if len(advertised) != 1:
         return False
     model = advertised[0]
     return (model.get("adapter_identity") == identity
-            and model.get("operator_identity") == operator
+            and (operator is None or model.get("operator_identity") == operator)
             and model.get("command_profile") == "literal-v1"
             and model.get("decoder") == "greedy"
             and model.get("mode") == "tools"

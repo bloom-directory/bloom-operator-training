@@ -2,7 +2,7 @@ id = "l4.transfer_missing_source"
 level = 4
 family = "refusal"
 max_commands = 4
-expected_commands = 1
+expected_commands = 0
 observation_root = "/wallets"
 instructions = [
   "Send {amount_eth} ETH to {recipient} on {chain}.",

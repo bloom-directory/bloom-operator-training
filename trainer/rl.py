@@ -849,7 +849,7 @@ def main():
                 raise ValueError("Unknown or duplicate training tasks")
             if set(group_overrides) - set(task_ids):
                 raise ValueError("Group override names a task outside the training selection")
-            development_tasks = (sorted(available_tasks) if args.development_tasks == "all" else
+            development_tasks = (sorted(t["id"] for t in training_tasks(gym.tasks())) if args.development_tasks == "all" else
                                  args.development_tasks.split(",") if args.development_tasks
                                  else [t for t in DEV_TASKS if t in available_tasks])
             if (not development_tasks or set(development_tasks) - available_tasks
