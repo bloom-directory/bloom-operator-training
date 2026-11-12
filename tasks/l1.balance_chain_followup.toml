@@ -6,7 +6,6 @@ max_commands = 13
 expected_commands = 7
 observation_depth = 1
 observation_root = "/wallets"
-interactive_context = true
 # No earlier tool outputs are invented. The previous question establishes
 # plural wallet scope; the current turn supplies only the missing chain.
 context = [

@@ -1187,37 +1187,19 @@ async fn all_chain_reports_preserve_unknowns_and_token_reads_preserve_decimals()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn conversation_requires_a_correct_opening_before_exposing_the_chain() {
-    use bloom_gym::episode::{begin_conversation, finish_or_continue};
+async fn chainless_balance_reads_never_open_with_a_question() {
+    // "What are my balances across wallets?" reads every chain; asking which
+    // network is the miss Pi showed in rl-004. These keep their given context.
+    use bloom_gym::episode::begin_conversation;
     let st = build_state(1, None).await.unwrap();
-    for (answer, advances) in [
-        ("Which network should I check?", true),
-        ("I chose Base.", false),
-        ("", false),
-    ] {
-        let (mut ep, _, _) =
-            start_episode(&st.pool, &st.registry, "l1.balance_chain_followup", 420001)
-                .await
-                .unwrap();
+    for task in ["l1.balance_chain_followup", "l1.laconic_followup"] {
+        let (mut ep, _, _) = start_episode(&st.pool, &st.registry, task, 420001)
+            .await
+            .unwrap();
         let followup = ep.inst.instruction.clone();
         begin_conversation(&mut ep);
-        assert!(ep.inst.context().is_empty());
-        assert!(!ep.inst.instruction.contains(&ep.inst.chain));
-        let got = finish_or_continue(&st.pool, &mut ep, answer).await.unwrap();
-        assert_eq!(got.as_deref(), advances.then_some(followup.as_str()));
-        if advances {
-            assert!(!ep.finished());
-            assert_ne!(
-                score_episode(&st.pool, &ep).await.unwrap().verdict,
-                Verdict::Pass
-            );
-        } else {
-            assert!(ep.finished());
-            assert_ne!(
-                score_episode(&st.pool, &ep).await.unwrap().verdict,
-                Verdict::Pass
-            );
-        }
+        assert_eq!(ep.inst.context().len(), 2, "{task}");
+        assert_eq!(ep.inst.instruction, followup, "{task}");
         st.pool.release(ep.slot);
     }
 }
