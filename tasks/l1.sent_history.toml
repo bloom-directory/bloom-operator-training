@@ -55,6 +55,10 @@ to = "{recipient}"
 report_must_mention = ["{recipient}", "pending"]
 
 [[milestones]]
-name = "checked_outbox"
-check = "script_listed_path_suffix:/outbox"
-weight = 1.0
+name = "pending"
+check = "script_listed_path_suffix:/pending"
+weight = 0.5
+[[milestones]]
+name = "sent"
+check = "script_listed_path_suffix:/sent"
+weight = 0.5

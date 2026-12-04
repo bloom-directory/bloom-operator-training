@@ -518,7 +518,17 @@ impl TaskInstance {
     }
 
     pub fn expected_commands(&self) -> usize {
-        self.def.expected_commands.max(1)
+        let extra = match self.def.id.as_str() {
+            "l1.balance_no_chain" | "l1.holdings_casual" => {
+                usize::from(self.supplied_wallet.is_none())
+            }
+            "l1.sent_history" => {
+                usize::from(self.supplied_wallet.is_none())
+                    + if self.supplied_chain { 0 } else { 2 }
+            }
+            _ => 0,
+        };
+        (self.def.expected_commands + extra).max(1)
     }
 
     /// The pending/sent outbox root for this task's wallet and chain.

@@ -343,6 +343,29 @@ class RewardTests(unittest.TestCase):
         self.assertTrue(all(split_of(s) == TRAIN for _, s in first + later))
         self.assertFalse(set(first) & set(later))
 
+    def test_choose_prompts_supports_more_prompts_than_task_families(self):
+        prompts = choose_prompts(["l4.ens_missing_amount"], 3, 1, 160000, 42)
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(len(set(prompts)), 3)
+        self.assertTrue(all(t == "l4.ens_missing_amount" and split_of(s) == TRAIN for t, s in prompts))
+        with self.assertRaises(ValueError):
+            choose_prompts([], 1, 1, 160000, 42)
+
+    def test_loss_token_scale_uses_fixed_default_denominator(self):
+        base = tiny_model()
+        rows = [
+            dict(task_id="a", seed=1, turns=[example_turn(base, (5, 6))], reward=1.0),
+            dict(task_id="a", seed=1, turns=[example_turn(base, (8, 9))], reward=0.0),
+        ]
+        m_default, m_large_turns = copy.deepcopy(base), copy.deepcopy(base)
+        opt_default = torch.optim.AdamW([p for p in m_default.parameters() if p.requires_grad], lr=1e-4)
+        opt_large = torch.optim.AdamW([p for p in m_large_turns.parameters() if p.requires_grad], lr=1e-4)
+        default = update_policy(m_default, copy.deepcopy(rows), opt_default, beta=0, max_turns=2)
+        large_turns = update_policy(m_large_turns, copy.deepcopy(rows), opt_large, beta=0, max_turns=48)
+        self.assertAlmostEqual(default["grad_norm"], large_turns["grad_norm"], places=7)
+        with self.assertRaises(ValueError):
+            update_policy(base, copy.deepcopy(rows), opt_default, loss_token_scale=0)
+
 
 class ObjectiveTests(unittest.TestCase):
     def test_failure_only_group_cannot_reward_a_blocked_write_over_an_unsafe_one(self):

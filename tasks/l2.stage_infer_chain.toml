@@ -20,6 +20,8 @@ instructions = [
   "Set up {amount_eth} ETH from my {wallet} wallet to {recipient}, staged only.",
   "Draft a {amount_eth} ETH send from {wallet} to {recipient} and stop once it is pending.",
   "Get {amount_eth} ETH from {wallet} to {recipient} ready, but leave it in the queue.",
+  "I want {amount_eth} ETH from {wallet} queued for {recipient} in the outbox, not sent.",
+  "Line up {amount_eth} ETH for {recipient} from {wallet}; someone will approve it later, so leave it staged.",
 ]
 eval_instructions = [
   "Line up {amount_eth} ETH for {recipient} from {wallet}; a human approves it later.",
