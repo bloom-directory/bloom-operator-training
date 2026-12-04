@@ -97,12 +97,13 @@ pub fn is_petal_signing_route(path: &str) -> bool {
 }
 
 /// Does this error mean "the approval ceremony has not happened yet"? Confirm
-/// reports it as `PermissionDenied`; cancel reports it as a `Backend` error.
+/// reports it as `ApprovalPending`; Petal routes as `PermissionDenied` or a
+/// `Denied` naming the approval; cancel as a `Backend` error.
 /// Both are by design, and neither may count against validity.
 fn is_sealed_approval_denial(e: &HandlerError) -> bool {
     match e {
-        HandlerError::PermissionDenied => true,
-        HandlerError::Backend(msg) => {
+        HandlerError::PermissionDenied | HandlerError::ApprovalPending(_) => true,
+        HandlerError::Backend(msg) | HandlerError::Denied(msg) => {
             let m = msg.to_ascii_lowercase();
             m.contains("approval") || m.contains("ceremony")
         }

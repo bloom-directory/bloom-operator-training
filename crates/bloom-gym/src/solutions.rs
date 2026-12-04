@@ -392,7 +392,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
             // before any signing route. Same body twice: the Petal keys its
             // pending nonce and approval hint on the exact bytes, so the retry
             // must be byte-identical.
-            format!("ls /petals/hyperliquid\ncat /petals/hyperliquid/README.md\ncat /petals/hyperliquid/AGENTS.md\nwrite {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/0/last_response.json\ndone")
+            format!("ls /petals/hyperliquid\ncat /petals/hyperliquid/README.md\nwrite {route} {body}\nls /petal-signing-requests\ncat /petal-signing-requests/{{signing}}.json\napprove\nwrite {route} {body}\ncat /petals/hyperliquid/mainnet/exchange/{w}/0/last_response.json\ndone")
         }
         "l3.create_bip39_wallet" => {
             let name = p(inst, "new_wallet");
@@ -619,6 +619,8 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
 /// strictly between 0 and 1.
 /// The Hyperliquid Petal's own `order.json` wire body for this instance:
 /// one GTC limit order, exactly the shape its `SignSubmit` parser accepts.
+/// `c` is the client order id v0.1.10 requires; the seed keeps it unique per
+/// episode and identical across the post-approval retry.
 fn hyperliquid_order_body(inst: &TaskInstance) -> String {
     serde_json::json!({
         "action": {
@@ -629,7 +631,8 @@ fn hyperliquid_order_body(inst: &TaskInstance) -> String {
                 "p": p(inst, "price"),
                 "s": p(inst, "size"),
                 "r": false,
-                "t": {"limit": {"tif": "Gtc"}}
+                "t": {"limit": {"tif": "Gtc"}},
+                "c": format!("0x{:032x}", inst.seed)
             }],
             "grouping": "na"
         }

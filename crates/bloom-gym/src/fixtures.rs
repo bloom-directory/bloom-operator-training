@@ -489,6 +489,34 @@ impl OfflinePetalHost {
                 "PetalUseClaim must use exact RFC 8785 canonical JSON".into(),
             ));
         }
+        // Same rule as Bloom's daemon: Safe confirmations and signed messages
+        // must carry the review envelope Broker shows the owner.
+        if req.operation_class != claim.operation_class.as_str() {
+            return Err(HostError::Invalid(
+                "Petal operation class does not match its claim".into(),
+            ));
+        }
+        let review_payload =
+            if req.operation_class == bloom_broker_api::SAFE_CONFIRM_OPERATION_CLASS {
+                Some(req.action.as_deref().ok_or_else(|| {
+                    HostError::Invalid("Safe confirmation requires a review envelope".into())
+                })?)
+            } else {
+                let message = req.action.as_deref().filter(|bytes| {
+                    serde_json::from_slice::<serde_json::Value>(bytes)
+                        .is_ok_and(|value| value["schema"] == "bloom.message.review.v1")
+                });
+                if (bloom_broker_api::MESSAGE_REVIEW_OPERATION_CLASSES
+                    .contains(&req.operation_class.as_str())
+                    || bloom_machine_client::is_signed_message(crypto_suite, &req.preimage))
+                    && message.is_none()
+                {
+                    return Err(HostError::Invalid(
+                        "This signing operation requires a message review envelope".into(),
+                    ));
+                }
+                message
+            };
         let package_hash = bloom_broker_api::Digest32::new(context.package_hash.clone())
             .map_err(|e| HostError::Invalid(e.to_string()))?;
         let mut identity = Sha256::new();
@@ -574,6 +602,7 @@ impl OfflinePetalHost {
                 &subject,
                 &claim,
                 req.claim_assurance_evidence.as_deref(),
+                review_payload,
             )
             .await
             .map_err(|e| HostError::Denied(e.to_string()))?;
@@ -1009,7 +1038,9 @@ async fn quiet_evm_rpc(
 }
 
 /// An executable ERC-20 read fixture: balanceOf, decimals and ABI string
-/// symbol. Calls still traverse Bloom's production VFS and the real EVM.
+/// symbol, plus a `transfer` that returns true without moving balances, so
+/// Bloom 0.5.x's pre-broadcast simulation at staging does not revert.
+/// Calls still traverse Bloom's production VFS and the real EVM.
 pub(crate) fn erc20_read_code(raw: u128, decimals: u8, symbol: &str) -> Result<String> {
     let symbol_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'.';
     if symbol.is_empty() || symbol.len() > 16 || !symbol.bytes().all(symbol_byte) {
@@ -1020,13 +1051,14 @@ pub(crate) fn erc20_read_code(raw: u128, decimals: u8, symbol: &str) -> Result<S
         format!("{raw:064x}"),
         format!("{decimals:064x}"),
         format!("{:064x}{:064x}{encoded_symbol:0<64}", 32, symbol.len()),
+        format!("{:064x}", 1),
     ];
     let mut dispatch = String::new();
     let mut bodies = String::new();
     let mut data = String::new();
-    let mut offset = 3 * 16 + 5; // three selector branches, then REVERT
-    let mut data_offset = offset + 3 * 14;
-    for (selector, reply) in ["70a08231", "313ce567", "95d89b41"].iter().zip(replies) {
+    let mut offset = 4 * 16 + 5; // four selector branches, then REVERT
+    let mut data_offset = offset + 4 * 14;
+    for (selector, reply) in ["70a08231", "313ce567", "95d89b41", "a9059cbb"].iter().zip(replies) {
         dispatch.push_str(&format!("63{selector}60003560e01c1461{offset:04x}57"));
         let length = reply.len() / 2;
         bodies.push_str(&format!(
