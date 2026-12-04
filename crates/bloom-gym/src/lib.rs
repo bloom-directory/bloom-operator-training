@@ -6,7 +6,6 @@ pub mod env;
 pub mod episode;
 pub mod exec;
 pub mod fixtures;
-pub mod fuse_mount;
 pub mod obs;
 pub mod score;
 pub mod server;

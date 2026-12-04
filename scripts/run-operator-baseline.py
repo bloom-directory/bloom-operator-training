@@ -127,7 +127,7 @@ def main():
         phase("casual", [sys.executable, "scripts/run-casual-eval.py", "--triad-env", args.triad_env,
                          "--adapter", adapter, "--out-record", str(args.out / "casual.md"),
                          "--out-json", str(args.out / "casual.json")], client_env)
-        for frontend in ("opencode", "pi"):
+        for frontend in ("pi",):
             phase(f"transactions-{frontend}", [sys.executable, "scripts/run-transaction-eval.py",
                   "--triad-env", args.triad_env, "--root", args.root, "--driver", args.driver,
                   "--adapter", adapter, "--frontend", frontend, "--model-url", model_url,

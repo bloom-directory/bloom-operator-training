@@ -99,14 +99,11 @@ class ContextAndUsage(unittest.TestCase):
         self.assertEqual(response["usage"], second)
         self.assertEqual(chunks[-1], "data: [DONE]\n\n")
 
-    def test_server_client_and_rl_advertise_the_same_budgets(self):
+    def test_server_and_rl_advertise_the_same_budgets(self):
         import inspect
-        from opencode_gate import opencode_config
         from rl import TracePolicy
-        limit = opencode_config("http://localhost/v1", "student")["provider"]["bloom"]["models"]["student"]["limit"]
-        self.assertEqual(limit, {"context": SERVER.CONTEXT_TOKEN_BUDGET, "output": SERVER.MAX_TOOL_REPLY_TOKENS})
-        self.assertEqual(inspect.signature(TracePolicy.__init__).parameters["max_context"].default, limit["context"])
-        self.assertEqual(SERVER.models()["data"][0]["context_length"], limit["context"])
+        self.assertEqual(inspect.signature(TracePolicy.__init__).parameters["max_context"].default, SERVER.CONTEXT_TOKEN_BUDGET)
+        self.assertEqual(SERVER.models()["data"][0]["context_length"], SERVER.CONTEXT_TOKEN_BUDGET)
 
 
 class ToolDescriptionParity(unittest.TestCase):

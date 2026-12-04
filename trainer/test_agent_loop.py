@@ -695,27 +695,6 @@ class OpenCodeContractDrift(unittest.TestCase):
                          {"command", "timeout", "workdir"})
         self.assertEqual(contract["opencode_version"], "1.18.16")
 
-    def test_the_installed_opencode_matches_the_pin(self):
-        import shutil
-        import subprocess
-
-        from pathlib import Path
-
-        pinned = Path(__file__).resolve().parents[1] / ".tools/opencode/node_modules/.bin/opencode"
-        binary = str(pinned) if pinned.is_file() else shutil.which("opencode")
-        if not binary:
-            raise unittest.SkipTest("opencode is not installed")
-        out = subprocess.run([binary, "--version"], capture_output=True,
-                             text=True, timeout=30)
-        version = out.stdout.strip()
-        if not version:
-            raise unittest.SkipTest("opencode --version printed nothing")
-        self.assertEqual(
-            version, "1.18.16",
-            f"installed opencode is {version}; re-pin the contract in "
-            f"crates/bloom-gym/src/shell.rs before collecting",
-        )
-
     def test_the_binary_uses_this_checkouts_dependency_pins(self):
         from gym import check_dependency_contract, GymError
 
