@@ -32,21 +32,22 @@ def assessment(summary):
     return "validation_passed", "launch this adapter with scripts/bloom-pi.sh against the real triad"
 
 
-def base_reference(adapter, out):
-    """Copy an adapter with every LoRA B zeroed: the base model in the adapter's saved runtime.
-
-    A run without a parent compares its candidate with this copy, so both sides
-    use the same NF4 loading, tokenizer and serving profile.
-    """
-    import shutil
-    from safetensors.torch import load_file, save_file
-    shutil.copytree(adapter, out)
-    weights = Path(out) / "adapter_model.safetensors"
-    tensors = load_file(weights)
-    if not all(".lora_A." in name or ".lora_B." in name for name in tensors):
-        raise ValueError("Only pure LoRA adapters have an exact base reference")
-    save_file({name: t.zero_() if ".lora_B." in name else t for name, t in tensors.items()}, weights)
-    return str(out)
+def resolve_training_defaults(args):
+    """Apply cold-start defaults when --adapter is omitted; continuation defaults otherwise."""
+    cold_start = not args.adapter
+    if args.epochs is None:
+        args.epochs = 2 if cold_start else 1
+    if args.lr is None:
+        args.lr = 1e-4 if cold_start else 3e-5
+    if args.head_lr is None:
+        args.head_lr = 1e-4 if cold_start else 3e-4
+    if args.per_family is None and cold_start:
+        args.per_family = 12
+    if args.max_len_cap is None:
+        args.max_len_cap = 9216 if cold_start else 8192
+    if args.one_pass_per_trajectory is None:
+        args.one_pass_per_trajectory = cold_start
+    return args
 
 
 def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
@@ -74,7 +75,7 @@ def main():
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
-    p.add_argument("--epochs", type=int, default=1)
+    p.add_argument("--epochs", type=int, default=None)
     p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and optional RL")
     p.add_argument("--rl-minutes", type=float,
                    help="explicit RL target after SFT; overrides the remaining shared time budget")
@@ -82,20 +83,20 @@ def main():
                    help="maximum RL updates; default 0 measures SFT against its parent before choosing further training")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
-                   help="balanced family count; default cycles every family up to the largest")
+                   help="balanced family count; default 12 for cold start, or cycles every family up to the largest")
     p.add_argument("--tool-frame-weight", type=float, default=16,
                    help="delimiter weight; keep 16 unless deliberately running an ablation")
     p.add_argument("--development-tasks", default=None,
                    help="comma-separated diagnostic families; default retains the broader comparison")
-    p.add_argument("--lr", type=float, default=3e-5)
-    p.add_argument("--head-lr", type=float, default=3e-4)
+    p.add_argument("--lr", type=float, default=None)
+    p.add_argument("--head-lr", type=float, default=None)
     p.add_argument("--validation-seeds", type=int, default=2)
     p.add_argument("--resume-training", default=None)
-    p.add_argument("--one-pass-per-trajectory", action="store_true",
-                   help="train each trajectory in one forward pass (see trainer/sft.py)")
-    p.add_argument("--max-len-cap", type=int, default=8192,
+    p.add_argument("--one-pass-per-trajectory", action=argparse.BooleanOptionalAction, default=None,
+                   help="train each trajectory in one forward pass (default on for cold start)")
+    p.add_argument("--max-len-cap", type=int, default=None,
                    help="longest training context allowed; the memory stage probes it before training")
-    args = p.parse_args()
+    args = resolve_training_defaults(p.parse_args())
     if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 0
             or (args.rl_minutes is not None and
                 (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
@@ -201,9 +202,7 @@ def main():
                     resume = ["--resume-training", args.resume_training] if args.resume_training else parent
                     stage("training", [*common, *resume, "--out", str(out / "training"), "--verify-reload"])
                     adapter = str(out / "training/adapter")
-                    reference = out / "base-reference"
-                    compared = args.adapter or (str(reference) if reference.exists() else base_reference(adapter, reference))
-                if args.evaluate_only:
+                if args.evaluate_only or (not args.adapter and not args.rl_updates):
                     stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
                         "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
                         "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])
@@ -214,7 +213,7 @@ def main():
                     remaining = (args.rl_minutes if args.rl_minutes is not None else
                                  max(1, args.minutes - (time.monotonic() - training_started) / 60 - 15))
                     rl = reinforcement_command(
-                        adapter if args.rl_updates else compared,
+                        adapter if args.rl_updates else args.adapter,
                         out / "reinforcement", remaining, args.rl_updates,
                         args.validation_seeds, args.prompt_plan, args.development_tasks)
                     if not args.rl_updates:

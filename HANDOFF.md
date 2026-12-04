@@ -2,7 +2,7 @@
 
 Owner `claude-1108`. Checkout
 `/home/code/bloom/worktrees/claude-1108/bloom-grpo-gym/v042-training`
-(branch `v042-training`, landed from
+(branch `v042-training`, PR
 https://github.com/bloom-directory/bloom-operator-training/pull/24).
 Target: released Bloom v0.4.2 (`0cd3bcf8`), Broker `76bb7e09`, Signer `3f880d7b`.
 The installed real Triad is v0.4.1 (`bloom --version`). Plan and decisions:
@@ -38,15 +38,13 @@ All under `/data/bloom-operator-runs/v042-training/`; `.venv`, `.tools` and
 
 ## Resume
 
-When the GPU is free, run detached:
-`setsid nohup /data/bloom-operator-runs/v042-training/resume.sh > /data/bloom-operator-runs/v042-training/logs/resume.log 2>&1 &`
+When the GPU is free, run cold-start SFT and validation detached from the repo root:
+`setsid nohup .venv/bin/python scripts/run-operator-training.py --corpus /data/bloom-operator-runs/v042-training/corpus/corpus.jsonl --bloom-bin /data/bloom-operator-runs/v042-training/target-bloom/debug/bloom --out /data/bloom-operator-runs/v042-training/sft-003 > /data/bloom-operator-runs/v042-training/logs/sft-003.log 2>&1 &`
 
-It trains `sft-003` (≈4.5 h), stops the launcher before its RL comparison,
-evaluates the candidate and `base-reference` with codex-1108's settings
-(`evaluate.py`, both wordings, 2 seeds; ≈100 min each), then runs three
-read-only Pi prompts through `scripts/bloom-pi.sh` against the real Triad
-(transcripts in `pi/`). The model server it starts keeps running; its PID is
-in `runs/serve/server.pid` of this checkout.
+It applies the cold-start defaults (≈4.5 h), validates the candidate with
+`trainer/evaluate.py` across both wordings and 2 seeds, and writes results to
+`sft-003/validation.json`. Then verify the chosen adapter with
+`scripts/bloom-pi.sh` against the real Triad.
 
 Done only when `scripts/bloom-pi.sh` opens Pi on the chosen adapter against
 the real Triad and real Bloom commands work. Never use ceremony port 18734.

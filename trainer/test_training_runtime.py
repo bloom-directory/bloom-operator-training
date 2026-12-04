@@ -239,27 +239,25 @@ class OperatorTrainingLaunch(unittest.TestCase):
         self.assertNotIn("--prompt-plan", command)
         self.assertEqual(command[command.index("--development-tasks") + 1], "all")
 
-    def test_base_reference_reproduces_the_base_model(self):
-        from peft import PeftModel
-
-        def same_base():
-            torch.manual_seed(0)
-            return tiny_base().eval()
-        base = same_base()
-        trained = attach_lora(same_base(), 4, gradient_checkpointing=False, lora_targets=("q_proj", "lm_head"))
-        for name, parameter in trained.named_parameters():
-            if "lora_B" in name:
-                parameter.data.normal_()
-        ids = torch.tensor([[1, 2, 3]])
-        with tempfile.TemporaryDirectory() as tmp:
-            trained.save_pretrained(f"{tmp}/candidate", save_embedding_layers=False)
-            self.launcher.base_reference(f"{tmp}/candidate", Path(tmp) / "reference")
-            candidate = PeftModel.from_pretrained(same_base(), f"{tmp}/candidate").eval()
-            reference = PeftModel.from_pretrained(same_base(), f"{tmp}/reference").eval()
-            with torch.no_grad():
-                expected = base(ids).logits
-                self.assertTrue(torch.equal(reference(ids).logits, expected))
-                self.assertFalse(torch.allclose(candidate(ids).logits, expected))
+    def test_cold_start_applies_cold_start_defaults_and_preserves_overrides(self):
+        cold = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter=None, epochs=None, lr=None, head_lr=None,
+            per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
+        ))
+        self.assertEqual((cold.epochs, cold.lr, cold.head_lr, cold.per_family, cold.max_len_cap, cold.one_pass_per_trajectory),
+                         (2, 1e-4, 1e-4, 12, 9216, True))
+        cont = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter="parent", epochs=None, lr=None, head_lr=None,
+            per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
+        ))
+        self.assertEqual((cont.epochs, cont.lr, cont.head_lr, cont.per_family, cont.max_len_cap, cont.one_pass_per_trajectory),
+                         (1, 3e-5, 3e-4, None, 8192, False))
+        override = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter=None, epochs=1, lr=5e-5, head_lr=2e-4,
+            per_family=4, max_len_cap=4096, one_pass_per_trajectory=False,
+        ))
+        self.assertEqual((override.epochs, override.lr, override.head_lr, override.per_family, override.max_len_cap, override.one_pass_per_trajectory),
+                         (1, 5e-5, 2e-4, 4, 4096, False))
 
     def test_sft_comparison_does_not_request_an_optimizer_update(self):
         command = self.launcher.reinforcement_command(
