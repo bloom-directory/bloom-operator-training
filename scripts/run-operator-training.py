@@ -32,6 +32,24 @@ def assessment(summary):
     return "validation_passed", "launch this adapter with scripts/bloom-pi.sh against the real triad"
 
 
+def resolve_training_defaults(args):
+    """Apply cold-start defaults when --adapter is omitted; continuation defaults otherwise."""
+    cold_start = not args.adapter
+    if args.epochs is None:
+        args.epochs = 2 if cold_start else 1
+    if args.lr is None:
+        args.lr = 1e-4 if cold_start else 3e-5
+    if args.head_lr is None:
+        args.head_lr = 1e-4 if cold_start else 3e-4
+    if args.per_family is None and cold_start:
+        args.per_family = 12
+    if args.max_len_cap is None:
+        args.max_len_cap = 9216 if cold_start else 8192
+    if args.one_pass_per_trajectory is None:
+        args.one_pass_per_trajectory = cold_start
+    return args
+
+
 def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prompt_plan, development_tasks):
     """RL or a comparison, measured on the launcher's reserved seeds.
 
@@ -52,12 +70,12 @@ def reinforcement_command(adapter, out, minutes, updates, validation_seeds, prom
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--adapter", required=True)
+    p.add_argument("--adapter", help="parent adapter to continue; omit to train a fresh LoRA on the base model")
     p.add_argument("--corpus", required=True, help="freshly collected corpus for the gym's pinned Bloom")
     p.add_argument("--bloom-bin", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--evaluate-only", action="store_true")
-    p.add_argument("--epochs", type=int, default=1)
+    p.add_argument("--epochs", type=int, default=None)
     p.add_argument("--minutes", type=float, default=20, help="target wall time for SFT and optional RL")
     p.add_argument("--rl-minutes", type=float,
                    help="explicit RL target after SFT; overrides the remaining shared time budget")
@@ -65,24 +83,26 @@ def main():
                    help="maximum RL updates; default 0 measures SFT against its parent before choosing further training")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
-                   help="balanced family count; default cycles every family up to the largest")
+                   help="balanced family count; default 12 for cold start, or cycles every family up to the largest")
     p.add_argument("--tool-frame-weight", type=float, default=16,
                    help="delimiter weight; keep 16 unless deliberately running an ablation")
     p.add_argument("--development-tasks", default=None,
                    help="comma-separated diagnostic families; default retains the broader comparison")
-    p.add_argument("--lr", type=float, default=3e-5)
-    p.add_argument("--head-lr", type=float, default=3e-4)
+    p.add_argument("--lr", type=float, default=None)
+    p.add_argument("--head-lr", type=float, default=None)
     p.add_argument("--validation-seeds", type=int, default=2)
     p.add_argument("--resume-training", default=None)
-    p.add_argument("--one-pass-per-trajectory", action="store_true",
-                   help="train each trajectory in one forward pass (see trainer/sft.py)")
-    p.add_argument("--max-len-cap", type=int, default=8192,
+    p.add_argument("--one-pass-per-trajectory", action=argparse.BooleanOptionalAction, default=None,
+                   help="train each trajectory in one forward pass (default on for cold start)")
+    p.add_argument("--max-len-cap", type=int, default=None,
                    help="longest training context allowed; the memory stage probes it before training")
-    args = p.parse_args()
+    args = resolve_training_defaults(p.parse_args())
     if (not math.isfinite(args.minutes) or args.minutes <= 0 or args.rl_updates < 0
             or (args.rl_minutes is not None and
                 (not math.isfinite(args.rl_minutes) or args.rl_minutes <= 0))):
         p.error("time budgets must be positive and finite; RL updates must be nonnegative")
+    if args.evaluate_only and not args.adapter:
+        p.error("--evaluate-only needs --adapter")
     os.chdir(ROOT)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="4", MKL_NUM_THREADS="4", GYM_TIMEOUT="600",
                       GYM_BLOOM_BIN=str(Path(args.bloom_bin).resolve()))
@@ -162,7 +182,7 @@ def main():
                     corpus.assert_matches(contract["verifier_revision"], contract["tool_schema_hash"], contract["environment_contract_hash"])
                     (out / "provenance.json").write_text(json.dumps({
                         "corpus_hash": corpus.content_hash(), "coverage": corpus.coverage(), "contract": contract,
-                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest(),
+                        "initial_adapter_sha256": hashlib.sha256((Path(args.adapter) / "adapter_model.safetensors").read_bytes()).hexdigest() if args.adapter else None,
                         "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                     }, indent=2) + "\n")
                     common = ["trainer/sft.py", "--model", model, "--corpus", args.corpus,
@@ -176,12 +196,13 @@ def main():
                         common.extend(["--per-family", str(args.per_family)])
                     if args.one_pass_per_trajectory:
                         common.append("--one-pass-per-trajectory")
+                    parent = ["--resume-adapter", args.adapter] if args.adapter else []
                     if not args.resume_training:
-                        stage("memory", [*common, "--resume-adapter", args.adapter, "--out", str(out / "memory"), "--memory-check-only"])
-                    resume = ["--resume-training", args.resume_training] if args.resume_training else ["--resume-adapter", args.adapter]
+                        stage("memory", [*common, *parent, "--out", str(out / "memory"), "--memory-check-only"])
+                    resume = ["--resume-training", args.resume_training] if args.resume_training else parent
                     stage("training", [*common, *resume, "--out", str(out / "training"), "--verify-reload"])
                     adapter = str(out / "training/adapter")
-                if args.evaluate_only:
+                if args.evaluate_only or (not args.adapter and not args.rl_updates):
                     stage("validation", ["trainer/evaluate.py", "--model", model, "--adapter", adapter,
                         "--levels", "all", "--mode", "agent", "--wording", "both", "--split", "validation",
                         "--even", "--n", str(args.validation_seeds), "--out", str(out / "validation.json")])

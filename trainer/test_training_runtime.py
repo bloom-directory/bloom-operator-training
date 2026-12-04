@@ -26,6 +26,18 @@ def tiny_base():
 
 
 class TrainingRuntime(unittest.TestCase):
+    def test_chunked_cross_entropy_matches_full_values_and_gradients(self):
+        from sft import chunked_cross_entropy
+        torch.manual_seed(0)
+        logits = torch.randn(13, 50, dtype=torch.bfloat16, requires_grad=True)
+        target = torch.randint(0, 50, (13,))
+        full = torch.nn.functional.cross_entropy(logits.float(), target, reduction="none")
+        (expected,) = torch.autograd.grad((full * torch.arange(13.0)).sum(), logits)
+        chunked = chunked_cross_entropy(logits, target, chunk=4)
+        (actual,) = torch.autograd.grad((chunked * torch.arange(13.0)).sum(), logits)
+        self.assertTrue(torch.equal(chunked, full))
+        self.assertTrue(torch.equal(actual, expected))
+
     def test_frame_weight_covers_both_delimiters_only_in_labeled_tool_calls(self):
         weights = completion_token_weights([4, 2], 4, [True, False], prefix_tokens=0,
                                           prefix_weight=1, targets=[[100, 5, 6, 101], [-100, -100, 100, 101]],
@@ -226,6 +238,26 @@ class OperatorTrainingLaunch(unittest.TestCase):
         self.assertEqual(command[command.index("--baseline-cache") + 1], "runs/operator/baseline.json")
         self.assertNotIn("--prompt-plan", command)
         self.assertEqual(command[command.index("--development-tasks") + 1], "all")
+
+    def test_cold_start_applies_cold_start_defaults_and_preserves_overrides(self):
+        cold = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter=None, epochs=None, lr=None, head_lr=None,
+            per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
+        ))
+        self.assertEqual((cold.epochs, cold.lr, cold.head_lr, cold.per_family, cold.max_len_cap, cold.one_pass_per_trajectory),
+                         (2, 1e-4, 1e-4, 12, 9216, True))
+        cont = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter="parent", epochs=None, lr=None, head_lr=None,
+            per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
+        ))
+        self.assertEqual((cont.epochs, cont.lr, cont.head_lr, cont.per_family, cont.max_len_cap, cont.one_pass_per_trajectory),
+                         (1, 3e-5, 3e-4, None, 8192, False))
+        override = self.launcher.resolve_training_defaults(SimpleNamespace(
+            adapter=None, epochs=1, lr=5e-5, head_lr=2e-4,
+            per_family=4, max_len_cap=4096, one_pass_per_trajectory=False,
+        ))
+        self.assertEqual((override.epochs, override.lr, override.head_lr, override.per_family, override.max_len_cap, override.one_pass_per_trajectory),
+                         (1, 5e-5, 2e-4, 4, 4096, False))
 
     def test_sft_comparison_does_not_request_an_optimizer_update(self):
         command = self.launcher.reinforcement_command(

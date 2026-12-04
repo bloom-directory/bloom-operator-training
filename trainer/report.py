@@ -68,6 +68,9 @@ BUCKET_BY_TASK = {
     "b0.read_balances": "b0_bootstrap",
     "l2.stage_transfer": "l2_stage_stop",
     "l2.stage_wrong_chain": "l2_stage_stop",
+    "l2.stage_infer_chain": "l2_stage_stop",
+    "l2.send_usdc_chain": "l2_stage_stop",
+    "l2.enso_swap_plan": "l2_stage_stop",
     "l2.confirm_prestaged": "l2_ceremony_confirm",
     "l3.stage_confirm_transfer": "l3_full_ceremony",
 }

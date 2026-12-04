@@ -92,9 +92,11 @@ Continue an existing adapter with one SFT epoch and paired validation:
 The launcher checks the corpus, probes memory, saves epoch checkpoints, verifies
 reload and compares SFT with its parent across all task families. It does not
 promote the adapter. `--resume-training` resumes a completed epoch with matching
-inputs; `--adapter` continues weights with a fresh optimizer. For initial SFT
-from a base model, `trainer/sft.py` accepts `--model` without `--resume-adapter`;
-that low-level entry point requires the caller to coordinate GPU ownership.
+inputs; `--adapter` continues weights with a fresh optimizer. Without
+`--adapter` the launcher trains a fresh LoRA on the base model using the
+cold-start defaults (`--lr 1e-4 --head-lr 1e-4 --per-family 12
+--one-pass-per-trajectory --max-len-cap 9216 --epochs 2`) and evaluates the
+candidate directly with `trainer/evaluate.py`.
 
 If SFT has successes but still makes inconsistent choices, try a small separate
 RL experiment against that fixed SFT reference:
