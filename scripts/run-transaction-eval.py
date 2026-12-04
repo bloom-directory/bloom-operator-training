@@ -204,7 +204,7 @@ def main():
     parser.add_argument("--root", required=True)
     parser.add_argument("--driver", required=True)
     parser.add_argument("--adapter", required=True)
-    parser.add_argument("--frontend", choices=["pi", "opencode"], required=True)
+    parser.add_argument("--frontend", choices=["pi"], default="pi")
     parser.add_argument("--model-url", default="http://127.0.0.1:9430")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cases", default="", help="comma-separated case IDs (default: all)")

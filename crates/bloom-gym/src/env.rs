@@ -169,54 +169,17 @@ pub struct EnvSlot {
     #[allow(dead_code)]
     anvil: AnvilGuard,
     pub rpc: AnvilRpc,
-    /// The live mount, declared *before* `home_root` so it drops first: the
-    /// handle's best-effort teardown must run while the mountpoint directory
-    /// still exists, or the `TempDir` cleanup walks into a live mount tree.
-    ///
-    /// NFS where the platform allows it, FUSE where it does not
-    /// (`fuse_mount.rs`); both are real kernel mounts of the live VFS.
-    mount: Option<crate::fuse_mount::AnyMount>,
     /// The worker's own temp root. Holds the scratch directory an episode's
     /// shell starts in; dropped on reset so an episode can never observe a
     /// previous episode's files.
     home_root: tempfile::TempDir,
-    /// Where this worker's daemon VFS is (or would be) mounted. One per
-    /// worker, created once at spawn, so two episodes can never observe each
-    /// other's mount (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 2).
+    /// Legacy mount path kept for scratch layout compatibility.
     mount_dir: PathBuf,
     /// The directory an episode's shell starts in: an ordinary working
-    /// directory with a `bin/` holding the pinned `bloom` shim, and nothing
+    /// directory with a `bin/` holding the pinned `bloom` launcher, and nothing
     /// else. Created empty on every reset; populated per episode in `arrange`.
     scratch_dir: PathBuf,
-    /// Why the last mount attempt failed, when it did. A worker whose platform
-    /// cannot mount (no `mount.nfs4`, no privileges) stays usable for `/exec`
-    /// and `/step` but refuses mounted episodes loudly rather than pretending.
-    mount_error: Option<String>,
     pub machine: Option<Machine>,
-}
-
-/// Can this host mount an NFS filesystem at all? Checked once per process;
-/// `mount.nfs4` present and either root or passwordless sudo.
-pub fn host_can_mount() -> bool {
-    let has_helper = [
-        "/sbin/mount.nfs4",
-        "/usr/sbin/mount.nfs4",
-        "/sbin/mount.nfs",
-    ]
-    .iter()
-    .any(|p| Path::new(p).exists());
-    if has_helper {
-        return true;
-    }
-    // `mount -t nfs4` needs root; the daemon also tries `sudo -n`. If either
-    // works the helper search path does not matter.
-    std::process::Command::new("sudo")
-        .args(["-n", "true"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 /// A loopback address with nothing behind it: port 1 is reserved and never
@@ -438,8 +401,6 @@ impl EnvSlot {
             home_root,
             mount_dir,
             scratch_dir,
-            mount: None,
-            mount_error: None,
             machine: None,
         })
     }
@@ -449,61 +410,14 @@ impl EnvSlot {
         &self.scratch_dir
     }
 
-    /// The shell's `HOME` on both lanes: the parent of the mount and of the
-    /// scratch directory, so `~/bloom` names the mount and the working
-    /// directory is an ordinary sibling of it.
+    /// The shell's `HOME` on both lanes.
     pub fn home_path(&self) -> &Path {
         self.home_root.path()
     }
 
-    /// The path this worker's VFS is mounted at. Valid only while
-    /// `mount_backend()` is `Some`; returned regardless so logs and episode
-    /// views can name it.
+    /// Legacy mount path kept for scratch layout compatibility.
     pub fn mount_path(&self) -> &Path {
         &self.mount_dir
-    }
-
-    /// `"nfs"` or `"fuse"` when this worker's VFS is really mounted, `None`
-    /// otherwise (with `mount_error` saying why). `None` never silently
-    /// downgrades to a fake directory: the mounted endpoints refuse the
-    /// episode instead.
-    pub fn mount_backend(&self) -> Option<&'static str> {
-        self.mount.as_ref().map(|m| m.backend())
-    }
-
-    pub fn mount_failure(&self) -> Option<&str> {
-        self.mount_error.as_deref()
-    }
-
-    /// Attach (or re-attach) this worker's mount to its daemon.
-    ///
-    /// The mountpoint is recreated empty on every reset, so the filesystem
-    /// shows exactly this episode's VFS and nothing older. NFS first (the
-    /// production path, `Daemon::mount`); FUSE as the real-filesystem
-    /// fallback for hosts without NFS privileges (`fuse_mount.rs`).
-    async fn remount(&mut self) -> Result<()> {
-        if let Some(old) = self.mount.take() {
-            let _ = old.unmount().await;
-        }
-        let dir = self.mount_dir.clone();
-        std::fs::remove_dir_all(&dir).ok();
-        std::fs::create_dir_all(&dir)?;
-        let machine = self
-            .machine
-            .as_ref()
-            .ok_or_else(|| anyhow!("cannot mount: slot has no machine"))?;
-        match crate::fuse_mount::mount_best(machine.daemon.vfs.clone(), &dir).await {
-            Ok(mount) => {
-                self.mount_error = None;
-                self.mount = Some(mount);
-                Ok(())
-            }
-            Err(e) => {
-                self.mount = None;
-                self.mount_error = Some(e.clone());
-                Err(anyhow!("mount worker VFS at {}: {e}", dir.display()))
-            }
-        }
     }
 
     /// Reset the chain and rebuild the machine. `docs/01-architecture.md`
@@ -632,15 +546,6 @@ impl EnvSlot {
             _home: home_path,
         });
 
-        // Mount the fresh daemon's VFS at this worker's mount point. A
-        // failure here does not fail the reset: `/exec` and `/step` episodes
-        // still work, and the mounted endpoints will say exactly why they
-        // refuse. Silent fallback to a stand-in directory is the one thing
-        // that must not happen (`docs/13`, contract 2: "Do not substitute a
-        // fake directory").
-        if let Err(e) = self.remount().await {
-            tracing::warn!(error = %e, "worker mount unavailable; mounted episodes disabled for this worker");
-        }
         Ok(())
     }
 
@@ -678,10 +583,6 @@ impl EnvSlot {
                 machine.enso_quotes.clone(),
             )?;
         }
-        // Mount only the finished router, rather than remounting after every package.
-        if let Err(error) = self.remount().await {
-            tracing::warn!(%error, "Petal fixture mount unavailable");
-        }
         Ok(())
     }
 
@@ -691,9 +592,6 @@ impl EnvSlot {
             .as_mut()
             .ok_or_else(|| anyhow!("reset before installing ENS records"))?;
         crate::fixtures::install_ens_fixture(&mut machine.daemon, records)?;
-        if let Err(error) = self.remount().await {
-            tracing::warn!(%error, "ENS fixture mount unavailable");
-        }
         Ok(())
     }
 }

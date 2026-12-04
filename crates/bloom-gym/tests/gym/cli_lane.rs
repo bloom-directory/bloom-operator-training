@@ -34,18 +34,10 @@ async fn state() -> Arc<AppState> {
     build_state(WORKERS, None).await.expect("build state")
 }
 
-fn shell_available(st: &AppState) -> bool {
-    // The explicitly selected production CLI reaches the same live VFS over
-    // episode IPC. It neither requires a kernel mount nor silently falls back
-    // to copied files; start_episode fails if that transport cannot start.
-    let ok = std::env::var_os("GYM_BLOOM_BIN").is_some() || st.pool.mounted_count() > 0;
+fn shell_available(_st: &AppState) -> bool {
+    let ok = std::env::var_os("GYM_BLOOM_BIN").is_some();
     if !ok {
-        eprintln!(
-            "SKIP: no production CLI selected and this host cannot mount by NFS or FUSE ({})",
-            st.pool
-                .last_mount_error()
-                .unwrap_or_else(|| "no mount helper / privileges".into())
-        );
+        eprintln!("SKIP: set GYM_BLOOM_BIN to run CLI-lane shell tests");
     }
     ok
 }

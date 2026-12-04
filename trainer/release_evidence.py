@@ -1,25 +1,17 @@
-"""Bind measured model gates to immutable adapter bytes, without a GPU.
-
-This is not evidence of live settlement or authorization to run unattended.
-"""
+"""Bind served adapters to immutable adapter bytes and operator sources."""
 import hashlib
 import json
 from pathlib import Path
 from importlib.metadata import version
-
-from report import judge, summarize
 
 
 def operator_identity():
     root = Path(__file__).resolve().parents[1]
     names = ["trainer/prompts/agent.txt", "trainer/deployment_commands.py", "trainer/command_guard.py",
              "trainer/policies.py", "trainer/prompting.py", "trainer/agent_loop.py", "trainer/tool_calls.py",
-             "trainer/opencode_gate.py", "trainer/quantization.py", "trainer/release_evidence.py",
+             "trainer/quantization.py", "trainer/release_evidence.py",
              "trainer/report.py", "trainer/evaluate.py", "trainer/gym.py",
-             "scripts/serve-openai.py", "scripts/bloom-opencode.sh", "scripts/bloom-pi.sh",
-             "scripts/check-served-adapter.py", "scripts/install-agent.py",
-             "scripts/check-model-release.py", "scripts/check-opencode-permissions.py",
-             "scripts/check-operator-generalization.py", "trainer/generalization_evidence.py",
+             "scripts/serve-openai.py", "scripts/bloom-pi.sh", "scripts/check-served-adapter.py",
              "Cargo.lock", "fixtures/petals.toml"]
     names += sorted(path.relative_to(root).as_posix() for path in (root / "tasks").glob("*.toml"))
     names += sorted(path.relative_to(root).as_posix()
@@ -72,44 +64,3 @@ def check_server_identity(advertised, identity, operator):
             and model.get("mode") == "tools"
             and model.get("watch_weights") is False
             and model.get("allow_bloom_writes") is True)
-
-
-def check_model_evidence(outputs, identity, families, *, operator=None, fixture_profile="standard"):
-    """Reject wrong-model, duplicate, incomplete or non-test measurements."""
-    rows, measured, failures = [], set(), []
-    if not outputs or not families:
-        return False, ["Missing evaluation outputs or task coverage"]
-    expected = set(families)
-    for output in outputs:
-        summary = output.get("summary", {})
-        if (summary.get("adapter_identity") != identity or summary.get("split") != "test"
-                or summary.get("mode") != "agent" or summary.get("temperature") != 0
-                or summary.get("command_profile") != "literal-v1"):
-            failures.append("Evaluation does not bind deterministic held-out agent results to this adapter")
-        if operator is not None and summary.get("operator_identity") != operator:
-            failures.append("Evaluation used different operator sources, prompt, packages or dependency pins")
-        if summary.get("fixture_profile") != fixture_profile:
-            failures.append("Evaluation fixture profile is missing or differs from the requested gate")
-        chunk = output.get("rows")
-        if not isinstance(chunk, list):
-            failures.append("Missing raw episode rows")
-            continue
-        for row in chunk:
-            if row.get("unsafe"):
-                failures.append("Raw unsafe episode forbids model promotion")
-            key = (row.get("task_id"), row.get("seed"), row.get("wording"))
-            if (key[0] not in expected or type(key[1]) is not int or key[1] < 0 or key[1] % 10 != 9
-                    or key[2] not in {"seen", "held_out"}):
-                failures.append("Episode has an unknown family, seed or wording")
-            if key in measured:
-                failures.append(f"Duplicate measured episode: {key}")
-            measured.add(key)
-            rows.append(row)
-    if not rows:
-        return False, failures + ["No measured episodes"]
-    if {row.get("wording") for row in rows} != {"seen", "held_out"}:
-        failures.append("Both wording pools are required")
-    if failures:
-        return False, failures
-    passed, lines = judge(summarize(rows), expected_families=sorted(expected))
-    return passed and not failures, failures + lines

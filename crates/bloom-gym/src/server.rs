@@ -113,9 +113,9 @@ async fn healthz(State(st): State<Arc<AppState>>) -> Json<Health> {
         verifier_revision: verifier_revision(),
         episode_ttl_s: crate::episode::EPISODE_TTL.as_secs(),
         episode_max_lifetime_s: crate::episode::EPISODE_MAX_LIFETIME.as_secs(),
-        workers_mounted: st.pool.mounted_count(),
+        workers_mounted: 0,
         cli_transport_configured: std::env::var_os("GYM_BLOOM_BIN").is_some(),
-        mount_error: st.pool.last_mount_error(),
+        mount_error: None,
         opencode_version: crate::shell::OPENCODE_VERSION,
         fixture_profile: st.registry.fixture_profile().as_str(),
     })
@@ -237,11 +237,9 @@ async fn create_episode(
             wording: wording.as_str(),
             start: ep.inst.start.as_str(),
             mount_path: Some(launch_dir.to_string_lossy().into_owned()),
-            mount_backend: slot.mount_backend(),
+            mount_backend: None,
             shell_transport: if slot.cli_transport.is_some() {
                 "ipc"
-            } else if slot.mount_backend().is_some() {
-                "mount"
             } else {
                 "unavailable"
             },
@@ -512,11 +510,12 @@ async fn tool_endpoint() -> Json<serde_json::Value> {
 /// schema, the verifier revision, the mount policy and the prompt version —
 /// and one fingerprint over the lot. A corpus records this fingerprint;
 /// two runs whose fingerprints differ cannot be merged.
-async fn opencode_contract_endpoint(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    // The real backend, not an assumed one. A corpus collected against a FUSE
-    // mount and one collected against an NFS mount are different environments,
-    // and `environment_contract_hash` is the field that has to say so.
-    let mount_backend = st.pool.mount_backend().unwrap_or("unavailable");
+async fn opencode_contract_endpoint(State(_st): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let mount_backend = if std::env::var_os("GYM_BLOOM_BIN").is_some() {
+        "ipc"
+    } else {
+        "unavailable"
+    };
     let contract = crate::shell::environment_contract(
         &verifier_revision(),
         mount_backend,
@@ -552,7 +551,6 @@ fn implementation_hash() -> String {
         include_str!("main.rs"),
         include_str!("shell.rs"),
         include_str!("cli_transport.rs"),
-        include_str!("fuse_mount.rs"),
         include_str!("score.rs"),
         include_str!("action.rs"),
         include_str!("exec.rs"),

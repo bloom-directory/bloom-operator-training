@@ -14,7 +14,6 @@ bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev =
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
 bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "0cd3bcf84383d80fa9b1fd1a3709345b75a13a14", features = ["unsigned-audit-test-seam"] }
-bloom-mount      = { git = "https://github.com/bloom-directory/bloom.git", rev = "0cd3bcf84383d80fa9b1fd1a3709345b75a13a14" }
 bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "0cd3bcf84383d80fa9b1fd1a3709345b75a13a14" }
 bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "0cd3bcf84383d80fa9b1fd1a3709345b75a13a14" }
 bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "0cd3bcf84383d80fa9b1fd1a3709345b75a13a14" }
@@ -48,4 +47,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
 serde_jcs = "0.2"
 async-trait = "0.1"
-fuser = "0.18.0"

@@ -39,14 +39,6 @@ pub const EPISODE_TTL: Duration = Duration::from_secs(300);
 pub const EPISODE_MAX_LIFETIME: Duration = Duration::from_secs(7200);
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The throwaway fixture `Pool::warm_mounts` resets each worker to so it can
-/// mount at startup. `ethereum` is a real default chain and the wallet is
-/// from the same pool as the tasks', so this is an ordinary reset and not a
-/// special code path; the first real episode resets over it immediately.
-const WARM_WALLET: &str = "alice";
-const WARM_CHAIN: &str = "ethereum";
-const WARM_BLOCK_TIME: u64 = 1_700_000_000;
-
 pub struct Episode {
     pub id: String,
     pub slot: usize,
@@ -130,49 +122,6 @@ pub struct Pool {
     free_tx: mpsc::UnboundedSender<usize>,
     free_rx: Mutex<mpsc::UnboundedReceiver<usize>>,
     free_count: AtomicU64,
-    /// Workers whose daemon VFS is currently mounted — NFS where the host
-    /// allows it, FUSE where it does not. Maintained by the startup warm-up
-    /// and the reset path, read by `/healthz` without taking any slot lock: a
-    /// health check must never wait on a busy worker.
-    mounted_count: AtomicU64,
-    /// The backend the live mounts actually use (`"nfs"` or `"fuse"`), so the
-    /// environment contract can name the real one instead of assuming.
-    mount_backend: std::sync::Mutex<Option<&'static str>>,
-    last_mount_error: std::sync::Mutex<Option<String>>,
-}
-
-impl Pool {
-    fn mounted_add(&self, backend: &'static str) {
-        self.mounted_count.fetch_add(1, Ordering::SeqCst);
-        *self.mount_backend.lock().unwrap() = Some(backend);
-    }
-
-    fn mounted_sub(&self, why: &str) {
-        let left = self
-            .mounted_count
-            .fetch_sub(
-                self.mounted_count.load(Ordering::SeqCst).min(1),
-                Ordering::SeqCst,
-            )
-            .saturating_sub(1);
-        if left == 0 {
-            *self.mount_backend.lock().unwrap() = None;
-        }
-        *self.last_mount_error.lock().unwrap() = Some(why.to_string());
-    }
-
-    pub fn mounted_count(&self) -> usize {
-        self.mounted_count.load(Ordering::SeqCst) as usize
-    }
-
-    /// `"nfs"` or `"fuse"` while any worker is mounted, `None` otherwise.
-    pub fn mount_backend(&self) -> Option<&'static str> {
-        *self.mount_backend.lock().unwrap()
-    }
-
-    pub fn last_mount_error(&self) -> Option<String> {
-        self.last_mount_error.lock().unwrap().clone()
-    }
 }
 
 impl Pool {
@@ -187,70 +136,12 @@ impl Pool {
             slots.push(Arc::new(Mutex::new(h.await??)));
             free_tx.send(i)?;
         }
-        let pool = Self {
+        Ok(Self {
             slots,
             free_tx,
             free_rx: Mutex::new(free_rx),
             free_count: AtomicU64::new(workers as u64),
-            mounted_count: AtomicU64::new(0),
-            mount_backend: std::sync::Mutex::new(None),
-            last_mount_error: std::sync::Mutex::new(None),
-        };
-        pool.warm_mounts().await;
-        Ok(pool)
-    }
-
-    /// Mount every worker once, at startup.
-    ///
-    /// Mounting needs a daemon and a daemon only exists after a reset, so
-    /// before this the counters moved for the first time inside `arrange`.
-    /// That made `workers_mounted` answer "has an episode run yet" when every
-    /// reader of it asks "can this host serve mounted episodes at all":
-    /// a freshly started server reported `workers_mounted: 0` on a host that
-    /// mounts perfectly well, `tests/mounted_shell.rs` skipped every mount
-    /// test as unmountable — passing vacuously — and `gate-final.sh`'s
-    /// `MODE=agent` pre-flight refused to start the sweep. The answer is
-    /// produced by actually mounting rather than by a proxy for it, so a host
-    /// that reports mounted really is mounted (`docs/13`, contract 2).
-    ///
-    /// A failure here is not fatal: `/exec` and `/step` episodes still run, and
-    /// the mounted endpoints refuse loudly with the recorded reason.
-    async fn warm_mounts(&self) {
-        let probes: Vec<_> = self
-            .slots
-            .iter()
-            .cloned()
-            .map(|slot| {
-                tokio::spawn(async move {
-                    let mut s = slot.lock().await;
-                    if let Err(e) = s
-                        .reset(
-                            WARM_WALLET,
-                            WARM_CHAIN,
-                            crate::broker::GymPolicy::default(),
-                            WARM_BLOCK_TIME,
-                        )
-                        .await
-                    {
-                        return (None, Some(e.to_string()));
-                    }
-                    (s.mount_backend(), s.mount_failure().map(|e| e.to_string()))
-                })
-            })
-            .collect();
-        for probe in probes {
-            let (backend, why) = match probe.await {
-                Ok(v) => v,
-                Err(e) => (None, Some(e.to_string())),
-            };
-            match backend {
-                Some(backend) => self.mounted_add(backend),
-                None => {
-                    *self.last_mount_error.lock().unwrap() =
-                        Some(why.unwrap_or_else(|| "unknown".into()));
-                }
-            }
-        }
+        })
     }
 
     pub fn total(&self) -> usize {
@@ -344,7 +235,6 @@ async fn arrange(
     slot_idx: usize,
 ) -> Result<(PreState, String, String)> {
     let mut slot = pool.slots[slot_idx].lock().await;
-    let was_mounted = slot.mount_backend().is_some();
     let mut policy = inst.policy.clone();
     if inst.def.id == "l3.create_and_fund_bip39" {
         // Fixture arrangement only: the owner's policy explicitly permits
@@ -383,12 +273,6 @@ async fn arrange(
     .await?;
     if !inst.ens_records.is_empty() {
         slot.install_ens_fixture(&inst.ens_records).await?;
-    }
-    let mount_error = slot.mount_failure().map(|e| e.to_string());
-    match (was_mounted, slot.mount_backend()) {
-        (false, Some(backend)) => pool.mounted_add(backend),
-        (true, None) => pool.mounted_sub(&mount_error.unwrap_or_else(|| "unknown".into())),
-        _ => {}
     }
 
     let rpc = slot.rpc.clone();
@@ -1114,14 +998,9 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     }
     let slot = pool.slots[ep.slot].lock().await;
     let mount_path = slot.mount_path().to_path_buf();
-    if slot.mount_backend().is_none() && slot.cli_transport.is_none() {
-        let why = slot
-            .mount_failure()
-            .unwrap_or("mount was never established");
+    if slot.cli_transport.is_none() {
         bail!(
-            "this host cannot serve mounted episodes: {why}. The mounted shell lane \
-             requires a real mount — NFS where the host allows it, FUSE otherwise; \
-             refusing to substitute a stand-in directory"
+            "shell episodes require GYM_BLOOM_BIN to point to the pinned bloom CLI binary"
         );
     }
     let neutral = ep.inst.start.is_bootstrap();

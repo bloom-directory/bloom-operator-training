@@ -4,27 +4,9 @@ import subprocess
 import unittest
 
 
-class ReleaseLauncher(unittest.TestCase):
-    def test_client_overrides_are_refused_before_startup(self):
-        script = Path(__file__).resolve().parents[1] / "scripts" / "bloom-opencode.sh"
-        for arguments in [["run", "--auto", "read balances"], ["--auto=true"],
-                          ["--model", "other/model"], ["-mother/model"],
-                          ["--agent=other"], ["run", "--attach=http://example.invalid"],
-                          ["attach", "http://example.invalid"], ["run", "--share", "balances"]]:
-            with self.subTest(arguments=arguments):
-                result = subprocess.run(["bash", str(script), *arguments], capture_output=True,
-                                        text=True, timeout=5)
-                self.assertEqual(result.returncode, 64, result.stderr)
-                self.assertNotIn("starting Bloom model server", result.stderr)
-
-
 class Launchers(unittest.TestCase):
     def test_pi_refuses_a_reused_server_without_writes_or_with_another_adapter(self):
         self.check_launcher("bloom-pi.sh", "pi", "#!/bin/sh\necho PI_STARTED\n", "PI_STARTED")
-
-    def test_opencode_refuses_a_reused_server_without_writes_or_with_another_adapter(self):
-        fake = '#!/bin/sh\n[ "$1" = --version ] && { echo 1.18.16; exit 0; }\necho OPENCODE_STARTED\n'
-        self.check_launcher("bloom-opencode.sh", "opencode", fake, "OPENCODE_STARTED")
 
     def check_launcher(self, script, binary, fake, started):
         import http.server
@@ -89,19 +71,6 @@ class Launchers(unittest.TestCase):
 
 
 class OperatorIdentity(unittest.TestCase):
-    def test_scripted_bash_permission_requires_a_development_scope(self):
-        from opencode_gate import scripted_dev_bash_allowed
-        self.assertFalse(scripted_dev_bash_allowed({}))
-        env = dict(BLOOM_OPERATOR_SCRIPTED_DEV="1", BLOOM_TRIAD_DEVELOPER_ROOT="/tmp/operator-test/dev",
-                   BLOOM_HOME="/tmp/operator-test/dev/home", BLOOM_RPC_ENDPOINT="unix:/tmp/operator-test/m.sock",
-                   BLOOM_TRIAD_DEV_CEREMONY_ORIGIN="http://localhost:28749")
-        self.assertTrue(scripted_dev_bash_allowed(env))
-        for field, value in [("BLOOM_TRIAD_DEV_CEREMONY_ORIGIN", "http://localhost:18734"),
-                             ("BLOOM_HOME", "/home/user/.bloom"),
-                             ("BLOOM_RPC_ENDPOINT", "unix:/run/bloom/machine.sock")]:
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                scripted_dev_bash_allowed({**env, field: value})
-
     def test_pi_launcher_is_part_of_operator_identity(self):
         import hashlib
         import sys
