@@ -473,6 +473,9 @@ _RUNTIME_IDS = (
     # Solana's approval projection emits the same wall-clock expiry as a JSON
     # number named `expiry_ms`, not as the quoted `*_at_ms` shape above.
     ("ms", re.compile(r'(?<="expiry_ms": )\d{10,}')),
+    # Hyperliquid v0.1.10's approval-required error carries its approval's
+    # wall-clock expiry as compact JSON next to the request id.
+    ("ms", re.compile(r'(?<="expires_ms":)\d{10,}')),
 )
 
 # The executor bounds output length, which can land in the middle of a

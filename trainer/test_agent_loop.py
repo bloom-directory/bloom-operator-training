@@ -184,6 +184,13 @@ class Normalisation(unittest.TestCase):
         self.assertEqual(normalise_observation(a), normalise_observation(b))
         self.assertNotEqual(normalise_observation(a), normalise_observation(amount))
 
+    def test_petal_approval_expiry_is_masked(self):
+        a = public(ok=False, error='approval required for exchange: {"action_id":"x","expires_ms":1796401259647} . Owner')
+        b = public(ok=False, error='approval required for exchange: {"action_id":"x","expires_ms":1796402179797} . Owner')
+        other = public(ok=False, error='approval required for withdraw: {"action_id":"x","expires_ms":1796402179797} . Owner')
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(other))
+
     def test_addresses_and_amounts_are_not_masked(self):
         left = public(output="To: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8  2000000000000000000")
         right = public(output="To: 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC  2000000000000000000")
