@@ -33,7 +33,7 @@ evidence = "/petals/polymarket/positions/{wallet}/0"
 source = "vfsjson:/petals/polymarket/positions/{wallet}/0/positions.json#/0/size"
 [[milestones]]
 name = "resolved_wallet"
-check = "script_listed_path_suffix:/0"
+check = "script_listed_path_suffix:/petals/polymarket/positions/{wallet}/0"
 weight = 0.4
 
 [[milestones]]

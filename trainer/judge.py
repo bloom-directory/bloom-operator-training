@@ -26,13 +26,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def families_in_repo() -> list[str]:
-    """Every operator family the gate must cover (`train` in the task file)."""
+    """Every family the gate must cover: the task suite is the source of truth,
+    so adding a `tasks/*.toml` automatically widens the gate."""
     ids = []
     for path in sorted((ROOT / "tasks").glob("*.toml")):
-        lines = path.read_text().splitlines()
-        if any(line.strip() == "train = false" for line in lines):
-            continue
-        for line in lines:
+        for line in path.read_text().splitlines():
             if line.startswith("id ="):
                 ids.append(line.split("=", 1)[1].strip().strip('"'))
                 break

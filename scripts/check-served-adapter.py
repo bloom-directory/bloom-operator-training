@@ -11,12 +11,12 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "trainer"))
-from release_evidence import adapter_identity, check_server_identity
+from release_evidence import adapter_identity, check_server_identity, operator_identity
 
 url, adapter = sys.argv[1:]
 with urllib.request.urlopen(url.rstrip("/") + "/v1/models", timeout=10) as reply:
     advertised = json.load(reply).get("data", [])
-if not check_server_identity(advertised, adapter_identity(adapter)):
+if not check_server_identity(advertised, adapter_identity(adapter), operator_identity()):
     served = advertised[0] if len(advertised) == 1 else {}
     print(f"server at {url} does not serve {adapter} "
           f"(allow_bloom_writes={served.get('allow_bloom_writes')}); stop it or set MODEL_URL.",

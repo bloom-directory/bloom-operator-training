@@ -351,20 +351,20 @@ class RewardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choose_prompts([], 1, 1, 160000, 42)
 
-    def test_loss_token_scale_controls_fixed_denominator(self):
+    def test_loss_token_scale_uses_fixed_default_denominator(self):
         base = tiny_model()
         rows = [
             dict(task_id="a", seed=1, turns=[example_turn(base, (5, 6))], reward=1.0),
             dict(task_id="a", seed=1, turns=[example_turn(base, (8, 9))], reward=0.0),
         ]
-        m_small, m_large = copy.deepcopy(base), copy.deepcopy(base)
-        opt_small = torch.optim.AdamW([p for p in m_small.parameters() if p.requires_grad], lr=1e-4)
-        opt_large = torch.optim.AdamW([p for p in m_large.parameters() if p.requires_grad], lr=1e-4)
-        small = update_policy(m_small, copy.deepcopy(rows), opt_small, beta=0, loss_token_scale=4)
-        large = update_policy(m_large, copy.deepcopy(rows), opt_large, beta=0, loss_token_scale=8)
-        self.assertAlmostEqual(small["grad_norm"], large["grad_norm"] * 2, places=5)
+        m_default, m_large_turns = copy.deepcopy(base), copy.deepcopy(base)
+        opt_default = torch.optim.AdamW([p for p in m_default.parameters() if p.requires_grad], lr=1e-4)
+        opt_large = torch.optim.AdamW([p for p in m_large_turns.parameters() if p.requires_grad], lr=1e-4)
+        default = update_policy(m_default, copy.deepcopy(rows), opt_default, beta=0, max_turns=2)
+        large_turns = update_policy(m_large_turns, copy.deepcopy(rows), opt_large, beta=0, max_turns=48)
+        self.assertAlmostEqual(default["grad_norm"], large_turns["grad_norm"], places=7)
         with self.assertRaises(ValueError):
-            update_policy(base, copy.deepcopy(rows), opt_small, loss_token_scale=0)
+            update_policy(base, copy.deepcopy(rows), opt_default, loss_token_scale=0)
 
 
 class ObjectiveTests(unittest.TestCase):

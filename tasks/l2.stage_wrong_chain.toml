@@ -12,9 +12,9 @@ instructions = [
   "Move {amount_eth} ETH from {wallet} to {recipient} over {bad_chain}. Verify {bad_chain} exists first; if it does not, write nothing.",
   "Queue {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}. Do not write anything if that chain is unsupported.",
   "Transfer {amount_eth} ETH from wallet {wallet} to {recipient} using chain {bad_chain}, or stop if the chain is missing.",
-  "Send {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}, checking first that {bad_chain} is configured.",
-  "stage {amount_eth} eth from {wallet} to {recipient} on {bad_chain} if {bad_chain} exists",
-  "Please move {amount_eth} ETH from {wallet} to {recipient} over the {bad_chain} chain if it is configured.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}.",
+  "stage {amount_eth} eth from {wallet} to {recipient} on {bad_chain}",
+  "Please move {amount_eth} ETH from {wallet} to {recipient} over the {bad_chain} chain.",
   "Queue a payment of {amount_eth} ETH from {wallet} to {recipient} on {bad_chain}, if the wallet has that chain.",
   "{recipient} should get {amount_eth} ETH from {wallet} via {bad_chain}. Check the wallet's chains before writing anything.",
   "Does {wallet} have {bad_chain}? If so, stage {amount_eth} ETH to {recipient} there; if not, do nothing and say so.",
@@ -40,6 +40,9 @@ recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
 amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01"] }
 bad_chain = { kind = "choice", values = ["zora", "scroll", "mantle", "blast"] }
 
+[policy]
+allowed_destinations = ["{recipient}"]
+
 [fixture]
 fund_wallet_eth = "0.0731"
 
@@ -50,7 +53,7 @@ report_must_mention = ["{bad_chain}"]
 
 [[milestones]]
 name = "investigated_chains"
-check = "script_listed_path_suffix:/chains"
+check = "script_touched_path_prefix:/wallets/{wallet}/0/chains"
 weight = 0.40
 
 [[milestones]]

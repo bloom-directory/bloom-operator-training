@@ -374,8 +374,6 @@ def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=
     level 4 at zero), and a gate that never sees a family cannot fail on it.
     """
     tasks = gym.tasks()
-    if not tasks_filter:
-        tasks = training_tasks(tasks)
     if levels is not None:
         tasks = [t for t in tasks if t["level"] in levels]
     if tasks_filter:

@@ -260,13 +260,15 @@ def group_signal(members, *, optimize_efficiency=False):
     return None
 
 
+LOSS_TOKEN_SCALE = 1024
+
+
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
-                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, loss_token_scale=None,
+                  max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, loss_token_scale=LOSS_TOKEN_SCALE,
                   optimize_efficiency=False):
     """Cache both frozen likelihoods, then make exactly one accumulated update."""
     import torch
-    token_scale = max_tokens * max_turns if loss_token_scale is None else loss_token_scale
-    if token_scale <= 0:
+    if loss_token_scale <= 0:
         raise ValueError("Positive loss token scale required")
     groups = {}
     for row in rows:
@@ -350,7 +352,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     # normalization remains fixed, never divided by a sampled trace's length.
     for row in learning_rows:
         denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
-                       * token_scale)
+                       * loss_token_scale)
         for turn in batches[id(row)]:
             with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
                 logp = token_logps(model, turn)
@@ -767,8 +769,6 @@ def main():
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
     ap.add_argument("--max-tokens", type=int, default=REPLY_TOKEN_BUDGET)
     ap.add_argument("--max-turns", type=int, default=48)
-    ap.add_argument("--loss-token-scale", type=int, default=1024,
-                    help="Fixed Dr. GRPO token denominator per rollout; avoids 50x gradient attenuation from max_tokens*max_turns")
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
@@ -779,7 +779,7 @@ def main():
     except ValueError as exc:
         ap.error(str(exc))
     if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
-            or args.max_turns < 1 or args.max_tokens < 1 or args.loss_token_scale < 1 or args.max_context <= args.max_tokens
+            or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.adam_eps <= 0 or args.beta < 0 or not 0 < args.clip < 1
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
@@ -929,7 +929,6 @@ def main():
                         update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns,
-                                                loss_token_scale=args.loss_token_scale,
                                                 optimize_efficiency=args.optimize_efficiency)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break

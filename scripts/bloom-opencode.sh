@@ -37,12 +37,6 @@ mkdir -p "$XDG_DATA_HOME"
 # The contract pins one OpenCode version; a system `opencode` installed through
 # a floating resolver is whatever npm published today. Same guard as gate 6.
 PINNED_OPENCODE_BIN="$PWD/.tools/opencode/node_modules/.bin"
-if [[ ! -x "$PINNED_OPENCODE_BIN/opencode" ]]; then
-    common=$(git rev-parse --git-common-dir 2>/dev/null || true)
-    if [[ -n $common && -x "$common/../.tools/opencode/node_modules/.bin/opencode" ]]; then
-        PINNED_OPENCODE_BIN=$(cd "$common/../.tools/opencode/node_modules/.bin" && pwd)
-    fi
-fi
 if [[ -x "$PINNED_OPENCODE_BIN/opencode" ]]; then
     NODE_ROOT=$(mise where node@latest 2>/dev/null || true)
     PATH="$PINNED_OPENCODE_BIN${NODE_ROOT:+:$NODE_ROOT/bin}:$PATH"
@@ -63,21 +57,9 @@ if [[ -z ${PY:-} ]]; then
         fi
     fi
 fi
-if ! command -v opencode >/dev/null 2>&1; then
-    echo "opencode CLI not found on PATH." >&2
+if [[ "$(opencode --version)" != "1.18.16" ]]; then
+    echo "This operator requires pinned OpenCode 1.18.16." >&2
     exit 1
-fi
-if [[ "$MODEL_URL" == "http://127.0.0.1:8430" && -f runs/serve/server.pid ]] && curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
-    if ! "$PY" scripts/check-served-adapter.py "$MODEL_URL" "$ADAPTER" >/dev/null 2>&1; then
-        old_pid=$(cat runs/serve/server.pid 2>/dev/null || true)
-        if [[ -n "$old_pid" ]] && kill -0 "$old_pid" 2>/dev/null; then
-            kill "$old_pid" 2>/dev/null || true
-            for _ in $(seq 1 20); do
-                kill -0 "$old_pid" 2>/dev/null || break
-                sleep 0.2
-            done
-        fi
-    fi
 fi
 if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     if [[ "$MODEL_URL" != "http://127.0.0.1:8430" || "${BLOOM_AUTOSTART:-1}" == "0" ]]; then
@@ -92,19 +74,9 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     fi
 
     mkdir -p runs/serve
-    echo "waiting for GPU availability (up to ${GPU_WAIT_SECONDS:-600} s)..." >&2
-    deadline=$((SECONDS + ${GPU_WAIT_SECONDS:-600}))
-    while ! BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} "$PY" -c 'import sys; sys.path.insert(0, "trainer"); from gpu import gpu_lease; import torch; gpu_lease(enabled=torch.cuda.is_available()).__enter__()' 2>runs/serve/gpu-wait.log; do
-        if (( SECONDS >= deadline )); then
-            echo "GPU not available; last reason:" >&2
-            tail -n 3 runs/serve/gpu-wait.log >&2
-            exit 1
-        fi
-        sleep 4
-    done
     echo "starting Bloom model server from $ADAPTER ..." >&2
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
-      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} \
+      BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-1280} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
       nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
       >runs/serve/server.log 2>&1 &
