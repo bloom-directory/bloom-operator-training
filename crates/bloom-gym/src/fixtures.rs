@@ -1058,7 +1058,10 @@ pub(crate) fn erc20_read_code(raw: u128, decimals: u8, symbol: &str) -> Result<S
     let mut data = String::new();
     let mut offset = 4 * 16 + 5; // four selector branches, then REVERT
     let mut data_offset = offset + 4 * 14;
-    for (selector, reply) in ["70a08231", "313ce567", "95d89b41", "a9059cbb"].iter().zip(replies) {
+    for (selector, reply) in ["70a08231", "313ce567", "95d89b41", "a9059cbb"]
+        .iter()
+        .zip(replies)
+    {
         dispatch.push_str(&format!("63{selector}60003560e01c1461{offset:04x}57"));
         let length = reply.len() / 2;
         bodies.push_str(&format!(

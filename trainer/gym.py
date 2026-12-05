@@ -164,8 +164,9 @@ class Episode:
 
 def training_tasks(rows: list[dict]) -> list[dict]:
     """The `/tasks` rows an owner would actually ask (`train` in the task
-    file); evaluation still uses every row."""
-    return [t for t in rows if t.get("train", True)]
+    file); evaluation still uses every row. Procedural `proc.*` families are
+    selected only by name."""
+    return [t for t in rows if t.get("train", True) and not t.get("procedural")]
 
 
 class GymError(RuntimeError):
@@ -376,6 +377,8 @@ def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=
     tasks = gym.tasks()
     if levels is not None:
         tasks = [t for t in tasks if t["level"] in levels]
+    # Procedural families join a sample only when named.
+    tasks = [t for t in tasks if not t.get("procedural") or t["id"] in set(tasks_filter or ())]
     if tasks_filter:
         wanted = set(tasks_filter)
         tasks = [t for t in tasks if t["id"] in wanted]

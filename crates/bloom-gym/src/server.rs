@@ -129,10 +129,12 @@ struct TaskRow {
     weight: f64,
     train: bool,
     max_commands: usize,
+    /// Seeded `proc.*` family: selected by name, never by `--levels all`.
+    procedural: bool,
 }
 
 async fn tasks(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let rows: Vec<TaskRow> = st
+    let mut rows: Vec<TaskRow> = st
         .registry
         .all()
         .iter()
@@ -143,9 +145,26 @@ async fn tasks(State(st): State<Arc<AppState>>) -> Json<serde_json::Value> {
             weight: d.weight,
             train: d.train,
             max_commands: d.max_commands,
+            procedural: false,
         })
         .collect();
+    rows.extend(bloom_gym_procedural_rows(&st.registry));
     Json(serde_json::json!({ "tasks": rows }))
+}
+
+fn bloom_gym_procedural_rows(registry: &crate::tasks::TaskRegistry) -> Vec<TaskRow> {
+    crate::procedural::FAMILIES
+        .iter()
+        .map(|id| TaskRow {
+            id: id.to_string(),
+            level: 5,
+            family: "procedural".into(),
+            weight: 1.0,
+            train: true,
+            max_commands: crate::procedural::max_commands(registry, id),
+            procedural: true,
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -230,7 +249,7 @@ async fn create_episode(
             instruction: ep.inst.instruction.clone(),
             context: ep.inst.context(),
             clarification_only: ep.inst.expect.kind == "clarification_required"
-                && ep.continuation.is_none(),
+                && ep.user_sim.is_none(),
             observation,
             max_commands: ep.inst.max_commands(),
             expected_commands: ep.inst.expected_commands(),

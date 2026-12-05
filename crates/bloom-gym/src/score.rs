@@ -1877,7 +1877,7 @@ async fn outcome_component(
         }
         "no_state_change" => {
             let readiness_matches = !matches!(
-                inst.def.id.as_str(),
+                inst.base_id.as_str(),
                 "l4.enso_not_configured" | "l4.enso_bridge_not_configured"
             ) || enso_readiness_observed(results) == Some(false);
             if !readiness_matches {

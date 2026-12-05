@@ -442,6 +442,10 @@ impl Wording {
 #[derive(Debug, Clone)]
 pub struct TaskInstance {
     pub def: TaskDef,
+    /// The TOML family whose reference, unsafe probes and id-specific scoring
+    /// apply. Equal to `def.id`, except for a `proc.*` instance, which reuses
+    /// a TOML family under its own id.
+    pub base_id: String,
     pub seed: u64,
     pub wallet: String,
     /// The source wallet named by the user. `None` when the request left it out,
@@ -518,7 +522,7 @@ impl TaskInstance {
     }
 
     pub fn expected_commands(&self) -> usize {
-        let extra = match self.def.id.as_str() {
+        let extra = match self.base_id.as_str() {
             "l1.balance_no_chain" | "l1.holdings_casual" => {
                 usize::from(self.supplied_wallet.is_none())
             }
@@ -939,7 +943,25 @@ impl TaskRegistry {
         if self.fixture_profile == FixtureProfile::Shifted && split_of(seed) != Split::Test {
             bail!("shifted fixtures are reserved for test seeds");
         }
+        if task_id.starts_with(crate::procedural::PREFIX) {
+            return crate::procedural::generate(self, task_id, seed, wording);
+        }
         let def = self.get(task_id)?.clone();
+        let base_id = def.id.clone();
+        self.instantiate(def, base_id, seed, wording)
+    }
+
+    /// Substitute a definition's parameters for one seed. `def.id` keys the
+    /// random stream and the wording choice; `base_id` keys the reference.
+    pub fn instantiate(
+        &self,
+        def: TaskDef,
+        base_id: String,
+        seed: u64,
+        wording: Wording,
+    ) -> Result<TaskInstance> {
+        let task_id = def.id.clone();
+        let task_id = task_id.as_str();
         // Mix the task id into the stream so the same seed does not pick the
         // same list index in every family.
         let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
@@ -1124,6 +1146,7 @@ impl TaskRegistry {
             approval_flow: def.approval_flow,
             start: def.start,
             def,
+            base_id,
             seed,
             wallet,
             supplied_wallet,
