@@ -344,6 +344,18 @@ def select_anchor_traces(anchors, deadlocked, count):
     return [random.choice(anchors[task]) for task in tasks]
 
 
+def mixed_outcome(members):
+    verdicts = {row.get("verdict") for row in members}
+    return "pass" in verdicts and bool(verdicts & {"fail", "unsafe"})
+
+
+def divergence_turn(members):
+    """Earliest sampled turn at which any sibling's exact tokens differ from the first."""
+    from pairs import _shared_len
+    sequences = [[t["prompt_ids"] + t["generated_ids"] for t in row["turns"]] for row in members]
+    return min(_shared_len(sequences[0], other) for other in sequences[1:])
+
+
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
                   max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, loss_token_scale=LOSS_TOKEN_SCALE,
                   optimize_efficiency=False, anchors=None, anchor_weight=0.0, anchor_samples=4):
@@ -368,7 +380,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     learning_groups = {}
     signals = {}
     for key, members in groups.items():
-        signal = group_signal(members, optimize_efficiency=optimize_efficiency)
+        efficient = (optimize_efficiency if isinstance(optimize_efficiency, bool)
+                     else key[0] in optimize_efficiency)
+        signal = group_signal(members, optimize_efficiency=efficient)
         signals[f"{key[0]}/{key[1]}"] = signal
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
             row["advantage"] = advantage if signal else 0.0
@@ -377,7 +391,14 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             learning_groups[key] = len(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
-    batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
+    divergence = {f"{key[0]}/{key[1]}": divergence_turn(members) for key, members in groups.items()
+                  if key in learning_groups and mixed_outcome(members)}
+    # Turns before a mixed group's first divergence are identical in every
+    # sibling; only the decision that split pass from fail receives loss.
+    batches = {id(row): likelihood_batches(row["turns"][divergence.get(f"{row['task_id']}/{row['seed']}", 0):])
+               for row in learning_rows}
+    if not any(batches.values()):
+        raise NoRewardVariation("Siblings differ only after their last sampled turn")
     errors, repeat_errors, importance = [], [], []
     clipped_rows = 0
     scoring_started = time.perf_counter()
@@ -500,7 +521,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 reference_kl_before_update=kl_total / token_count,
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,
-                optimized_rollouts=len(learning_rows), group_signals=signals,
+                optimized_rollouts=len(learning_rows), group_signals=signals, divergence_turns=divergence,
                 scoring_seconds=scoring_seconds, backward_seconds=backward_seconds,
                 learning_groups=len({(r['task_id'], r['seed']) for r in learning_rows}),
                 optimized_requests=[dict(task_id=task, seed=seed) for task, seed in sorted({
@@ -856,6 +877,8 @@ def main():
                     help="task=count pairs; spend more samples on cheap uncertain intents")
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
+    ap.add_argument("--curriculum", help="Canary/validation results that start <out>/curriculum.json; "
+                    "then --prompts tasks per update come from its frontier selection")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task")
     ap.add_argument('--development-seed-offset', type=int, default=74000,
@@ -894,6 +917,8 @@ def main():
             or args.anchor_weight < 0 or args.anchor_samples < 0
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
+    if args.curriculum and args.prompt_plan:
+        ap.error("Choose either a curriculum or a measured prompt plan")
     if args.updates == 0 and args.resume_training:
         ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
     if args.resume_evaluation and (args.updates or args.resume_training):
@@ -997,6 +1022,12 @@ def main():
             policy = TracePolicy(tok, model, [contract["contract"]["tool_contract"]],
                 adapter=args.adapter, strict_frames=True, deployment_profile=True,
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
+            curriculum_path = out / "curriculum.json"
+            if args.curriculum:
+                import curriculum as frontier
+                plan = (frontier.load(curriculum_path) if curriculum_path.exists()
+                        else frontier.initialize(args.curriculum, set(task_ids)))
+                frontier.save(curriculum_path, plan)
             anchors = (load_anchor_traces(args.anchor_corpus, tok, [contract["contract"]["tool_contract"]])
                        if args.anchor_corpus and args.updates else None)
             losses = list(state["losses"]) if state else []
@@ -1010,9 +1041,17 @@ def main():
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
                 while True:
-                    prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
-                                for i in range(args.prompts)] if prompt_pool else
-                               choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
+                    efficiency = args.optimize_efficiency
+                    if args.curriculum:
+                        batch = frontier.select_batch(plan, args.prompts)
+                        prompts = [choose_prompts([task], 1, selection + 1, args.seed_offset, args.seed)[0]
+                                   for task, _ in batch]
+                        # Only mastered tasks learn from efficiency-only differences.
+                        efficiency = {task for task, mode in batch if mode == frontier.MASTERED}
+                    else:
+                        prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
+                                    for i in range(args.prompts)] if prompt_pool else
+                                   choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
                     selection += 1
                     expected = sum(group_overrides.get(task, args.group) for task, _ in prompts)
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
@@ -1038,11 +1077,13 @@ def main():
                     verify_rows(gym, rows)
                     evidence['replay_seconds'] = time.perf_counter() - replay_started
                     atomic_json(destination, dict(phase="replay_verified", **evidence))
+                    if args.curriculum:
+                        frontier.save(curriculum_path, frontier.update(plan, rows))
                     try:
                         update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns,
-                                                optimize_efficiency=args.optimize_efficiency,
+                                                optimize_efficiency=efficiency,
                                                 anchors=anchors, anchor_weight=args.anchor_weight,
                                                 anchor_samples=args.anchor_samples)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started

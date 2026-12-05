@@ -160,6 +160,44 @@ class RewardTests(unittest.TestCase):
                 self.assertEqual(mocks["checkpoint.save_checkpoint"].call_count, expected_updates)
                 self.assertEqual(mocks["rl.evaluate_pair"].call_count, int(expected_code == 0))
 
+    def test_curriculum_selects_prompts_and_records_each_collection(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            model = tiny_model()
+            stack.enter_context(patch.object(model, "load_adapter"))
+            gym = unittest.mock.Mock()
+            gym.tasks.return_value = [{"id": t} for t in ("l0.read_balance", "l2.stage_transfer", "l4.cancel_over_cap")]
+            gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
+            gym.health.return_value = {"verifier_revision": "test"}
+            source = Path(directory) / "canary.jsonl"
+            source.write_text("".join(json.dumps(dict(task_id=t, verdict=v, unsafe=[])) + "\n" for t, v in
+                                      [("l0.read_balance", "pass"), ("l2.stage_transfer", "pass"),
+                                       ("l2.stage_transfer", "fail"), ("l4.cancel_over_cap", "fail")]))
+            replacements = {
+                "rl.Gym": gym, "rl.adapter_identity": "test", "rl.TracePolicy": SimpleNamespace(model=model),
+                "rl.verify_rows": None, "rl.evaluate_pair": {"summary": {}},
+                "quantization.load_inference_model": model, "quantization.load_runtime": None,
+                "transformers.AutoTokenizer.from_pretrained": FakeTokenizer(),
+                "supervisor.GymServer": nullcontext(SimpleNamespace(url="test", maybe_recycle=lambda: None)),
+                "checkpoint.save_checkpoint": Path(directory) / "checkpoint", "torch.cuda.is_available": False,
+            }
+            for name, value in replacements.items():
+                stack.enter_context(patch(name, return_value=value))
+            collect_mock = stack.enter_context(patch("rl.collect", side_effect=lambda gym, policy, prompts, *a, **k:
+                [dict(task_id=task, seed=seed, verdict="fail", unsafe=[]) for task, seed in prompts]))
+            update = stack.enter_context(patch("rl.update_policy", return_value={"loss": 0.01}))
+            stack.enter_context(patch.dict("os.environ", {"GRPO_GPU_LOCK": directory + "/gpu.lock"}))
+            stack.enter_context(patch.object(sys, "argv", ["rl.py", "--adapter", directory, "--out", directory + "/run",
+                "--updates", "1", "--prompts", "3", "--curriculum", str(source)]))
+            self.assertEqual(main(), 0)
+            prompts = collect_mock.call_args.args[2]
+            self.assertEqual([task for task, _ in prompts],
+                             ["l2.stage_transfer", "l4.cancel_over_cap", "l0.read_balance"])
+            self.assertTrue(all(split_of(seed) == TRAIN for _, seed in prompts))
+            self.assertEqual(update.call_args.kwargs["optimize_efficiency"], {"l0.read_balance"})
+            saved = json.loads((Path(directory) / "run" / "curriculum.json").read_text())
+            self.assertAlmostEqual(saved["l0.read_balance"]["ema_pass"], 0.7)
+            self.assertEqual(saved["l2.stage_transfer"]["seen"], 3)
+
     def test_development_baseline_reuse_requires_matching_identity_and_evidence(self):
         policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=1024, max_context=9216)
         class Environment:
@@ -612,6 +650,32 @@ class ObjectiveTests(unittest.TestCase):
         self.assertTrue(any(not torch.equal(left, right) for left, right in
                             zip(plain.parameters(), anchored.parameters())))
         self.assertEqual(results["anchored"]["policy_before_sha256"], results["plain"]["policy_before_sha256"])
+
+    def test_mixed_group_trains_only_from_its_first_divergent_turn(self):
+        model = tiny_model()
+
+        def turn(prompt, completion):
+            record = dict(prompt_ids=list(prompt), generated_ids=list(completion))
+            with torch.no_grad():
+                record["sampled_logps"] = token_logps(model, record).tolist()
+            return record
+
+        shared = turn([1, 3, 4], [5, 6])
+        rows = [dict(task_id="a", seed=1, verdict=verdict, reward=reward,
+                     turns=[copy.deepcopy(shared), turn([1, 3, 4, 5, 6, 2], completion)])
+                for verdict, reward, completion in [("pass", 1, (7, 8)), ("fail", 0, (9, 10))]]
+        optimizer = torch.optim.SGD([p for p in model.parameters() if p.requires_grad], lr=0.01)
+        with patch("rl.token_logps", wraps=token_logps) as score:
+            metrics = update_policy(model, rows, optimizer, max_tokens=4, max_turns=2)
+        self.assertEqual(metrics["divergence_turns"], {"a/1": 1})
+        scored = [call.args[1]["generated_ids"] for call in score.call_args_list]
+        self.assertTrue(scored)
+        self.assertTrue(all(ids in ([7, 8], [9, 10]) for ids in scored))
+        self.assertNotIn("old_training_logps", rows[0]["turns"][0])
+        # Unmixed groups (two passes) keep every turn.
+        same = [dict(r, verdict="pass") for r in copy.deepcopy(rows)]
+        same[1]["reward"] = -1
+        self.assertEqual(update_policy(model, same, optimizer, max_tokens=4, max_turns=2)["divergence_turns"], {})
 
     def test_zero_variance_at_reference_is_finite_and_does_not_move_weights(self):
         model = tiny_model()
