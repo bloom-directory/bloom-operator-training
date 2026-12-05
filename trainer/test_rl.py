@@ -666,6 +666,19 @@ class ObjectiveTests(unittest.TestCase):
             chunked = sum(token_logps(model, c).sum() for c in chunks)
         torch.testing.assert_close(chunked, whole)
 
+    def test_anchor_traces_longer_than_the_memory_cap_are_skipped(self):
+        lengths = {"short": 5, "long": 9}
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Path(directory) / "corpus.jsonl"
+            corpus.write_text('"short"\n"long"\n')
+            with patch("trajectory.Trajectory.from_json", side_effect=lambda line: SimpleNamespace(
+                        task_id=json.loads(line), verdict="pass", eligible_for_imitation=True)), \
+                    patch("sft.build_trajectory_example", side_effect=lambda tok, tools, t: SimpleNamespace(
+                        input_ids=list(range(lengths[t.task_id])))), \
+                    patch("sft.span_targets", side_effect=lambda e, n: ([0], [1], None)):
+                from rl import load_anchor_traces
+                self.assertEqual(sorted(load_anchor_traces([corpus], None, [], max_tokens=8)), ["short"])
+
     def test_mixed_group_trains_only_from_its_first_divergent_turn(self):
         model = tiny_model()
 

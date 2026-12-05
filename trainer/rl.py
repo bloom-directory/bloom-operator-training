@@ -323,8 +323,13 @@ def group_signal(members, *, optimize_efficiency=False):
 LOSS_TOKEN_SCALE = 1024
 
 
-def load_anchor_traces(paths, tok, tools):
-    """Verified clean demonstrations by task, labelled on assistant tokens only."""
+def load_anchor_traces(paths, tok, tools, max_tokens=7168):
+    """Verified clean demonstrations by task, labelled on assistant tokens only.
+
+    Chunking bounds logits, not the context forward: on the 8 GB GPU a ~8k-token
+    anchor backward runs out of memory (7k peaks 2.5 GiB over the model), so
+    longer traces are skipped.
+    """
     from sft import build_trajectory_example, span_targets
     from trajectory import Trajectory
     anchors = {}
@@ -337,7 +342,7 @@ def load_anchor_traces(paths, tok, tools):
                 continue
             example = build_trajectory_example(tok, tools, trajectory)
             positions, targets, _ = span_targets(example, len(example.input_ids))
-            if targets:
+            if targets and len(example.input_ids) <= max_tokens:
                 anchors.setdefault(trajectory.task_id, []).append(dict(
                     task_id=trajectory.task_id, input_ids=example.input_ids,
                     target_positions=positions, generated_ids=targets))
