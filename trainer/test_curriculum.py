@@ -57,6 +57,15 @@ class CurriculumTests(unittest.TestCase):
             curriculum.save(saved, plan)
             self.assertEqual(curriculum.load(saved), plan)
 
+    def test_procedural_tasks_get_reserved_quota_behind_unseen_toml_tasks(self):
+        plan = {f"l1.task_{i:02d}": entry(0.5, seen=0) for i in range(25)}
+        plan.update({f"proc.family_{i}": entry(0.5, seen=0) for i in range(6)})
+        batch = select_batch(plan, 12)
+        proc_picked = [t for t, _ in batch if t.startswith("proc.")]
+        self.assertEqual(len(batch), 12)
+        self.assertEqual(len(proc_picked), 4)
+        self.assertEqual(len({t for t, _ in batch}), 12)
+
 
 if __name__ == "__main__":
     unittest.main()

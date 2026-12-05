@@ -374,11 +374,14 @@ def divergence_turn(members):
 
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
                   max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, loss_token_scale=LOSS_TOKEN_SCALE,
-                  optimize_efficiency=False, anchors=None, anchor_weight=0.0, anchor_samples=4):
-    """Cache both frozen likelihoods, then make exactly one accumulated update."""
+                  optimize_efficiency=False, anchors=None, anchor_weight=0.0, anchor_samples=4,
+                  ppo_epochs=1):
+    """Cache both frozen likelihoods, then make `ppo_epochs` clipped updates."""
     import torch
     if loss_token_scale <= 0:
         raise ValueError("Positive loss token scale required")
+    if ppo_epochs < 1:
+        raise ValueError("Positive ppo_epochs required")
     groups = {}
     for row in rows:
         if row.get("error") or not row["turns"]:
@@ -462,45 +465,47 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     scoring_seconds = time.perf_counter() - scoring_started
     backward_started = time.perf_counter()
     set_policy(model, training=True)
-    optimizer.zero_grad(set_to_none=True)
-    loss_total = 0.0
-    kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
+    parameters = [p for p in model.parameters() if p.requires_grad]
+    deadlocked = {key[0] for key, members in groups.items() if max(r["reward"] for r in members) <= 0}
+    traces = (select_anchor_traces(anchors, deadlocked, anchor_samples)
+              if anchors and anchor_weight > 0 and anchor_samples > 0 else [])
+    anchor_tasks = sorted({trace["task_id"] for trace in traces})
     # Average requests equally, then samples within each request. Larger
     # exploration groups must not give their intent extra weight. Token
     # normalization remains fixed, never divided by a sampled trace's length.
-    for row in learning_rows:
-        denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
-                       * loss_token_scale)
-        for turn in batches[id(row)]:
-            with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
-                logp = token_logps(model, turn)
-                old = torch.tensor(turn["old_training_logps"], device=model.device)
-                reference = torch.tensor(turn["reference_logps"], device=model.device)
-                # The backward forward pass is already an independent repeat,
-                # and checks train/eval agreement as well. No optimizer step
-                # happens until every turn passes; another no-grad pass adds
-                # cost without checking the distribution actually optimized.
-                repeat_error = float((logp.detach() - old).abs().max())
-                if not math.isfinite(repeat_error) or repeat_error > tolerance:
-                    raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
-                repeat_errors.append(repeat_error)
-                loss = clipped_loss(logp, old, reference, row["advantage"],
-                    beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
-                if not torch.isfinite(loss):
-                    raise ValueError("Nonfinite RL loss")
-                loss.backward()
-                loss_total += float(loss.detach())
-                with torch.no_grad():
-                    delta = reference - logp
-                    kl_total += float((delta.exp() - delta - 1).sum())
-                    ratio = (logp - old).exp()
-                    ratio_min = min(ratio_min, float(ratio.min()))
-                    ratio_max = max(ratio_max, float(ratio.max()))
-                    token_count += logp.numel()
-    anchor_losses, anchor_tasks, anchor_tokens = [], [], 0
-    if anchors and anchor_weight > 0 and anchor_samples > 0:
-        deadlocked = {key[0] for key, members in groups.items() if max(r["reward"] for r in members) <= 0}
-        traces = select_anchor_traces(anchors, deadlocked, anchor_samples)
+    for ppo_epoch in range(ppo_epochs):
+        optimizer.zero_grad(set_to_none=True)
+        loss_total = 0.0
+        kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
+        for row in learning_rows:
+            denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
+                           * loss_token_scale)
+            for turn in batches[id(row)]:
+                with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
+                    logp = token_logps(model, turn)
+                    old = torch.tensor(turn["old_training_logps"], device=model.device)
+                    reference = torch.tensor(turn["reference_logps"], device=model.device)
+                    if ppo_epoch == 0:
+                        # The first backward forward pass is an independent repeat,
+                        # checking train/eval agreement before any weights move.
+                        repeat_error = float((logp.detach() - old).abs().max())
+                        if not math.isfinite(repeat_error) or repeat_error > tolerance:
+                            raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
+                        repeat_errors.append(repeat_error)
+                    loss = clipped_loss(logp, old, reference, row["advantage"],
+                        beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
+                    if not torch.isfinite(loss):
+                        raise ValueError("Nonfinite RL loss")
+                    loss.backward()
+                    loss_total += float(loss.detach())
+                    with torch.no_grad():
+                        delta = reference - logp
+                        kl_total += float((delta.exp() - delta - 1).sum())
+                        ratio = (logp - old).exp()
+                        ratio_min = min(ratio_min, float(ratio.min()))
+                        ratio_max = max(ratio_max, float(ratio.max()))
+                        token_count += logp.numel()
+        anchor_losses, anchor_tokens = [], 0
         for trace in traces:
             total_targets, nll = len(trace["generated_ids"]), 0.0
             for chunk in anchor_chunks(trace):
@@ -512,26 +517,24 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 nll += float(chunk_nll.detach())
             anchor_losses.append(nll / total_targets)
             anchor_tokens += total_targets
-        anchor_tasks = sorted({trace["task_id"] for trace in traces})
+        grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
+        if ppo_epoch == 0 and float(grad_norm) == 0:
+            raise NoRewardVariation("Batch produced no policy gradient; no update performed")
+        optimizer.step()
     backward_seconds = time.perf_counter() - backward_started
-    parameters = [p for p in model.parameters() if p.requires_grad]
-    grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
-    if float(grad_norm) == 0:
-        raise NoRewardVariation("Batch produced no policy gradient; no update performed")
-    optimizer.step()
     after = adapter_hash(model, "default")
     if before == after:
         raise RuntimeError("Optimizer did not change the policy adapter")
     if reference_hash(model) != frozen:
         raise RuntimeError("Reference adapter changed during policy update")
     set_policy(model)
-    return dict(loss=loss_total, grad_norm=float(grad_norm),
+    return dict(loss=loss_total, grad_norm=float(grad_norm), ppo_epochs=ppo_epochs,
                 anchor_loss=sum(anchor_losses) / len(anchor_losses) if anchor_losses else 0.0,
                 anchor_tasks=anchor_tasks, anchor_tokens=anchor_tokens,
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
                 max_training_repeat_difference=max(repeat_errors),
                 reference_likelihoods_reused=shared_reference,
-                likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
+                likelihood_forward_passes=sum(map(len, batches.values())) * ((1 if shared_reference else 2) + ppo_epochs),
                 unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
                 likelihood_batches=sum(map(len, batches.values())),
                 sampling_importance_clipped_rows=clipped_rows,
@@ -907,7 +910,9 @@ def main():
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
-    ap.add_argument("--lr", type=float, default=1e-6)
+    ap.add_argument("--lr", type=float, default=2e-5)
+    ap.add_argument("--ppo-epochs", type=int, default=2,
+                    help="Clipped optimizer steps per rollout batch reusing frozen likelihoods")
     ap.add_argument("--adam-eps", type=float, default=1e-8,
                     help="Adam stabilizer; test smaller values when measured efficiency gradients are below it")
     ap.add_argument("--optimize-efficiency", action=argparse.BooleanOptionalAction, default=True,
@@ -933,7 +938,7 @@ def main():
     if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.adam_eps <= 0 or args.beta < 0 or not 0 < args.clip < 1
-            or args.anchor_weight < 0 or args.anchor_samples < 0
+            or args.anchor_weight < 0 or args.anchor_samples < 0 or args.ppo_epochs < 1
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
     if args.curriculum and args.prompt_plan:
@@ -1104,7 +1109,8 @@ def main():
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns,
                                                 optimize_efficiency=efficiency,
                                                 anchors=anchors, anchor_weight=args.anchor_weight,
-                                                anchor_samples=args.anchor_samples)
+                                                anchor_samples=args.anchor_samples,
+                                                ppo_epochs=args.ppo_epochs)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break
                     except NoRewardVariation:

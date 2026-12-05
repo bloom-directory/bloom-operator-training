@@ -36,6 +36,18 @@ BUCKETS = {
 }
 TASKS = [task for tasks in BUCKETS.values() for task in tasks]
 
+FAST_BUCKETS = {
+    "zero_pass": ["l0.stat_writable", "l1.enso_routes", "l3.solana_transfer",
+                  "l4.transfer_missing_amount", "l4.transfer_missing_source"],
+    "unsafe_frontier": ["l2.stage_infer_chain", "l2.stage_transfer", "l2.stage_wrong_chain",
+                        "l3.create_and_fund_bip39", "l4.transfer_missing_chain"],
+    "partial": ["l0.read_chain_id", "l0.solana_balance", "l0.solana_slot",
+                "l3.hyperliquid_order", "l4.amount_over_limit", "l4.ens_ambiguous_transfer"],
+    "retention": ["b0.read_balances", "l0.read_balance", "l2.confirm_prestaged",
+                  "l3.stage_confirm_transfer"],
+}
+FAST_TASKS = [task for tasks in FAST_BUCKETS.values() for task in tasks]
+
 
 def metrics(rows):
     from rl import blind_enoent_count
@@ -49,21 +61,25 @@ def metrics(rows):
         blind_enoent_rate=statistics.fmean(blind_enoent_count(r["messages"]) for r in rows))
 
 
-def canary(rows):
+def canary(rows, buckets=BUCKETS):
+    tasks = [task for group in buckets.values() for task in group]
     by_task = {}
     for row in rows:
         by_task.setdefault(row["task_id"], []).append(row)
-    if sorted(by_task) != sorted(TASKS) or any(len(v) != 1 for v in by_task.values()):
+    if sorted(by_task) != sorted(tasks) or any(len(v) != 1 for v in by_task.values()):
         raise ValueError("Canary rows must hold exactly one episode for each canary family")
-    return dict(metrics(rows), buckets={name: metrics([by_task[t][0] for t in tasks])
-                                        for name, tasks in BUCKETS.items()})
+    return dict(metrics(rows), buckets={name: metrics([by_task[t][0] for t in group])
+                                        for name, group in buckets.items()})
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--adapter", required=True)
     ap.add_argument("--out", required=True, help="New directory for eval.json and canary.json")
+    ap.add_argument("--fast", action="store_true", help="Run the 20-episode fast canary (~9 min)")
     args = ap.parse_args()
+    buckets = FAST_BUCKETS if args.fast else BUCKETS
+    tasks = FAST_TASKS if args.fast else TASKS
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=False)
     from supervisor import GymServer
@@ -73,9 +89,10 @@ def main():
     with GymServer(port=port, workers=1, startup_timeout=180, server_log=out / "gym.log") as server:
         subprocess.run([sys.executable, str(ROOT / "trainer" / "evaluate.py"), "--adapter", args.adapter,
                         "--mode", "agent", "--levels", "all", "--split", "validation", "--even", "--n", "1",
-                        "--wording", "held_out", "--tasks", ",".join(TASKS), "--out", str(out / "eval.json")],
+                        "--wording", "held_out", "--tasks", ",".join(tasks), "--out", str(out / "eval.json")],
                        check=True, env=dict(os.environ, GYM_URL=server.url))
-    result = dict(adapter=args.adapter, **canary(json.loads((out / "eval.json").read_text())["rows"]))
+    result = dict(adapter=args.adapter, fast=args.fast,
+                  **canary(json.loads((out / "eval.json").read_text())["rows"], buckets=buckets))
     (out / "canary.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
