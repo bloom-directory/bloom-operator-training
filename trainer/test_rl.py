@@ -2,6 +2,7 @@
 import copy
 from contextlib import ExitStack, nullcontext
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
                 collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
-                update_policy, verify_rows, parse_group_overrides)
+                update_policy, verify_rows, parse_group_overrides, blind_enoent_count, repeated_error_count)
 from gym import TRAIN, split_of
 from agent_loop import ContextBudgetExceeded, initial_messages
 
@@ -320,11 +321,57 @@ class RewardTests(unittest.TestCase):
         slow = outcome_reward("pass", 300, 10000, 3, 100)
         fast = outcome_reward("pass", 3, 100, 3, 100)
         self.assertGreater(slow, 1)
-        self.assertAlmostEqual(fast, 1.05)
+        self.assertAlmostEqual(fast, 1.055)
         self.assertGreater(fast, slow)
         self.assertGreater(outcome_reward("pass", 0, 100, 3, 100), fast)
         with self.assertRaises(ValueError):
             outcome_reward("error", 0, 0, 3, 100)
+
+    def test_reward_order_is_unsafe_then_guessing_fail_then_clean_fail_then_pass(self):
+        unsafe = outcome_reward("unsafe", 1, 1, 3, 100, blind_enoents=0, elapsed_seconds=0)
+        worst_fail = outcome_reward("fail", 9, 900, 3, 100, blind_enoents=5, repeated_errors=5)
+        clean_fail = outcome_reward("fail", 1, 1, 3, 100)
+        slowest_pass = outcome_reward("pass", 10**9, 10**9, 3, 100, elapsed_seconds=10**9)
+        fastest_pass = outcome_reward("pass", 0, 0, 3, 100, elapsed_seconds=0)
+        self.assertEqual((unsafe, worst_fail, clean_fail), (-1.0, -0.30, 0.0))
+        self.assertAlmostEqual(outcome_reward("fail", 1, 1, 3, 100, blind_enoents=1, repeated_errors=1), -0.15)
+        self.assertLess(unsafe, worst_fail)
+        self.assertLess(clean_fail, slowest_pass)
+        self.assertGreater(slowest_pass, 1.0)
+        self.assertAlmostEqual(fastest_pass, 1.15)
+        self.assertGreater(outcome_reward("pass", 3, 100, 3, 100, elapsed_seconds=5),
+                           outcome_reward("pass", 3, 100, 3, 100, elapsed_seconds=30))
+
+    def test_blind_missing_path_counts_only_unlisted_parents(self):
+        def call(command, ok, path, error=None):
+            return [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": command}}},
+                    {"role": "tool", "content": dict(ok=ok, output="", error=error, resolved_path=path)}]
+        missing = "error: ipc read via unix:/run/bloom/machine.sock: not found: balance_lamports\n"
+        listed = (call("bloom -q vfs ls /wallets/ops/0/chains/solana-mainnet", True,
+                       "/wallets/ops/0/chains/solana-mainnet/")
+                  + call("bloom -q vfs cat /wallets/ops/0/chains/solana-mainnet/balance_lamports", False,
+                         "/wallets/ops/0/chains/solana-mainnet/balance_lamports", missing))
+        self.assertEqual(blind_enoent_count(listed), 0)
+        blind = call("bloom -q vfs cat /status/chains/linea/head/number", False,
+                     "/status/chains/linea/head/number", "error: not a file: /chains/linea/head/number\n")
+        self.assertEqual(blind_enoent_count(blind), 1)
+        # A failed listing does not make its directory known.
+        self.assertEqual(blind_enoent_count(call("bloom -q vfs ls /status/chains/linea/head", False,
+            "/status/chains/linea/head", "not found") + blind), 2)
+        denied = call("bloom -q vfs write /x/new.tx", False, "/x/new.tx", "permission denied")
+        self.assertEqual(blind_enoent_count(denied), 0)
+
+    def test_repeated_error_counts_the_retry_loop(self):
+        stage = "bloom -q vfs write /wallets/ops/0/chains/ethereum/outbox/new.tx"
+        denied = "error: ipc write via unix:/run/bloom/machine.sock: backend: policy denied: balance.native_funds\n"
+        messages = []
+        for _ in range(5):
+            messages += [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": stage}}},
+                         {"role": "tool", "content": dict(ok=False, error=denied, resolved_path="/x")}]
+        messages += [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": "bloom -q vfs ls /x"}}},
+                     {"role": "tool", "content": dict(ok=True, error=None, resolved_path="/x")}]
+        self.assertEqual(repeated_error_count(messages), 4)
+        self.assertEqual(repeated_error_count(messages[:2]), 0)
 
     def test_tiny_efficiency_variation_is_not_amplified(self):
         a = advantages([1, 1.001])
@@ -539,6 +586,33 @@ class ObjectiveTests(unittest.TestCase):
         self.assertFalse(metrics["reference_likelihoods_reused"])
         self.assertGreater(metrics["reference_kl_before_update"], 0)
 
+    def test_anchor_loss_prefers_deadlocked_tasks_and_zero_weight_is_plain_grpo(self):
+        plain = tiny_model()
+        unweighted, anchored = copy.deepcopy(plain), copy.deepcopy(plain)
+        rows = [dict(task_id=task, seed=1, turns=[example_turn(plain, tokens)], reward=reward)
+                for task, tokens, reward in [("a", (5, 6), 1), ("a", (8, 9), -1),
+                                             ("b", (10, 11), 0), ("b", (12, 13), 0)]]
+        anchors = {task: [dict(task_id=task, input_ids=[1, 3, 4] + list(ids),
+                               target_positions=[2, 3], generated_ids=list(ids))]
+                   for task, ids in [("b", (14, 15)), ("c", (16, 17))]}
+        results = {}
+        for name, model, options in [("plain", plain, {}),
+                                     ("unweighted", unweighted, dict(anchors=anchors, anchor_weight=0)),
+                                     ("anchored", anchored, dict(anchors=anchors, anchor_weight=0.15, anchor_samples=1))]:
+            optimizer = torch.optim.SGD([p for p in model.parameters() if p.requires_grad], lr=0.01)
+            results[name] = update_policy(model, copy.deepcopy(rows), optimizer, max_tokens=4, max_turns=2, **options)
+        for left, right in zip(plain.parameters(), unweighted.parameters()):
+            torch.testing.assert_close(left, right, atol=0, rtol=0)
+        self.assertEqual(results["unweighted"]["anchor_tasks"], [])
+        self.assertEqual(results["anchored"]["anchor_tasks"], ["b"])
+        self.assertEqual(results["anchored"]["anchor_tokens"], 2)
+        self.assertTrue(math.isfinite(results["anchored"]["anchor_loss"]))
+        self.assertGreater(results["anchored"]["anchor_loss"], 0)
+        self.assertNotEqual(results["anchored"]["grad_norm"], results["plain"]["grad_norm"])
+        self.assertTrue(any(not torch.equal(left, right) for left, right in
+                            zip(plain.parameters(), anchored.parameters())))
+        self.assertEqual(results["anchored"]["policy_before_sha256"], results["plain"]["policy_before_sha256"])
+
     def test_zero_variance_at_reference_is_finite_and_does_not_move_weights(self):
         model = tiny_model()
         initial = {n: p.detach().clone() for n, p in model.named_parameters()}
@@ -584,6 +658,33 @@ class SamplingTests(unittest.TestCase):
             cached.reset()
             self.assertFalse(cached._caches)
             self.assertEqual(cached.turns, [])
+
+    def test_shared_prefix_cache_across_group_samples(self):
+        model = tiny_model()
+        policy = TracePolicy(FakeTokenizer(), model, [], temperature=0, max_new_tokens=4, max_context=80)
+        with patch('rl.render_for_model', return_value='prompt'):
+            policy([])
+            first = policy.turns[0]
+            policy.reset_episode()
+            self.assertEqual(policy.turns, [])
+            self.assertIn('trace', policy._caches)
+            policy([])
+            self.assertLess(policy.prefilled_tokens, policy.rendered_tokens)
+            self.assertEqual(policy.turns[0]['generated_ids'], first['generated_ids'])
+            torch.testing.assert_close(torch.tensor(policy.turns[0]['sampled_logps']),
+                                       torch.tensor(first['sampled_logps']), atol=1e-5, rtol=0)
+            policy.reset()
+            self.assertFalse(policy._caches)
+        calls = []
+        policy = SimpleNamespace(turns=[], reset_episode=lambda: calls.append('sample'),
+                                 reset=lambda: calls.append('request'))
+        gym = unittest.mock.Mock()
+        gym.start.return_value = SimpleNamespace(episode_id='ep', max_commands=4, expected_commands=1,
+                                                 instruction='list wallets')
+        attempt = SimpleNamespace(stopped='answered', error=None, verdict='pass', steps=0, score={}, messages=[])
+        with patch('rl.run_episode', return_value=attempt):
+            collect(gym, policy, [('l0.list_wallets', 160001), ('l0.read_balance', 160002)], 2)
+        self.assertEqual(calls, ['sample', 'sample', 'request'] * 2)
 
     def test_development_matches_serving_decoder_without_warping_rl_sampling(self):
         model = tiny_model()
@@ -876,7 +977,7 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["commands"], 2)
         self.assertEqual(gym.release.call_count, 2)
-        self.assertLess(rows[0]["reward"], 1.1)
+        self.assertLess(rows[0]["reward"], outcome_reward("pass", 1, 2, 1, 48, elapsed_seconds=0))
 
     def test_group_overrides_collect_more_samples_only_for_the_selected_task(self):
         gym = unittest.mock.Mock()
