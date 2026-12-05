@@ -1081,3 +1081,22 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 atomic_json(path, {"loss": float("nan")})
             self.assertEqual(json.loads(path.read_text()), {"phase": "saved"})
+
+    def test_ppo_epochs_runs_multiple_clipped_steps_reusing_frozen_likelihoods(self):
+        model = tiny_model()
+        good = example_turn(model, (5, 6))
+        bad = example_turn(model, (8, 9))
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01, weight_decay=0)
+        rows = [dict(task_id="a", seed=1, turns=[good], reward=1.0),
+                dict(task_id="a", seed=1, turns=[bad], reward=-1.0)]
+        step_calls = 0
+        orig_step = opt.step
+        def counting_step(*args, **kwargs):
+            nonlocal step_calls
+            step_calls += 1
+            return orig_step(*args, **kwargs)
+        opt.step = counting_step
+        metrics = update_policy(model, rows, opt, beta=0.02, max_tokens=4, max_turns=2, ppo_epochs=3)
+        self.assertEqual(step_calls, 3)
+        self.assertEqual(metrics["ppo_epochs"], 3)
+        self.assertNotEqual(metrics["policy_before_sha256"], metrics["policy_after_sha256"])

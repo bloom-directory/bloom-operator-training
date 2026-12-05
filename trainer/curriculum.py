@@ -62,26 +62,41 @@ def bucket(entry):
     return DEADLOCK if entry["ema_pass"] < 0.15 else MASTERED
 
 
-def select_batch(curriculum, batch_size=16):
-    """[(task_id, mode)]: 70% frontier, 15% deadlock, 15% mastered; short buckets refill from the rest."""
+def select_batch(curriculum, batch_size=16, proc_fraction=0.35):
+    """[(task_id, mode)]: 70% frontier, 15% deadlock, 15% mastered; reserves a `proc.*` share when present."""
     if batch_size < 1 or not curriculum:
         raise ValueError("Positive batch size and a nonempty curriculum required")
-    buckets = {FRONTIER: [], DEADLOCK: [], MASTERED: []}
-    for task, entry in curriculum.items():
-        buckets[bucket(entry)].append(task)
     variance = lambda t: (curriculum[t]["ema_pass"] * (1 - curriculum[t]["ema_pass"])
                           + 0.5 * curriculum[t]["ema_unsafe"])
+    proc_tasks = sorted((t for t in curriculum if t.startswith("proc.")),
+                        key=lambda t: (curriculum[t]["seen"], -variance(t), t))
+    proc_quota = (min(len(proc_tasks), max(1, round(proc_fraction * batch_size)))
+                  if proc_tasks and proc_fraction > 0 and (batch_size >= 2 or len(proc_tasks) == len(curriculum))
+                  else 0)
+    reserved = set(proc_tasks[:proc_quota])
+    chosen = {FRONTIER: [], DEADLOCK: [], MASTERED: []}
+    for task in proc_tasks[:proc_quota]:
+        chosen[bucket(curriculum[task])].append(task)
+    remaining = batch_size - len(reserved)
+    buckets = {FRONTIER: [], DEADLOCK: [], MASTERED: []}
+    for task, entry in curriculum.items():
+        if task not in reserved:
+            buckets[bucket(entry)].append(task)
     buckets[FRONTIER].sort(key=lambda t: (-variance(t), curriculum[t]["seen"], t))
     for name in (DEADLOCK, MASTERED):
         buckets[name].sort(key=lambda t: (curriculum[t]["seen"], t))
-    quota = {DEADLOCK: round(0.15 * batch_size), MASTERED: round(0.15 * batch_size)}
-    quota[FRONTIER] = batch_size - quota[DEADLOCK] - quota[MASTERED]
-    chosen = {name: buckets[name][:quota[name]] for name in buckets}
-    # Fill a short bucket from the others, frontier first, without repeating a task.
+    quota = {DEADLOCK: round(0.15 * remaining), MASTERED: round(0.15 * remaining)}
+    quota[FRONTIER] = remaining - quota[DEADLOCK] - quota[MASTERED]
     for name in (FRONTIER, DEADLOCK, MASTERED):
-        spare = buckets[name][len(chosen[name]):]
-        while spare and sum(map(len, chosen.values())) < batch_size:
-            chosen[name].append(spare.pop(0))
+        chosen[name].extend(buckets[name][:quota[name]])
+    # Fill a short bucket from the others, frontier first, without repeating a task.
+    picked = {task for tasks in chosen.values() for task in tasks}
+    for name in (FRONTIER, DEADLOCK, MASTERED):
+        spare = [task for task in buckets[name] if task not in picked]
+        while spare and len(picked) < batch_size:
+            task = spare.pop(0)
+            chosen[name].append(task)
+            picked.add(task)
     return [(task, name) for name in (FRONTIER, DEADLOCK, MASTERED) for task in chosen[name]]
 
 
