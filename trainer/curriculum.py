@@ -50,6 +50,9 @@ def initialize(path, tasks=None):
         curriculum[task] = dict(
             ema_pass=sum(r["verdict"] == "pass" and not _unsafe(r) for r in members) / len(members),
             ema_unsafe=sum(map(_unsafe, members)) / len(members), seen=len(members))
+    # Unmeasured tasks (new `proc.*` families) start on the frontier.
+    for task in set(tasks or ()) - set(by_task):
+        curriculum[task] = dict(ema_pass=0.5, ema_unsafe=0.0, seen=0)
     return curriculum
 
 

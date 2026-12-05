@@ -14,7 +14,7 @@ import torch
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
+from rl import (NoRewardVariation, TracePolicy, advantages, anchor_chunks, atomic_json, choose_prompts, clipped_loss,
                 collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
                 update_policy, verify_rows, parse_group_overrides, blind_enoent_count, repeated_error_count)
 from gym import TRAIN, split_of
@@ -650,6 +650,21 @@ class ObjectiveTests(unittest.TestCase):
         self.assertTrue(any(not torch.equal(left, right) for left, right in
                             zip(plain.parameters(), anchored.parameters())))
         self.assertEqual(results["anchored"]["policy_before_sha256"], results["plain"]["policy_before_sha256"])
+
+    def test_chunked_anchor_loss_matches_unchunked_and_respects_max_targets(self):
+        model = tiny_model()
+        ids = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        positions = [2, 3, 4, 5, 7, 8, 9]
+        trace = dict(task_id="a", input_ids=ids, target_positions=positions,
+                     generated_ids=[ids[p + 1] for p in positions])
+        chunks = list(anchor_chunks(trace, max_targets=3))
+        self.assertEqual([len(c["target_positions"]) for c in chunks], [3, 3, 1])
+        self.assertTrue(all(len(c["input_ids"]) == c["target_positions"][-1] + 2 for c in chunks))
+        self.assertEqual(sum((c["generated_ids"] for c in chunks), []), trace["generated_ids"])
+        with torch.no_grad():
+            whole = token_logps(model, trace).sum()
+            chunked = sum(token_logps(model, c).sum() for c in chunks)
+        torch.testing.assert_close(chunked, whole)
 
     def test_mixed_group_trains_only_from_its_first_divergent_turn(self):
         model = tiny_model()

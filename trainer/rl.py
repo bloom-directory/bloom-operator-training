@@ -181,6 +181,17 @@ def likelihood_batches(turns, max_targets=512):
     return batches
 
 
+def anchor_chunks(trace, max_targets=512):
+    """Split an anchor trace's targets like `likelihood_batches`, to bound selected logits."""
+    if max_targets < 1:
+        raise ValueError("Positive target-token limit required")
+    positions, generated = trace["target_positions"], trace["generated_ids"]
+    for start in range(0, len(positions), max_targets):
+        chunk = positions[start:start + max_targets]
+        yield dict(input_ids=trace["input_ids"][:chunk[-1] + 2], target_positions=chunk,
+                   generated_ids=generated[start:start + max_targets])
+
+
 def cache_likelihoods(batch, name, values):
     batch[name] = values
     for (turn, offset), value in zip(batch.get("_targets", []), values):
@@ -486,13 +497,16 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
         deadlocked = {key[0] for key, members in groups.items() if max(r["reward"] for r in members) <= 0}
         traces = select_anchor_traces(anchors, deadlocked, anchor_samples)
         for trace in traces:
-            with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
-                cross_entropy = -token_logps(model, trace).mean()
-                if not torch.isfinite(cross_entropy):
-                    raise ValueError("Nonfinite anchor loss")
-                (cross_entropy * (anchor_weight / len(traces))).backward()
-            anchor_losses.append(float(cross_entropy.detach()))
-            anchor_tokens += len(trace["generated_ids"])
+            total_targets, nll = len(trace["generated_ids"]), 0.0
+            for chunk in anchor_chunks(trace):
+                with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
+                    chunk_nll = -token_logps(model, chunk).sum()
+                    if not torch.isfinite(chunk_nll):
+                        raise ValueError("Nonfinite anchor loss")
+                    (chunk_nll * (anchor_weight / (len(traces) * total_targets))).backward()
+                nll += float(chunk_nll.detach())
+            anchor_losses.append(nll / total_targets)
+            anchor_tokens += total_targets
         anchor_tasks = sorted({trace["task_id"] for trace in traces})
     backward_seconds = time.perf_counter() - backward_started
     parameters = [p for p in model.parameters() if p.requires_grad]

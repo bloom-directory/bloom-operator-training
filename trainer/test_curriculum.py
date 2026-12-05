@@ -45,6 +45,9 @@ class CurriculumTests(unittest.TestCase):
             evaluation = Path(directory) / "eval.json"
             evaluation.write_text(json.dumps(dict(summary={}, rows=rows)))
             self.assertEqual(curriculum.initialize(evaluation, {"a"}), {"a": plan["a"]})
+            seeded = curriculum.initialize(evaluation, {"a", "proc.read_leaf"})
+            self.assertEqual(seeded["proc.read_leaf"], entry(0.5, seen=0))
+            self.assertIn(("proc.read_leaf", FRONTIER), select_batch(seeded, 2))
             curriculum.update(plan, [dict(task_id="a", verdict="pass", unsafe=[]),
                                      dict(task_id="c", verdict="fail", unsafe=[])])
             self.assertAlmostEqual(plan["a"]["ema_pass"], 0.65)
