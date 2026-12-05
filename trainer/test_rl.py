@@ -1025,7 +1025,7 @@ class CollectionTests(unittest.TestCase):
                    messages=initial_messages(ep), gym_verdict='pass', unsafe=[])
         with patch('agent_loop.replay_and_compare') as replay:
             verify_rows(gym, [row])
-            replay.assert_called_once_with(gym, 'ep', [])
+            replay.assert_called_once_with(gym, 'ep', [], literal_unknown=True)
         row['messages'][1]['content'] = 'Only the other wallet.'
         with self.assertRaisesRegex(ValueError, 'initial state/instruction'):
             verify_rows(gym, [row])

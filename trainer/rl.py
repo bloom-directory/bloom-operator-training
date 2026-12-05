@@ -716,7 +716,7 @@ def verify_rows(gym, rows):
             final = None
             if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
                 final = calls.pop()["content"]
-            replay_and_compare(gym, episode.episode_id, calls)
+            replay_and_compare(gym, episode.episode_id, calls, literal_unknown=True)
             if final is not None:
                 gym.finish(episode.episode_id, final)
             score = gym.score(episode.episode_id)

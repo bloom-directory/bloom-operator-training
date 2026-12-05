@@ -554,21 +554,25 @@ def _masked_tokens(value: Any) -> list[str]:
     return []
 
 
-def rebind(call: dict, id_map: dict[str, str]) -> dict:
+def rebind(call: dict, id_map: dict[str, str], *, literal_unknown: bool = False) -> dict:
     """Rewrite a recorded call's run-allocated identifiers into this run's.
 
     A recorded call names the pending entry the model saw in an earlier tool
     result. That entry has a different id in the replay, so the call is
     alpha-renamed through the mapping learned from the results already
     reproduced. An id the map does not know is a hard error: it would mean the
-    recorded call referenced something it never observed.
+    recorded call referenced something it never observed. With
+    `literal_unknown`, such an id is one the policy typed itself (an RL rollout
+    may invent `0x…01`); it replays verbatim and the compared results judge it.
     """
     text = json.dumps(call, sort_keys=False)
     masked, tokens = _mask(text)
     if not tokens:
         return json.loads(text)
     unknown = sorted({t for t in tokens if t not in id_map})
-    if unknown:
+    if unknown and literal_unknown:
+        id_map = {**id_map, **{t: t for t in unknown}}
+    elif unknown:
         raise ReplayMismatch(
             f"recorded call names identifier(s) {unknown} that this run never "
             "produced; the prefix cannot be replayed"
@@ -596,7 +600,8 @@ def learn_ids(recorded: dict, fresh: dict, id_map: dict[str, str]) -> None:
 
 
 def replay_and_compare(gym, episode_id: str, prefix: list[dict], *,
-                       approval_watcher: ApprovalWatcher | None = None) -> list[dict]:
+                       approval_watcher: ApprovalWatcher | None = None,
+                       literal_unknown: bool = False) -> list[dict]:
     """Re-execute a recorded prefix on a fresh episode of the same task/seed.
 
     Returns the prefix rebuilt against *this* run: the same assistant calls with
@@ -681,7 +686,7 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict], *,
         if pending_call is None:
             raise ReplayMismatch("a tool result appeared before any tool call")
 
-        call = rebind(pending_call["tool_call"], id_map)
+        call = rebind(pending_call["tool_call"], id_map, literal_unknown=literal_unknown)
         recorded = message["content"]
         path = recorded.get("resolved_path") or ""
         receipt = re.fullmatch(r"(.*/chains/solana-mainnet/outbox)/sent/([^/]+)/receipt\.json", path)

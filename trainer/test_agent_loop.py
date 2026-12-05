@@ -661,6 +661,11 @@ class Replay(unittest.TestCase):
                     "arguments": {"command": f"cat outbox/pending/{ENTRY_A}/plan.md"}},
                    {})
 
+    def test_a_policy_invented_identifier_replays_verbatim_when_allowed(self):
+        call = {"name": "bash", "arguments": {"command": f"bloom tx {'0x' + '0' * 63 + '1'} && cat {ENTRY_A}"}}
+        self.assertEqual(rebind(call, {ENTRY_A: ENTRY_B}, literal_unknown=True)["arguments"]["command"],
+                         f"bloom tx {'0x' + '0' * 63 + '1'} && cat {ENTRY_B}")
+
     def test_an_identifier_cannot_map_two_ways(self):
         with self.assertRaises(ReplayMismatch):
             learn_ids(public(output=f"{ENTRY_A} {ENTRY_A}"),
