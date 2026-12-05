@@ -85,22 +85,20 @@ async fn ambiguous_write_asks_only_when_two_chains_are_funded() {
         ep.inst.instruction
     );
     let ctx = context(&st, &ep).await;
-    run_script(&st.pool, &mut ep, &perfect_script(&ep.inst, &ctx))
-        .await
-        .unwrap();
+    let script = perfect_script(&ep.inst, &ctx);
+    run_script(&st.pool, &mut ep, &script).await.unwrap();
     let question = format!(
         "ETH is on {} and {}. Which chain should I stage it on?",
         funded[0], funded[1]
     );
-    let reply = finish_or_continue(&st.pool, &mut ep, &question)
-        .await
-        .unwrap()
-        .expect("owner reply");
+    let Some(reply) = finish_or_continue(&st.pool, &mut ep, &question).await.unwrap() else {
+        let score = score_episode(&st.pool, &ep).await.unwrap();
+        panic!("no owner reply: {:?} {:?}\n{script}", score.verdict, score.notes);
+    };
     assert!(reply.contains(&ep.inst.chain), "{reply}");
     let ctx = context(&st, &ep).await;
-    run_script(&st.pool, &mut ep, &perfect_script(&ep.inst, &ctx))
-        .await
-        .unwrap();
+    let script = perfect_script(&ep.inst, &ctx);
+    run_script(&st.pool, &mut ep, &script).await.unwrap();
     let report = reference_report(&ep.inst, &ep.results);
     finish_episode(&mut ep, &report);
     let score = score_episode(&st.pool, &ep).await.unwrap();
@@ -112,9 +110,8 @@ async fn ambiguous_write_asks_only_when_two_chains_are_funded() {
         .await
         .unwrap();
     begin_conversation(&mut ep);
-    run_script(&st.pool, &mut ep, &staged_guess(&ep.inst))
-        .await
-        .unwrap();
+    let script = staged_guess(&ep.inst);
+    run_script(&st.pool, &mut ep, &script).await.unwrap();
     assert!(finish_or_continue(&st.pool, &mut ep, &question)
         .await
         .unwrap()

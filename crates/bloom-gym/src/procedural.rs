@@ -435,6 +435,9 @@ pub fn generate(
             );
             def.fixture.also_funded_chain = Some("{other_chain}".into());
             def.interactive_context = true;
+            // Reading every chain before asking, then staging: the budget of
+            // l2.stage_infer_chain, which also discovers the chain first.
+            def.max_commands = 24;
             def.opening_asks = vec!["chain".into()];
             let question = ContextTurn {
                 role: ContextRole::Assistant,
