@@ -108,7 +108,8 @@ def wording_balanced_seeds(task_id: str, per_wording: int, *, offset: int = 0,
     9/10. Up to `per_wording * depth` candidates per wording, round-robin, so a
     hard instance can be skipped without starving its wording.
     """
-    pool = len(training_wordings(task_id))
+    # A `proc.*` seed draws its own intent and wording in the gym; no task file.
+    pool = 1 if task_id.startswith("proc.") else len(training_wordings(task_id))
     buckets: list[list[int]] = [[] for _ in range(pool)]
     seed = offset
     while any(len(b) < per_wording * depth for b in buckets):

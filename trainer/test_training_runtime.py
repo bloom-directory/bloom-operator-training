@@ -163,6 +163,12 @@ class WordingSelection(unittest.TestCase):
         self.assertIs(selected[0], correction)
         self.assertEqual({wording_index(family, r.seed, count) for r in selected[1:]}, set(range(count)))
 
+    def test_procedural_families_draw_training_seeds_without_a_task_file(self):
+        from gym import TRAIN, split_of, wording_balanced_seeds
+        seeds = wording_balanced_seeds("proc.read_leaf", 2)
+        self.assertEqual(len(seeds), 6)
+        self.assertTrue(all(split_of(s) == TRAIN for s in seeds))
+
 
 class PreparedRun(unittest.TestCase):
     @classmethod
