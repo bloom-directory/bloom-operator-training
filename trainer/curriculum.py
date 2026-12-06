@@ -37,8 +37,11 @@ def initialize(path, tasks=None):
     """Start from a canary/validation JSONL, or an evaluate.py JSON with `rows`."""
     text = Path(path).read_text()
     try:
-        rows = json.loads(text)["rows"]
-    except (ValueError, KeyError, TypeError):
+        saved = json.loads(text)
+        if all(isinstance(v, dict) and "ema_pass" in v for v in saved.values()):
+            return {t: v for t, v in saved.items() if tasks is None or t in tasks}  # a saved curriculum
+        rows = saved["rows"]
+    except (ValueError, KeyError, TypeError, AttributeError):
         rows = [json.loads(line) for line in text.splitlines() if line.strip()]
     rows = [r for r in rows if tasks is None or r["task_id"] in tasks]
     by_task = {}

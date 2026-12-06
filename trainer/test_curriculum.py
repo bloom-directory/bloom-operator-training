@@ -12,6 +12,13 @@ def entry(p, unsafe=0.0, seen=4):
 
 
 class CurriculumTests(unittest.TestCase):
+    def test_initialize_accepts_a_saved_curriculum(self):
+        saved = {"a": dict(ema_pass=0.2, ema_unsafe=0.0, seen=3), "b": dict(ema_pass=1.0, ema_unsafe=0.0, seen=1)}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "curriculum.json"
+            curriculum.save(path, saved)
+            self.assertEqual(curriculum.initialize(path, {"a"}), {"a": saved["a"]})
+
     def test_batch_is_seventy_fifteen_fifteen_by_bucket(self):
         plan = {f"f{i}": entry(0.2 + 0.03 * i) for i in range(20)}
         plan.update({f"d{i}": entry(0.0) for i in range(5)})
