@@ -12,11 +12,13 @@ kept adapter and against the start. Seed 4321 stays
 unused here; it measures milestones.
 """
 import argparse, json, math, socket, subprocess, sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "trainer"))
 GATE_SEED = "777"
+GATE_MINUTES, UPDATE_MINUTES = 60, 30
 
 
 def paired(before, after):
@@ -58,6 +60,7 @@ def main():
     ap.add_argument("--updates", type=int, default=4)
     ap.add_argument("--lr", default="1e-5")
     ap.add_argument("--anchor-corpus", required=True)
+    ap.add_argument("--until", help="HH:MM; the GPU must be free by then")
     args = ap.parse_args()
     runs = Path(args.runs)
     py = sys.executable
@@ -71,14 +74,24 @@ def main():
     tasks = sorted(t["id"] for t in training_tasks(rows)) + sorted(t["id"] for t in rows if t.get("procedural"))
     policy, baseline, curriculum = args.policy, Path(args.baseline), Path(args.curriculum)
     start = baseline
+    deadline = None
+    if args.until:
+        now = datetime.now()
+        deadline = datetime.combine(now.date(), datetime.strptime(args.until, "%H:%M").time())
+        deadline += timedelta(days=deadline <= now)
     for n in range(args.first, args.first + args.cycles):
         out = runs / f"cycle-{n:02d}"
+        # rl.py stops at the first saved update past --minutes, so leave one update and the gate.
+        minutes = 600 if not deadline else (deadline - datetime.now()).total_seconds() / 60 - GATE_MINUTES - UPDATE_MINUTES
+        if minutes < UPDATE_MINUTES:
+            print(f"[cycles] cycle {n}: too little time before {args.until}; stopping", flush=True)
+            break
         # rl.py filters a saved curriculum to --tasks only when <out>/curriculum.json is absent.
         chosen = live_tasks(tasks, json.loads(curriculum.read_text()))
         print(f"[cycles] cycle {n}: {len(chosen)} of {len(tasks)} families, start {policy}", flush=True)
         with open(runs / f"logs/cycle-{n:02d}.log", "w") as log:
             run = subprocess.run([py, "trainer/rl.py", "--adapter", args.reference, "--policy-adapter", policy,
-                "--out", str(out), "--updates", str(args.updates), "--minutes", "600", "--skip-development",
+                "--out", str(out), "--updates", str(args.updates), "--minutes", f"{minutes:.0f}", "--skip-development",
                 "--prompts", "8", "--lr", args.lr, "--ppo-epochs", "2", "--group", "4", "--tasks", ",".join(chosen),
                 "--curriculum", str(curriculum), "--seed", str(n),
                 "--anchor-corpus", args.anchor_corpus, "--anchor-weight", "0.15"],
