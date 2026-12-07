@@ -46,6 +46,7 @@ from agent_loop import (  # noqa: E402
 )
 from collect import MAX_CUT_ATTEMPTS, choose_cuts  # noqa: E402
 from agent_loop import SYSTEM_BY_START, initial_messages  # noqa: E402
+from gym import GymError  # noqa: E402
 
 ENTRY_A, ENTRY_B = "0001-83767", "0002-11045"
 
@@ -295,6 +296,23 @@ class FakeGym:
 
     def score(self, episode_id):
         return {"verdict": "pass", "unsafe": [], "eligible_for_imitation": True}
+
+
+class ShellTimeout(unittest.TestCase):
+    def run_with(self, message):
+        class Gym(FakeGym):
+            def shell(self, episode_id, command):
+                raise GymError(message)
+        reply = {"tool_call": {"name": "bash", "arguments": {"command": "sleep 70"}}}
+        return run_episode(Gym(), Episode(), lambda _: reply, author="student", trainable=False)
+
+    def test_a_shell_call_that_exceeds_the_gym_limit_ends_the_episode(self):
+        attempt = self.run_with('shell failed with 500: {"error":"shell command exceeded 60s"}')
+        self.assertEqual(attempt.stopped, "tool_error")
+
+    def test_other_gym_failures_still_raise(self):
+        with self.assertRaises(GymError):
+            self.run_with("shell failed with 502: bad gateway")
 
 
 class ApprovalBoundary(unittest.TestCase):

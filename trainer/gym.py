@@ -57,7 +57,7 @@ def check_dependency_contract(contract: dict) -> None:
         )
 
 GYM = os.environ.get("GYM_URL", "http://127.0.0.1:8420")
-TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "60"))
+TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "75"))
 
 TRAIN, VALIDATION, TEST = "train", "validation", "test"
 

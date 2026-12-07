@@ -51,6 +51,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from gym import GymError
+
 TOOL_NAME = "bash"
 
 #: OpenCode's `bash` tool argument names, exactly as it serialises them.
@@ -878,7 +880,13 @@ def run_episode(
             attempt.stopped, attempt.error = "tool_error", str(exc)
             break
 
-        step = gym.shell(episode.episode_id, call["arguments"]["command"])
+        try:
+            step = gym.shell(episode.episode_id, call["arguments"]["command"])
+        except GymError as exc:
+            if "shell command exceeded" not in str(exc):
+                raise
+            attempt.stopped, attempt.error = "tool_error", str(exc)
+            break
         messages.append(tool_call_message(call, author=author, trainable=trainable))
         messages.append(public_tool_result(step))
         watcher.observe(step)
