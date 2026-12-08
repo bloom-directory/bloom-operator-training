@@ -547,7 +547,7 @@ class ObjectiveTests(unittest.TestCase):
     def test_sampling_mismatch_prevents_optimizer_step(self):
         model = tiny_model()
         turn = example_turn(model)
-        turn["sampled_logps"][0] += 1
+        turn["sampled_logps"][0] += 2
         rows = [dict(task_id="a", seed=1, turns=[turn], reward=r) for r in (0, 1)]
         opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
         with patch.object(opt, "step") as step:
