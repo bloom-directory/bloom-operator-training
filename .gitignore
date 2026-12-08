@@ -20,7 +20,6 @@ __pycache__/
 # OpenCode's own dependencies for the gate harness.
 .opencode/node_modules/
 
-# The gate's pinned OpenCode, installed from npm at the contract's version.
-# Reinstallable; see scripts/gate-opencode.sh.
+# Downloaded Petal archives (scripts/fetch-petals.py) and pinned tools.
 /.tools
 /.tools/

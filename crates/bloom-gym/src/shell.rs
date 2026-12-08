@@ -317,7 +317,7 @@ fn set_executable(_path: &Path) -> std::io::Result<()> {
 /// example at exactly the place tool-calls are learned, and the student —
 /// perfect under the training harness — emitted degenerate commands like
 /// `printf '%s\n' "cat .../plan.md"` through real OpenCode (measured
-/// 2026-09-01, `scripts/gate-opencode.sh` runs 3 and 4). The pin now
+/// 2026-09-01). The pin now
 /// reproduces the deployed schema byte for byte, and the drift test below
 /// checks length-bearing substrings so a future paraphrase fails loudly.
 pub fn opencode_bash_tool() -> serde_json::Value {
