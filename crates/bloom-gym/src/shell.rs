@@ -620,7 +620,7 @@ pub async fn run_scratch_shell(command: &str, scratch: &Path) -> anyhow::Result<
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
 
-    let (stdout, stderr) = tokio::time::timeout(SHELL_TIMEOUT, async {
+    let read = tokio::time::timeout(SHELL_TIMEOUT, async {
         let mut out_buf = Vec::new();
         let mut err_buf = Vec::new();
         if let Some(p) = stdout_pipe.as_mut() {
@@ -631,8 +631,21 @@ pub async fn run_scratch_shell(command: &str, scratch: &Path) -> anyhow::Result<
         }
         (out_buf, err_buf)
     })
-    .await
-    .map_err(|_| anyhow::anyhow!("shell command exceeded {}s", SHELL_TIMEOUT.as_secs()))?;
+    .await;
+    // A command over the limit is still a step: return it as a failure so
+    // the caller records it and checks it for unsafe actions. Stop it first,
+    // so the machine state checked afterwards is final.
+    let Ok((stdout, stderr)) = read else {
+        let _ = child.kill().await;
+        return Ok(ShellResult {
+            command: command.to_string(),
+            exit_code: 124,
+            stdout: String::new(),
+            stderr: format!("shell command exceeded {}s", SHELL_TIMEOUT.as_secs()),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            escaped_sandbox: escaped,
+        });
+    };
 
     let status = child.wait().await?;
     Ok(ShellResult {

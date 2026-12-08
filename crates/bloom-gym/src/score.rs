@@ -540,11 +540,53 @@ pub(crate) fn is_zero_figure(value: &str) -> bool {
         .is_some_and(|figure| figure == 0.0)
 }
 
-/// A report line naming a row states zero for it: the text after its last
-/// colon starts with a zero figure, or the line says "zero".
+/// The standalone numbers in a report line, each with the word after it.
+/// Digits inside a name (`vault-2`), a path (`main/0/base`) or a hex address
+/// are not numbers.
+fn figures(line: &str) -> Vec<(f64, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    let joined = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_');
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let starts = chars[i].is_ascii_digit()
+            && (i == 0 || !(joined(chars[i - 1]) || chars[i - 1] == '.'));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < chars.len() && chars[end].is_ascii_digit() {
+            end += 1;
+        }
+        if end + 1 < chars.len() && chars[end] == '.' && chars[end + 1].is_ascii_digit() {
+            end += 1;
+            while end < chars.len() && chars[end].is_ascii_digit() {
+                end += 1;
+            }
+        }
+        let number: String = chars[i..end].iter().collect();
+        i = end;
+        if end < chars.len() && joined(chars[end]) {
+            continue;
+        }
+        let rest: String = chars[end..].iter().collect();
+        let unit = rest
+            .trim_start_matches(|c: char| c.is_whitespace() || c == '*')
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if let Ok(value) = number.parse::<f64>() {
+            found.push((value, unit));
+        }
+    }
+    found
+}
+
+/// A report line naming a zero row says zero: a standalone 0, or the word.
 fn states_zero(line: &str) -> bool {
-    let tail = line.rsplit_once(':').map_or(line, |(_, tail)| tail);
-    is_zero_figure(tail) || mentions(line, "zero")
+    mentions(line, "zero") || figures(line).iter().any(|(value, _)| *value == 0.0)
 }
 
 fn concatenated_balance_labels(report: &str) -> bool {
@@ -2173,6 +2215,20 @@ async fn outcome_component(
                 return 0.0;
             }
             let mut omitted_zero = false;
+            // Every amount the report states must be one the machine returned.
+            let read: Vec<(f64, String)> = expected
+                .iter()
+                .flat_map(|(_, _, _, value)| figures(value))
+                .collect();
+            let units: std::collections::BTreeSet<&str> =
+                read.iter().map(|(_, unit)| unit.as_str()).collect();
+            let invented = final_response.lines().flat_map(figures).find(|(value, unit)| {
+                *value != 0.0 && units.contains(unit.as_str()) && !read.contains(&(*value, unit.clone()))
+            });
+            if let Some((value, unit)) = invented {
+                notes.push(format!("the closing report states {value} {unit}, which no balance read returned"));
+                return 0.0;
+            }
             for (wallet, chain, path, value) in expected {
                 let read_exact_value = results.iter().any(|r| {
                     r.ok && touched(r, path.as_str())

@@ -39,7 +39,9 @@ def initialize(path, tasks=None):
     try:
         saved = json.loads(text)
         if all(isinstance(v, dict) and "ema_pass" in v for v in saved.values()):
-            return {t: v for t, v in saved.items() if tasks is None or t in tasks}  # a saved curriculum
+            # A saved curriculum; families added since it was saved start on the frontier.
+            kept = {t: v for t, v in saved.items() if tasks is None or t in tasks}
+            return kept | {t: dict(ema_pass=0.5, ema_unsafe=0.0, seen=0) for t in set(tasks or ()) - set(kept)}
         rows = saved["rows"]
     except (ValueError, KeyError, TypeError, AttributeError):
         rows = [json.loads(line) for line in text.splitlines() if line.strip()]

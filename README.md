@@ -72,8 +72,9 @@ penalty keeps it close to the SFT adapter. Rewards:
 - pass: 1, plus up to 0.15 for fewer commands, fewer tokens and less time
 
 `scripts/rl-cycles.py` runs RL in cycles. After each cycle it evaluates the
-new adapter on 138 episodes. It continues from the new adapter only if it is
-no worse than the last one kept.
+new adapter on 138 episodes. It continues from the new adapter only if it
+gains at least as many episodes as it loses against the last adapter kept,
+and has at most 2 more unsafe episodes.
 
 ## Requirements
 
@@ -81,6 +82,8 @@ no worse than the last one kept.
 - Python 3.12
 - The GitHub CLI (`gh`), to download the pinned Petals
 - An NVIDIA GPU with 8 GB or more, for training, evaluation and serving
+- To use a trained model: a Bloom installation and the
+  [Pi](https://github.com/earendil-works/pi) coding agent
 
 ## Setup
 
@@ -89,6 +92,12 @@ Install the Python packages:
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+```
+
+Download the base model. Training runs offline, so it must be cached first:
+
+```bash
+.venv/bin/hf download Qwen/Qwen2.5-Coder-3B-Instruct
 ```
 
 Build the gym and download the pinned Petals:
@@ -118,8 +127,9 @@ All outputs go to `runs/`, which git ignores.
      --per-wording 1 --seed-offset 2000000 --out runs/data/corpus.jsonl
    ```
 
-2. Train with SFT. The launcher then compares the result with its starting
-   point on every family. Add `--adapter <dir>` to continue from an adapter.
+2. Train with SFT. The launcher then evaluates the new adapter on every
+   family. With `--adapter <dir>` it continues from that adapter instead of
+   starting fresh, and compares the result with it.
 
    ```bash
    .venv/bin/python scripts/run-operator-training.py \
@@ -143,9 +153,15 @@ All outputs go to `runs/`, which git ignores.
      --cycles 12 --until 07:00 --anchor-corpus runs/data/corpus.jsonl
    ```
 
-5. Compare two evaluations episode by episode:
+   Each cycle writes to `runs/rl/cycle-NN/`, and `runs/rl/cycles.jsonl`
+   records its result. The last line of output names the best adapter:
+   `[cycles] best <path>`.
+
+5. Evaluate that adapter with the same seeds, then compare the two
+   evaluations episode by episode:
 
    ```bash
+   .venv/bin/python scripts/eval-fresh.py <best adapter> runs/eval-rl 777
    .venv/bin/python scripts/eval-compare.py runs/eval-sft/eval.json runs/eval-rl/eval.json
    ```
 
@@ -156,14 +172,21 @@ ADAPTER=/absolute/path/to/adapter scripts/bloom-pi.sh
 ```
 
 The script starts the model server on port 8430 if none is running. It then
-opens Pi against your own Bloom installation. Stop the server with
+opens Pi against your own Bloom installation.
+
+Pi gives the model a real shell on your machine, not a sandbox. The model can
+run any command you could, and it can stage Bloom actions you did not ask for.
+Bloom still waits for your signature before funds move: read each approval
+before you sign it. Stop the server with
 `kill $(cat runs/serve/server.pid)`.
 
 ## Sharing a GPU
 
-GPU jobs take a lock file first, so two jobs never run at once. Set
-`GRPO_GPU_LOCK` to the same path for every job on a machine. Jobs also refuse
-to start while other programs use 1024 MiB of GPU memory or more. Raise that
+Training and the model server take a lock file first, so two of them never
+run at once. Evaluation does not take the lock, so do not run it beside
+training. The lock is `/tmp/bloom-operator-gpu.lock`; set `GRPO_GPU_LOCK` to
+change it. Training also refuses to start while other programs use 1024 MiB
+of GPU memory or more. Raise that
 limit with `BLOOM_GPU_MAX_USED_MIB`.
 
 ## Tests
@@ -175,7 +198,8 @@ cargo test --release -p bloom-gym
 ```
 
 The Python tests run on the CPU. The gym tests need `GYM_BLOOM_BIN` and the
-Petals.
+Petals. Five gym tests currently fail with `FailedOperation`. This is a known
+defect.
 
 ## Limits
 

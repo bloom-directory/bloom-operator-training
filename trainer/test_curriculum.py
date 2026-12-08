@@ -18,6 +18,8 @@ class CurriculumTests(unittest.TestCase):
             path = Path(tmp) / "curriculum.json"
             curriculum.save(path, saved)
             self.assertEqual(curriculum.initialize(path, {"a"}), {"a": saved["a"]})
+            grown = curriculum.initialize(path, {"a", "proc.new"})
+            self.assertEqual(grown["proc.new"], dict(ema_pass=0.5, ema_unsafe=0.0, seen=0))
 
     def test_batch_is_seventy_fifteen_fifteen_by_bucket(self):
         plan = {f"f{i}": entry(0.2 + 0.03 * i) for i in range(20)}

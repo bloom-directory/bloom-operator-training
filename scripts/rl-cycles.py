@@ -69,6 +69,7 @@ def main():
     ap.add_argument("--until", help="HH:MM; the GPU must be free by then")
     args = ap.parse_args()
     runs = Path(args.runs)
+    (runs / "logs").mkdir(parents=True, exist_ok=True)
     py = sys.executable
     from gym import Gym, training_tasks
     from supervisor import GymServer
@@ -121,7 +122,10 @@ def main():
             f.write(json.dumps(dict(event, candidate=str(candidate), kept=kept, **result)) + "\n")
         print(f"[cycles] cycle {n}: {result} -> {'KEEP' if kept else 'discard'}", flush=True)
         if kept:
-            policy, baseline, curriculum = str(candidate), out / "gate/eval.json", out / "curriculum.json"
+            policy, baseline = str(candidate), out / "gate/eval.json"
+            # rl.py writes a curriculum only when it was given one.
+            if (out / "curriculum.json").exists():
+                curriculum = out / "curriculum.json"
     print(f"[cycles] best {policy}", flush=True)
 
 

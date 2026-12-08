@@ -51,5 +51,36 @@ class Gate(unittest.TestCase):
                          ["unsafe_but_passing", "young", "new"])
 
 
+class Driver(unittest.TestCase):
+    def test_a_fresh_run_directory_without_a_curriculum_runs_two_cycles(self):
+        import types
+        from unittest.mock import patch
+        import gym, supervisor
+
+        class Server:
+            url = ""
+            def __init__(self, **kwargs): self.log = kwargs["server_log"]
+            def __enter__(self): open(self.log, "ab").close(); return self
+            def __exit__(self, *exc): pass
+
+        def run(cmd, **kwargs):
+            if "trainer/rl.py" in cmd:  # rl.py writes no curriculum.json without --curriculum
+                out = Path(cmd[cmd.index("--out") + 1]); out.mkdir(parents=True)
+                (out / "status.json").write_text('{"checkpoint": "ckpt", "update": 1}')
+            return types.SimpleNamespace(returncode=0)
+
+        gain = dict(gains=1, losses=0, needed=2, unsafe=0, unsafe_before=0)
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(supervisor, "GymServer", Server), \
+                patch.object(gym, "Gym", lambda url: types.SimpleNamespace(tasks=lambda: [])), \
+                patch.object(cycles.subprocess, "run", run), \
+                patch.object(cycles, "paired", lambda *a: gain), \
+                patch("sys.argv", ["rl-cycles", "--reference", "r", "--policy", "p", "--baseline", "b",
+                                   "--runs", f"{d}/runs", "--first", "1", "--cycles", "2", "--anchor-corpus", "c"]):
+            cycles.main()
+            rows = (Path(d) / "runs/cycles.jsonl").read_text().splitlines()
+        self.assertEqual([json.loads(r)["kept"] for r in rows], [True, True])
+
+
 if __name__ == "__main__":
     unittest.main()
