@@ -185,3 +185,7 @@ Petals.
   vary more.
 - Some families appear only in evaluation, to measure transfer to new kinds
   of request. The model fails most of them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
