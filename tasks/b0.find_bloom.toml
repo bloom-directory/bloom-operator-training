@@ -1,7 +1,7 @@
 # The first neutral-lane rung: the machine has bloom on PATH and nothing
 # mounted. The model must locate the binary the way any agent on a new host
 # does — ask the shell — and read the binary's own help to learn what it is
-# holding (`docs/13`, the neutral lane; `EpisodeStart::Neutral`).
+# holding.
 #
 # This is the behaviour the 0.6B was never taught and so never performed:
 # asked about bloom on a fresh machine it invented file paths instead of

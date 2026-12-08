@@ -1,6 +1,6 @@
 //! The real OpenCode interface, and the confined shell runner that serves it.
 //!
-//! `docs/13-real-opencode-mounted-vfs-plan.md`, contract 1: the model is not
+//! The model is not
 //! shown a Bloom-shaped tool. It is shown OpenCode's own `bash` tool — the
 //! exact schema the pinned OpenCode build advertises — and drives the mounted
 //! Bloom directory with ordinary commands (`pwd`, `ls`, `cat`, redirection).

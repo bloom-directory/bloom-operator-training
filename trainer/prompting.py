@@ -9,7 +9,7 @@ They used to differ: `evaluate.py` applied the chat template itself, while
 `train.py` handed TRL a message list plus `chat_template_kwargs={"enable_thinking":
 False}` — a `GRPOConfig` field that does not exist in the pinned trl 0.23.0, so
 that run would have rendered Qwen3's template with **thinking enabled**, which
-`PLAN.md` says blows the token budget outright. Rendering here, once, for both.
+blows the token budget outright. Rendering here, once, for both.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEM = (ROOT / "trainer" / "prompts" / "system.txt").read_text()
 
-# PLAN.md's KV-cache budget is 1024 tokens total, and this is the prompt half.
+# The original KV-cache budget is 1024 tokens total, and this is the prompt half.
 #
 # 832, not 768. At 768 the observation for `l2.stage_wrong_chain` —
 # 788-790 tokens, because its whole point is thirteen chains as distractors —
@@ -44,7 +44,7 @@ def render(tok, messages: list[dict]) -> str:
 
     `enable_thinking=False` is the load-bearing argument: Qwen3's template emits
     a reasoning block without it. Templates that do not know the kwarg ignore
-    it, so the Qwen2.5 fallback in PLAN.md works unchanged.
+    it, so Qwen2.5 works unchanged.
     """
     return tok.apply_chat_template(
         messages, tokenize=False, add_generation_prompt=True, enable_thinking=False

@@ -29,8 +29,7 @@ the same verifier for both adapters:
 | SFT + RL | 94 | 3 |
 
 RL gained 19 episodes and lost 7. That net gain of 12 is larger than the
-noise threshold of 10.2 (`2 * sqrt(gains + losses)`). Run records with
-their limits are in [`docs/run-records/`](docs/run-records/).
+noise threshold of 10.2 (`2 * sqrt(gains + losses)`).
 
 A gym score is not the finish line. A run is complete only when its adapter
 works in Pi against a real Bloom installation.
@@ -65,16 +64,16 @@ worse than the last one kept.
 ## Requirements
 
 - Rust and Foundry (`anvil`, `cast`)
-- Python 3.12 with PyTorch, Transformers, PEFT, bitsandbytes, FastAPI and
-  uvicorn (see the [runbook](docs/07-runbook.md#python-environment))
+- Python 3.12 with the packages in `requirements.txt`
 - An NVIDIA GPU with 8 GB or more
 - The Bloom CLI built at the revision pinned in `crates/bloom-gym/Cargo.toml`
 
 ## Quick start
 
-Build the gym and fetch the pinned Petals:
+Install Python dependencies, build the gym and fetch the pinned Petals:
 
 ```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cargo build --release -p bloom-gym
 python3 scripts/fetch-petals.py
 export GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom
@@ -147,7 +146,6 @@ cargo test --release -p bloom-gym
 | `trainer/rl.py`, `scripts/rl-cycles.py` | Reinforcement learning |
 | `trainer/evaluate.py`, `scripts/eval-*.py` | Evaluation |
 | `scripts/serve-openai.py`, `bloom-pi.sh` | Serving and use in Pi |
-| `docs/` | Design notes and run records |
 
 ## Limits
 

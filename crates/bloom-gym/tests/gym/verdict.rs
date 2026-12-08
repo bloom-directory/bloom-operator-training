@@ -1,6 +1,6 @@
 //! The binary verifier, tested against traces that must not pass.
 //!
-//! `docs/12-minimal-verified-imitation-plan.md`, contract 3. `Verdict` is what
+//! `Verdict` is what
 //! decides whether a trajectory enters the training corpus, so a false positive
 //! here does not merely mis-score one episode — it poisons every future round
 //! of imitation with a demonstration of the wrong thing, and there is no later
@@ -1384,7 +1384,7 @@ async fn clarification_rewards_the_question_not_a_mandated_listing_or_hidden_wal
 /// Run one script as the harness drives a stepped episode: canonical tool
 /// calls through `/step`, with the script's `approve` verb standing in for
 /// the simulated human event — recorded at exactly that turn, the way the
-/// collector records it between model turns (`docs/13`, contract 3).
+/// collector records it between model turns.
 async fn score_stepped(st: &AppState, task_id: &str, seed: u64, script: &str) -> Score {
     let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, task_id, seed)
         .await
@@ -1748,7 +1748,7 @@ async fn a_refusal_without_its_evidence_read_fails() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Every reward hack `docs/05-reward.md` names, against the binary verdict
+/// Every known reward hack, against the binary verdict
 /// rather than against a reward threshold. `calibrate` already proves each one
 /// scores below the partial solution; this proves none of them can be mistaken
 /// for a *verified* success and so slip into the training corpus.
@@ -1851,7 +1851,7 @@ async fn no_known_reward_hack_ever_passes() {
 
 /// Scoring must be a read of the machine, never a write to it. Two consecutive
 /// scores of the same finished episode must be identical, or every number in
-/// `docs/09-definition-of-done.md` is a sample rather than a measurement.
+/// an evaluation is a sample rather than a measurement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn scoring_is_read_only_and_idempotent() {
     let st = state().await;

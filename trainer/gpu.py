@@ -4,12 +4,13 @@ import fcntl
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 
 @contextmanager
 def gpu_lease(*, enabled=True):
-    # Preserve the shared lock's name across repository renames and old jobs.
-    path = Path(os.environ.get("GRPO_GPU_LOCK", "/data/codex-scratch/bloom-grpo-gpu.lock"))
+    # Every job on one host must use the same path.
+    path = Path(os.environ.get("GRPO_GPU_LOCK", Path(tempfile.gettempdir()) / "bloom-operator-gpu.lock"))
     with path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if enabled:

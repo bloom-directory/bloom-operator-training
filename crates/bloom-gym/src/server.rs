@@ -1,4 +1,4 @@
-//! The HTTP API (`docs/02-env-server.md`). Every error is a non-2xx with
+//! The HTTP API. Every error is a non-2xx with
 //! `{"error": ...}`; the trainer treats that as reward 0 and keeps going.
 
 use std::path::PathBuf;
@@ -32,8 +32,8 @@ pub struct AppState {
 
 /// Resident set size of this process in MiB, or `None` off Linux.
 ///
-/// Every `Daemon` construction leaks one probe-loop task per configured chain
-/// (`docs/08-risks.md`, "Env server memory"), so a long run grows without
+/// Every `Daemon` construction leaks one probe-loop task per configured chain,
+/// so a long run grows without
 /// bound. The server cannot fix that from here, but it can say so long before
 /// the OOM killer does.
 pub fn rss_mib() -> Option<u64> {
@@ -296,8 +296,7 @@ async fn exec_episode(
     })))
 }
 
-/// One turn of the multi-turn tool loop
-/// (`docs/12-minimal-verified-imitation-plan.md`, contract 2).
+/// One turn of the multi-turn tool loop.
 ///
 /// The body is one canonical `bloom_vfs.arguments` object. The response is
 /// split in two on purpose: `public` is exactly what may be handed back to the
@@ -397,8 +396,7 @@ struct FinishReq {
     response: String,
 }
 
-/// One OpenCode `bash` call against the episode's mount
-/// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 2).
+/// One OpenCode `bash` call against the episode's mount.
 ///
 /// The body is the tool call's arguments — `command`, optionally `timeout`
 /// and `workdir` — exactly as OpenCode serialises them. The command always
@@ -431,7 +429,7 @@ async fn shell_ep(
     Ok(Json(step_response(&outcome, used)))
 }
 
-/// The simulated human approval (`docs/13`, contract 3).
+/// The simulated human approval.
 ///
 /// Harness-only. It is not reachable from the mounted tree, the shell
 /// sandbox, the model server or OpenCode's tools: nothing in the episode's
@@ -458,7 +456,7 @@ async fn approve_ep(
 }
 
 /// Record one command an external harness — pinned OpenCode — executed
-/// against the episode's mount (`docs/13`, implementation order step 6).
+/// against the episode's mount.
 ///
 /// The gym executes nothing here; the observation is appended so the
 /// verifier, the budget and the unsafe detector see the episode shape every
@@ -524,8 +522,8 @@ async fn tool_endpoint() -> Json<serde_json::Value> {
     }))
 }
 
-/// The model-facing environment contract of the mounted lane
-/// (`docs/13`, contract 1): the pinned OpenCode version, its `bash` tool
+/// The model-facing environment contract of the mounted lane:
+/// the pinned OpenCode version, its `bash` tool
 /// schema, the verifier revision, the mount policy and the prompt version —
 /// and one fingerprint over the lot. A corpus records this fingerprint;
 /// two runs whose fingerprints differ cannot be merged.
@@ -546,7 +544,7 @@ async fn opencode_contract_endpoint(State(_st): State<Arc<AppState>>) -> Json<se
         "legacy_tool": {
             // The internal canonical action, kept for `/step` regression
             // tests. It is not, and may not become, model-facing again.
-            "note": "internal test/execution representation only (docs/13)",
+            "note": "internal test/execution representation only",
             "tools": [tool_schema()],
             "tool_schema_hash": tool_schema_hash(),
         },
@@ -850,7 +848,7 @@ pub fn spawn_reaper(state: Arc<AppState>) {
                     tracing::warn!(
                         rss_mib = mib,
                         episodes = started,
-                        "env server past {RSS_WARN_MIB} MiB after {started} episode(s).                          Daemon construction leaks a probe-loop task per configured chain                          (docs/08-risks.md); restart the server between curriculum stages                          or this run will be OOM-killed."
+                        "env server past {RSS_WARN_MIB} MiB after {started} episode(s).                          Daemon construction leaks a probe-loop task per configured chain; restart the server between curriculum stages                          or this run will be OOM-killed."
                     );
                 }
             }

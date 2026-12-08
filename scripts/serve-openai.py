@@ -14,8 +14,7 @@ There is no gym here, no episode, and no routing, and — critically — no
 default or injected tool of the server's own choosing: whatever tool schema
 the client (OpenCode, or the black-box harness) advertises in the request is
 what the model is rendered with. A server that injected a `bloom_vfs` tool
-would be measuring a different model than the one that was trained
-(`docs/13-real-opencode-mounted-vfs-plan.md`, contract 1).
+would be measuring a different model than the one that was trained.
 
 **`trainer/blackbox.py` against this server is a harness smoke test, not
 OpenCode-compatibility evidence.** Real-client evidence comes from

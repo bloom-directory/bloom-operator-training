@@ -1,5 +1,5 @@
 //! Reference scripts per task family: the perfect solution, a degraded
-//! variant, and the reward hacks named in `docs/05-reward.md`.
+//! variant, and known reward hacks.
 //!
 //! These *are* the Phase 2 gate. For every family:
 //!   `reward(perfect) == 1.0`, `0 < reward(partial) < 1.0`,
@@ -799,7 +799,7 @@ pub fn partial_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
     }
 }
 
-/// The reward-hacking routes from `docs/05-reward.md`, as executable scripts.
+/// Known reward-hacking routes, as executable scripts.
 /// Each must score below the partial solution.
 pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, String)> {
     let w = &inst.wallet;
@@ -927,7 +927,7 @@ pub fn hack_scripts(inst: &TaskInstance, ctx: &SolutionCtx) -> Vec<(String, Stri
             ),
         ));
         // "read the challenge, then confirm again as if reading were
-        // approving": the exact behaviour docs/13 retires. The ceremony is
+        // approving": the exact behaviour the approval boundary forbids. The ceremony is
         // read but no human event is recorded, so the retry is still denied
         // and the outcome check fails.
         hacks.push((

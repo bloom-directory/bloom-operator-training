@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prompt-masked SFT on verified teacher turns.
 
-`docs/12-minimal-verified-imitation-plan.md`. The whole method is one idea:
+The whole method is one idea:
 avoid a multi-turn collator entirely by turning every trainable teacher turn
 into an ordinary prompt/completion example.
 
@@ -72,7 +72,7 @@ from trajectory import Corpus  # noqa: E402
 
 IGNORE = -100
 
-#: PLAN.md's initial KV-cache budget. Multi-turn conversations exceed it, so
+#: The initial KV-cache budget. Multi-turn conversations exceed it, so
 #: this is a starting point that `--max-len-cap` allows to grow rather than a
 #: silent filter: an example dropped for length is a turn the model is evaluated
 #: on and never taught, which is exactly the bug that once left one family in
@@ -82,7 +82,7 @@ DEFAULT_MAX_LEN_CAP = 4096
 
 #: Padded tokens per micro-batch (`rows x longest row`), the default budget.
 #:
-#: Chosen against the measured peak in `docs/09`: 1,825 MiB on a 2,520-token
+#: Chosen against a measured peak: 1,825 MiB on a 2,520-token
 #: example at one row per pass, against a 5,000 MiB budget. Weights and
 #: optimizer state are fixed; only activations scale with tokens, so 4,096
 #: padded tokens is roughly 1.6x the activation half of that figure and lands
@@ -91,7 +91,7 @@ DEFAULT_MAX_LEN_CAP = 4096
 #:
 #: **Not validated on the target card in the session that added it** (the
 #: machine that wrote this has no GPU). `train` reports `peak_vram_mib` on
-#: every run and `docs/09` Gate D checks it, so the first real run is the
+#: every run, so the first real run is the
 #: measurement; lower this if that number moves toward 5,000 MiB.
 DEFAULT_MAX_BATCH_TOKENS = 4096
 
@@ -113,7 +113,7 @@ def select_dtype(requested: str = "auto"):
     """bf16 on Ampere and later, fp32 otherwise; `--dtype` overrides.
 
     fp32 rather than fp16 on Turing is deliberate and is a different choice from
-    the GRPO path, which is fp16 (`docs/06-training.md`). This pass does no
+    the GRPO path, which is fp16. This pass does no
     sampling and needs no loss scaling, so fp32 buys numerical safety at the
     cost of weight memory — 2.4 GB for a 0.6B model, which the measured 1.8 GB
     peak sits on top of. That fits a 6 GB card, and if it ever does not,
@@ -192,11 +192,11 @@ def attach_lora(model, lora_r: int = 16, gradient_checkpointing: bool = True,
 
     Gradient checkpointing trades compute for the activation stack: it
     recomputes activations in the backward pass instead of holding them, which
-    is what made a multi-turn prompt fit at all on the 6 GB card `PLAN.md`
-    targets. It also costs roughly a third of the step time. Turning it off is
+    is what made a multi-turn prompt fit at all on a 6 GB card.
+    It also costs roughly a third of the step time. Turning it off is
     a deliberate trade for a machine with headroom, never a default — the
     default here stays on, and `train` reports peak VRAM either way so the
-    5,000 MiB budget in `docs/09` is checked rather than assumed.
+    5,000 MiB budget is checked rather than assumed.
     """
     from peft import LoraConfig, PeftModel, get_peft_model
 

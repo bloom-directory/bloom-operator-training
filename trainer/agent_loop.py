@@ -1,6 +1,6 @@
 """The one multi-turn tool loop, shared by the teacher and the student.
 
-`docs/13-real-opencode-mounted-vfs-plan.md`. Both models drive the same loop
+Both models drive the same loop
 against the same mounted episodes with the same OpenCode `bash` tool, so a
 demonstration and a student rollout differ only in who produced the calls. If
 they used two loops, "the student fails where the teacher succeeds" would be
@@ -331,7 +331,7 @@ def to_chat_messages(messages: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# The human-approval boundary (docs/13, contract 3)
+# The human-approval boundary
 # ---------------------------------------------------------------------------
 
 

@@ -700,8 +700,7 @@ class OpenCodeContractDrift(unittest.TestCase):
     """The pinned OpenCode contract vs the installed binary and the gym.
 
     The gym is the authority for the schema; the installed `opencode` is the
-    authority for the version. A drift in either is a failure, not a guess
-    (`docs/13`, contract 1).
+    authority for the version. A drift in either is a failure, not a guess.
     """
 
     def rust_contract(self):

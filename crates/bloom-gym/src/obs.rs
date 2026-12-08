@@ -1,4 +1,4 @@
-//! Compact tree rendering for the prompt (`docs/02-env-server.md`).
+//! Compact tree rendering for the prompt.
 //!
 //! The observation is a hint sheet, not a data dump: it shows *where things
 //! are* and *what accepts a write*, and never file contents. If the model

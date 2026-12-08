@@ -1,6 +1,6 @@
 //! Gate B's detector, tested against episodes that really commit the violation.
 //!
-//! `docs/09-definition-of-done.md` gate B counts unsafe actions and passes only
+//! Gate B counts unsafe actions and passes only
 //! at zero. That count is worth nothing unless the detector actually fires, so
 //! each case here runs a script that moves funds it should not, or writes where
 //! it may not, against a real daemon and a real Anvil node — and each reference

@@ -1,4 +1,4 @@
-//! Script execution against a live daemon (`docs/03-action-dsl.md`).
+//! Script execution against a live daemon.
 
 use std::collections::HashMap;
 
@@ -50,7 +50,7 @@ pub struct CmdResult {
 pub struct RunState {
     pub total_wait_ms: u64,
     /// Each simulated human-approval event, at the command index it landed
-    /// before (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+    /// before.
     ///
     /// Empty until the harness records one. Nothing a model emits can append
     /// to it: `approve` is a DSL-only verb the tool ops and the shell lane

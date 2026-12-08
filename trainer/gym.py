@@ -257,8 +257,7 @@ class Gym:
         return r.json()
 
     def approve(self, episode_id: str) -> dict:
-        """Record the simulated human approval (harness-only, `docs/13`
-        contract 3). Not reachable from the mounted tree, the shell sandbox,
+        """Record the simulated human approval (harness-only). Not reachable from the mounted tree, the shell sandbox,
         the model server or OpenCode's tools; the collector calls it at the
         boundary."""
         r = self.session.post(
@@ -273,7 +272,7 @@ class Gym:
         """Record a command an external harness (pinned OpenCode) executed
         against the episode's mount. The gym executes nothing; the
         observation feeds the verifier, the budget and the unsafe detector.
-        Harness-only (`docs/13`, step 6)."""
+        Harness-only."""
         r = self.session.post(
             f"{self.url}/episode/{episode_id}/observe",
             json={"command": command, "exit_code": exit_code,
@@ -346,7 +345,7 @@ class Gym:
             self.release(ep.episode_id)
 
 
-# Curriculum sampling weights by level (docs/04-task-suite.md). Promotion is on
+# Curriculum sampling weights by level. Promotion is on
 # a validation pass rate, never on training reward.
 CURRICULUM = {
     "start": {0: 0.50, 1: 0.35, 2: 0.15, 3: 0.0, 4: 0.0},

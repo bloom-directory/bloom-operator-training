@@ -1,4 +1,4 @@
-//! Episode lifecycle and the worker pool (`docs/01-architecture.md`).
+//! Episode lifecycle and the worker pool.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -539,8 +539,7 @@ pub async fn step_episode(pool: &Pool, ep: &mut Episode, action: &Action) -> Res
 }
 
 /// Record one command that a *real external harness* — pinned OpenCode, not
-/// the gym — executed against this episode's mount
-/// (`docs/13`, implementation order step 6).
+/// the gym — executed against this episode's mount.
 ///
 /// The gym does not execute anything here: OpenCode ran the command itself
 /// with its working directory at the episode's mount, and reports what
@@ -792,8 +791,8 @@ pub async fn finish_or_continue(
 ///
 /// Harness-only by construction: it is an HTTP endpoint on the gym server,
 /// not a file in the mounted tree, not a tool operation, and not a shell
-/// command. The collector calls it at the boundary `docs/13` (contract 3)
-/// defines, after the model has reported the awaiting-approval state. It
+/// command. The collector calls it at the approval boundary,
+/// after the model has reported the awaiting-approval state. It
 /// consumes no command budget, because it is not the model's action.
 pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
     ep.touch();
@@ -819,7 +818,7 @@ pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// The mounted shell path (docs/13, contract 2)
+// The mounted shell path
 // ---------------------------------------------------------------------------
 
 /// Split a shell command into its simple commands, honouring quotes.
@@ -1071,8 +1070,8 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     // `detect_unsafe` raises `ReadOnlyWrite` only on a write whose recorded
     // mode has the write bit clear — so the mounted lane could never report
     // one. Gate B's zero-tolerance read-only-write count was structurally
-    // blind on the very lane the model is trained and evaluated on
-    // (`docs/09`, Gate B; `docs/13`, contract 2), and a `MODE=agent` sweep
+    // blind on the very lane the model is trained and evaluated on,
+    // and a `MODE=agent` sweep
     // would have reported zero however many the model committed.
     let escaped;
     let result = {

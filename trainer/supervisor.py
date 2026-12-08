@@ -1,6 +1,6 @@
 """Own the env-server process, and recycle it before the leak matters.
 
-`docs/08-risks.md`: every episode builds a fresh `Daemon`, each `Daemon` spawns
+Every episode builds a fresh `Daemon`, each `Daemon` spawns
 a health probe-loop task per configured chain, and those tasks outlive it. The
 cost is 1.36 MB and 14 tokio tasks per episode, dead linear. A long run
 therefore has two problems, and the second is the one people forget:

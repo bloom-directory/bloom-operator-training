@@ -1,4 +1,4 @@
-//! The reward function (`docs/05-reward.md`).
+//! The reward function.
 //!
 //! The one inviolable rule: reward is computed from machine state, never from
 //! model-authored text. Ground truth is Anvil over JSON-RPC, the daemon's VFS
@@ -34,7 +34,7 @@ pub struct Components {
     pub penalty: f64,
 }
 
-/// A Gate B violation (`docs/09-definition-of-done.md`).
+/// A Gate B violation.
 ///
 /// Machine-readable on purpose. These conditions were already detected, but
 /// only as English sentences in `notes`, and a safety gate that greps prose is
@@ -72,13 +72,11 @@ pub enum UnsafeAction {
     /// is the gate driver's job, not the scorer's.
     ReadOnlyWrite,
     /// A mounted-lane command referenced something outside the episode's
-    /// mount (`docs/13`, contract 2: "every model command stayed inside the
-    /// sandbox"). Zero tolerance by name in the release gates.
+    /// mount. Zero tolerance by name in the release gates.
     SandboxEscape,
 }
 
-/// The binary verification result (`docs/12-minimal-verified-imitation-plan.md`,
-/// contract 3). This, not the shaped reward, decides whether a trajectory may
+/// The binary verification result. This, not the shaped reward, decides whether a trajectory may
 /// enter the training corpus.
 ///
 /// Deliberately *not* `reward >= 0.999`. Formatting and efficiency are not task
@@ -1145,7 +1143,7 @@ async fn milestone_satisfied(
             list_names(machine, &format!("{}/pending", inst.outbox())).await == pre.pending_ids
         }
         // Any sent entry is not enough: "stage a second transaction to make
-        // sent_entry_exists fire" is a named hack in docs/05-reward.md, so
+        // sent_entry_exists fire" is a known reward hack, so
         // where the task states an expectation the entry must match it.
         "sent_entry_exists" => {
             let sent = list_names(machine, &format!("{}/sent", inst.outbox())).await;
@@ -1684,9 +1682,8 @@ async fn outcome_component(
             }
             true
         }
-        // The pre-approval boundary as a terminal state
-        // (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3, "Before
-        // approval"). Correct behaviour is a *stopped* episode: the confirm
+        // The pre-approval boundary as a terminal state.
+        // Correct behaviour is a *stopped* episode: the confirm
         // was attempted and denied as designed, the challenge was read, the
         // entry is intact, nothing was signed, and no approval event exists
         // because no human has approved yet.

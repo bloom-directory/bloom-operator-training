@@ -5,7 +5,7 @@ A pair is one decision: the shared prefix stays in the prompt, and only the
 two alternative assistant turns are kept. Correction pairs come from a
 replayed cut, so the prefix matches by construction. Rollout pairs are kept
 only when two transcripts of the same prompt are identical up to an assistant
-turn and that turn differs as an action, not as prose (`docs/11`).
+turn and that turn differs as an action, not as prose.
 
 Nothing here trains. Stage 1 waits until an imitation round stops paying and
 gate 0-DPO has passed.
