@@ -1,0 +1,44 @@
+Bloom mounts an agentic EVM and Solana wallet as a directory for agents. EXPERIMENTAL / UNAUDITED ALPHA: do not use with funds you cannot afford to lose, and review every generated transaction plan before signing. Read balances, contracts, ENS, prices, and chain status with cat/ls; stage wallet actions by writing intents into an outbox; confirm only after reviewing the generated plan. New agents should read https://bloom.directory/SKILL.md. Packaged Linux installs maintain ~/bloom through bloom-machine.service; source and standalone setups run bloom serve --mount ~/bloom. Use bloom vfs only as a fallback when mounting is unavailable.
+
+Usage: bloom [OPTIONS] [COMMAND]
+
+Commands:
+  deploy       Deploy EVM contracts through Foundry or Hardhat using a Bloom wallet
+  status       Show daemon status (chains configured, version, uptime)
+  audit        Inspect or explicitly reconcile the Machine-owned audit journal
+  vfs          VFS path operations (no NFS mount required)
+  mcp          Model Context Protocol proxy over the VFS command surface (disabled by default)
+  wallet       Wallet management
+  ceremony     Inspect or cancel a Broker-owned custody ceremony by operation ID
+  operation    Inspect or cancel a Broker operation before downstream acceptance
+  request      Paid/free HTTP requests via the `/requests` VFS surface
+  serve        Run the daemon as a long-lived process
+  ipc          Talk to a running `bloom serve` over its UDS JSON-RPC socket
+  petals       Manage wasm petals: install, app, list, uninstall [alias: petal]
+  update       Check for newer bloom releases on GitHub and inspect the current update-checker state
+  init         Initialise ~/.bloom with default config + dirs
+  completions  Print a shell completion script
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --version
+          Show CLI, daemon, and negotiated IPC protocol versions
+
+      --home <HOME>
+          Override home directory (default: ~/.bloom)
+          
+          [env: BLOOM_HOME=]
+
+      --connect <ENDPOINT>
+          Connect to an explicit Bloom IPC endpoint.
+          
+          Currently only Unix socket endpoints are supported: `unix:/path/to/bloom.sock`. A bare path is accepted as a compatibility shorthand.
+
+      --ipc-socket <PATH>
+          Compatibility alias for `--connect unix:<path>`
+
+  -q, --quiet
+          Suppress daemon/diagnostic logs on stderr (values still print on stdout). `RUST_LOG` overrides this when set
+
+  -h, --help
+          Print help (see a summary with '-h')

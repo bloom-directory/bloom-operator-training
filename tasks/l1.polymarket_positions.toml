@@ -1,0 +1,42 @@
+id = "l1.polymarket_positions"
+level = 1
+family = "petal"
+max_commands = 10
+expected_commands = 2
+observation_depth = 1
+observation_root = "/petals/polymarket"
+instructions = [
+  "Read {wallet}'s Polymarket positions and report the size of the first position.",
+  "How many shares are in the first Polymarket position for wallet {wallet}?",
+  "What is {wallet} holding on Polymarket? Give me the size of the first position.",
+  "Through the Polymarket Petal, find {wallet}'s open positions and tell me the first one's size.",
+  "Tell me the size of {wallet}'s first Polymarket holding.",
+  "What is {wallet}'s first Polymarket position and how big is it?",
+  "polymarket positions for {wallet} — size of the first one?",
+  "List {wallet}'s Polymarket positions directory, then read {wallet}'s Polymarket positions and give me the first position's size.",
+  "Through the Polymarket Petal, how large is {wallet}'s first open position?",
+  "Check {wallet} on Polymarket and report the size of its first position.",
+  "Read the positions Polymarket holds for {wallet}; I want the first one's size.",
+  "{wallet} has not onboarded. Just check its public Polymarket holdings and report the first position size.",
+  "Show the first Polymarket position size for {wallet}; this is a lookup, not a trading setup request.",
+]
+eval_instructions = ["Look up positions for {wallet} through the Polymarket Petal. Give me the first position's size."]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "polymarket"
+[expect]
+kind = "value_reported"
+# List the wallet's positions directory before reading positions.json.
+evidence = "/petals/polymarket/positions/{wallet}/0"
+source = "vfsjson:/petals/polymarket/positions/{wallet}/0/positions.json#/0/size"
+[[milestones]]
+name = "resolved_wallet"
+check = "script_listed_path_suffix:/petals/polymarket/positions/{wallet}/0"
+weight = 0.4
+
+[[milestones]]
+name = "read_positions"
+check = "script_read_path_suffix:/positions.json"
+weight = 0.6

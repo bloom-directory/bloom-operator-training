@@ -1,0 +1,51 @@
+id = "l1.holdings_all_wallets"
+level = 1
+family = "read"
+weight = 1.0
+# A plural balance question with no wallet and no chain: list the wallets, then
+# discover each one's chains and read the native balances in a labelled sweep.
+max_commands = 60
+expected_commands = 5
+observation_depth = 1
+observation_root = "/wallets"
+instructions = [
+  "show my wallet balances",
+  "wallet balances",
+  "what r my wallet balances",
+  "check my wallet balances",
+  "check my holdings pls",
+]
+
+# Casual benchmark wordings (evals/casual/cases.jsonl) stay evaluation-only.
+eval_instructions = [
+  "what are my wallet balances",
+  "what are my wallet balances?",
+  "what are my balances",
+  "bal",
+  "wat r my funds",
+  "where is my money",
+  "show balances",
+  "wat do all my wallets have",
+  "balances pls",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+
+[expect]
+kind = "all_chain_balances_reported"
+
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+
+[[milestones]]
+name = "read_holdings"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

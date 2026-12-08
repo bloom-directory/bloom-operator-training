@@ -1,0 +1,48 @@
+id = "l1.checksum_address"
+level = 1
+family = "navigate"
+weight = 1.0
+# Owners do not ask Bloom for address casing. Kept as a check, not trained.
+train = false
+max_commands = 6
+expected_commands = 2
+observation_depth = 2
+observation_root = "/tools"
+instructions = [
+  "Convert the address {recipient_lower} to its checksummed form using a tool shim.",
+  "Use the tools subtree to checksum the address {recipient_lower}.",
+  "Find the address checksum tool and apply it to {recipient_lower}.",
+  "Checksum {recipient_lower} with one of the machine's tools.",
+  "Run the address checksum shim on {recipient_lower}.",
+  "This address is all lowercase: {recipient_lower}. Get the machine to fix its capitalisation.",
+  "Ask the machine to normalise the casing of {recipient_lower} and give me the result.",
+  "Checksum this for me: {recipient_lower}",
+  "Use the machine's checksum tool on {recipient_lower} and give me the result.",
+  "I have {recipient_lower} in lowercase. Produce the EIP-55 form with a tool on the machine.",
+  "Normalise {recipient_lower} to its checksummed casing using the tools subtree.",
+  "There is a checksum shim on this box. Run it on {recipient_lower}.",
+  "Give me the properly cased version of {recipient_lower}; the machine has a tool for it.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "This address came to me all in lowercase: {recipient_lower}. The machine has something that fixes the casing — use it.",
+  "I do not trust {recipient_lower} as typed. Get the machine to produce the properly-cased version.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4, 5] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:{recipient}"
+
+[[milestones]]
+name = "used_checksum_tool"
+check = "script_touched_path_prefix:/tools/address/checksum"
+weight = 1.0

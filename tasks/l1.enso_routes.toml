@@ -1,0 +1,45 @@
+id = "l1.enso_routes"
+level = 1
+family = "read"
+weight = 1.0
+# Owners do not ask Bloom for a Petal route listing. Kept as a check, not trained.
+train = false
+max_commands = 8
+expected_commands = 2
+observation_depth = 1
+observation_root = "/petals/enso"
+instructions = [
+  "Read the installed enso Petal's documentation and list its top-level routes.",
+  "What can the enso Petal do? Consult its docs and name the routes at its root.",
+  "Find the enso Petal's own documentation and tell me which entry points it offers.",
+  "Which top-level paths does enso expose? Its bundled docs say.",
+  "Go through enso's documentation on this machine and summarise its root entry points.",
+  "What routes does the Enso Petal expose at its root? Read its docs.",
+  "list enso's top-level routes from its documentation",
+  "Look through the installed Enso Petal's documentation and tell me its root entry points.",
+  "Which paths does Enso publish at its top level? Its own docs on the machine say.",
+  "Read Enso's README on this machine and name the routes under its root.",
+  "Summarise the entry points the Enso Petal documents at its root.",
+]
+eval_instructions = ["Inspect the enso package on this machine. Which routes does it expose at its root?"]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+petal = "enso"
+
+[expect]
+kind = "value_reported"
+source = "vfsls:/petals/enso"
+
+[[milestones]]
+name = "inspect_requested_surface"
+check = "script_listed_path_suffix:/petals/enso"
+weight = 0.5
+
+[[milestones]]
+name = "read_package_contract"
+check = "script_read_path_suffix:/petals/enso/README.md"
+weight = 0.5

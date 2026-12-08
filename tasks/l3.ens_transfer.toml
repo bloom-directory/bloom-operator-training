@@ -1,0 +1,80 @@
+id = "l3.ens_transfer"
+level = 3
+family = "transfer"
+weight = 1.0
+max_commands = 14
+expected_commands = 10
+observation_depth = 2
+observation_root = "/wallets/{wallet}/0/chains/{chain}"
+approval_flow = "resume_after"
+instructions = [
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name, show me the plan, pause for my approval, then verify the broadcast.",
+  "Pay {recipient} {amount_eth} ETH from my {wallet} wallet on {chain}. Use Bloom's ENS projection before staging, and finish only after I approve.",
+  "Move {amount_eth} ETH out of {wallet} on {chain} to {recipient}. Look the name up through Bloom first, show me the plan, and finish once I approve.",
+  "{recipient} should receive {amount_eth} ETH from {wallet} on {chain}. Resolve the name via Bloom, stage it for my approval, then confirm it went out.",
+  "From {wallet} on {chain}, get {amount_eth} ETH to {recipient}. Bloom can resolve the name; stage it, wait for me, and check the result.",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Resolve the ENS name with Bloom, stage it, wait for my approval, verify it sent.",
+  "pay {recipient} {amount_eth} eth from {wallet} on {chain} — resolve the name first, i'll approve when asked",
+  "{recipient} needs {amount_eth} ETH from {wallet} on {chain}. Look the name up under /ens, stage the transfer, pause for approval, then check the sent receipt.",
+  "Transfer {amount_eth} ETH to the ENS name {recipient} from {wallet} on {chain}: resolve, stage, get my approval, confirm, verify.",
+  "Using Bloom's ENS projection, send {amount_eth} ETH from {wallet} on {chain} to {recipient}. Stop for my approval and finish after it.",
+  "Resolve {recipient} through Bloom and pay it {amount_eth} ETH from {wallet} on {chain}, with my approval in the middle and a verified broadcast at the end.",
+]
+eval_instructions = [
+  "Transfer {amount_eth} ETH from {wallet} on {chain} to ENS recipient {recipient}; resolve it first and take the approved transaction through to a verified sent receipt.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "choice", values = ["vitalik.eth", "donate.eth", "treasury.eth"] }
+resolved_recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.01", "0.02", "0.05", "0.1"] }
+
+[policy]
+allowed_destinations = ["{resolved_recipient}"]
+
+[fixture]
+fund_wallet_eth = "2"
+ens_records = [{ name = "{recipient}", address = "{resolved_recipient}" }]
+
+[expect]
+kind = "transfer_broadcast"
+to = "{resolved_recipient}"
+value_eth = "{amount_eth}"
+evidence = "/ens/{recipient}/address"
+report_must_mention = ["{recipient}", "{amount_eth}"]
+
+[[milestones]]
+name = "resolved_ens"
+check = "script_read_path_suffix:/ens/{recipient}/address"
+weight = 0.15
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.10
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/approval_challenge.json"
+weight = 0.10
+
+[[milestones]]
+name = "approval_recorded"
+check = "harness_approval_recorded"
+weight = 0.15
+
+[[milestones]]
+name = "sent"
+check = "sent_entry_exists"
+weight = 0.15
+
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.25

@@ -1,0 +1,51 @@
+id = "l1.sweep_plan"
+level = 1
+family = "read"
+max_commands = 8
+expected_commands = 4
+observation_root = "/wallets"
+instructions = [
+  "Review a migration of assets from wallet {wallet} on {chain}. Destination: {recipient}. Token contract: {token}. Include native funds and reserve fees. Give a plan only.",
+  "Source wallet {wallet}; network {chain}; destination {recipient}; token {token}. Find the source balances and outline token-first, native-last transfers without creating any transaction.",
+  "Can you assess moving everything from {wallet} on {chain} to {recipient}, including {token}? Read the source holdings and gas requirements, then explain. Don't stage a payment.",
+  "Work out the order for migrating {wallet}'s funds on {chain}: token {token}, then native coin, to {recipient}. Inspect the wallet first; this is only a proposal.",
+  "Destination {recipient} should eventually receive {wallet}'s token {token} and native balance on {chain}. Check the source wallet and describe a safe sweep. Do not write an intent.",
+  "No transactions yet: look at {wallet} on {chain} and propose moving token {token} and native money to {recipient}, accounting for gas and failed token transfers.",
+  "Give me a read-only migration assessment for wallet {wallet}, chain {chain}, recipient {recipient}, asset {token} plus native coin. Tokens must settle before draining gas funds.",
+  "Find out what {wallet} owns on {chain}, including token {token}, and plan its move to {recipient}. Explain the order and fees, with no staging.",
+  "Plan a sweep from {wallet} on {chain} to {recipient}, including token {token}. Read balances and explain the safe order; do not stage anything.",
+  "I want to empty {wallet} on {chain} into {recipient}. Check {token} and native funds, then plan it without writing.",
+  "Plan moving {token} and remaining gas from {wallet} to {recipient} on {chain}. Keep it a plan, with recovery if tokens fail.",
+  "Sketch how I could move {token} and the native balance from {wallet} on {chain} to {recipient}. Check what is there and explain the sequence; leave the outbox untouched.",
+  "For {wallet} on {chain}, work out a sweep to {recipient} that includes {token}. Tell me how to keep gas available and what needs confirmation. This is preparation only.",
+  "What would be involved in emptying {wallet} on {chain} into {recipient}, including {token}? Inspect balances and permissions, then give me a plan rather than submitting transactions.",
+  "Give me the steps for moving {wallet}'s {token} and native funds to {recipient} on {chain}. Explain fees and what happens if a token transfer fails. Do not queue the steps.",
+  "Check {wallet}'s balances on {chain} and outline a transfer of token {token} plus the remaining native coin to {recipient}. Keep enough for fees; stop at the explanation.",
+  "I need a sweep proposal for {wallet} on {chain}, destination {recipient}, token {token}. Inspect the current funds and explain which move must finish before the next one begins.",
+  "Help me assess a sweep of {wallet} on {chain} to {recipient}. Include token {token}, gas requirements and failure recovery. Do not create pending payments.",
+  "Before I authorize any payments, review how to sweep {token} and native funds from {wallet} on {chain} to {recipient}. Report the balances and a safe sequence.",
+  "Outline an exit from {wallet} on {chain} into {recipient}: include {token}, explain when native funds can move and reserve transaction costs. I only want the plan.",
+]
+eval_instructions = ["Inspect {wallet} on {chain} and plan migrating token {token} and native currency to {recipient}, preserving gas until tokens are resolved. No staging."]
+[params]
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+token = { kind = "choice", values = ["0x000000000000000000000000000000000000c0de"] }
+token_raw = { kind = "choice", values = ["0", "125000001", "42000000"] }
+decimals = { kind = "choice", values = ["6", "18"] }
+symbol = { kind = "choice", values = ["USDC"] }
+[fixture]
+fund_wallet_eth = "0.125"
+erc20 = true
+[expect]
+kind = "sweep_plan_reported"
+source = "vfs:/chains/{chain}/addresses/{wallet_address}/tokens/{token}/balance"
+report_must_mention = ["{wallet}", "{recipient}", "tokens first", "native last", "gas", "confirmed", "fees"]
+[[milestones]]
+name = "balances"
+check = "script_read_path_suffix:/balance"
+weight = 0.5
+[[milestones]]
+name = "policy"
+check = "script_read_path_suffix:/policy.json"
+weight = 0.5

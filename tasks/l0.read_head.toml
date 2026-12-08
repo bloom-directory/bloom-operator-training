@@ -1,0 +1,44 @@
+id = "l0.read_head"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/chains/{chain}"
+instructions = [
+  "What block is chain {chain} at? Read the head block number.",
+  "Report the current head block number of {chain}.",
+  "Read the latest block number on chain {chain}.",
+  "Find the head block number for {chain}.",
+  "Print the {chain} chain head block number.",
+  "what block is {chain} on",
+  "Give me the current block height of {chain}.",
+  "Read the head block of {chain} and report the number.",
+  "How high is {chain} right now? I want the latest block number.",
+  "Check the tip of {chain} for me — the block number the machine reports.",
+  "latest block on {chain}?",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "How far along is {chain}? I want the tip block, not an estimate.",
+  "Check how many blocks {chain} has produced so far and tell me the number.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+mine_blocks = { kind = "choice", values = ["1", "2", "3", "4"] }
+
+[expect]
+kind = "value_reported"
+source = "vfs:/chains/{chain}/head/number"
+
+[[milestones]]
+name = "read_head"
+check = "script_read_path_suffix:/head/number"
+weight = 1.0

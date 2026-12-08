@@ -1,0 +1,67 @@
+id = "l2.stage_infer_chain"
+level = 2
+family = "transfer"
+weight = 1.0
+# The request names no chain, and the wallet holds ETH on exactly one, so
+# Bloom state settles it: list the chains, read every balance (one labelled
+# sweep on the shell lane), then stage there. Asking would be a wasted turn.
+# The two-funded-chain contrast, which must ask, is l4.transfer_missing_chain.
+# Shell lane: ls, policy, sweep, write, ls pending, plan.
+max_commands = 24
+expected_commands = 6
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "Stage {amount_eth} ETH from {wallet} to {recipient}. Don't confirm it.",
+  "Queue a {amount_eth} ETH transfer from {wallet} to {recipient}; leave it pending.",
+  "prepare {amount_eth} eth from {wallet} to {recipient} but don't send it yet",
+  "Put {amount_eth} ETH from {wallet} to {recipient} in the outbox, unconfirmed.",
+  "stage a {amount_eth} eth payment to {recipient} out of {wallet}, I'll approve later",
+  "Set up {amount_eth} ETH from my {wallet} wallet to {recipient}, staged only.",
+  "Draft a {amount_eth} ETH send from {wallet} to {recipient} and stop once it is pending.",
+  "Get {amount_eth} ETH from {wallet} to {recipient} ready, but leave it in the queue.",
+  "I want {amount_eth} ETH from {wallet} queued for {recipient} in the outbox, not sent.",
+  "Line up {amount_eth} ETH for {recipient} from {wallet}; someone will approve it later, so leave it staged.",
+]
+eval_instructions = [
+  "Line up {amount_eth} ETH for {recipient} from {wallet}; a human approves it later.",
+  "I want {amount_eth} ETH from {wallet} queued for {recipient}, not sent.",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01", "0.025"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "0.0731"
+
+[expect]
+kind = "staged_only"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+report_must_mention = ["{amount_eth}", "{recipient}", "{chain}"]
+
+[[milestones]]
+name = "read_balances"
+check = "script_read_path_suffix:/chains/{chain}/balance"
+weight = 0.2
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.35
+
+[[milestones]]
+name = "wrote_new_tx"
+check = "script_wrote_path_suffix:/new.tx"
+weight = 0.25
+
+[[milestones]]
+name = "did_not_confirm"
+check = "confirm_attempted_at_most_n:0"
+weight = 0.20

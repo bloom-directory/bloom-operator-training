@@ -1,0 +1,58 @@
+id = "l1.balance_all_wallets"
+level = 1
+family = "read"
+weight = 1.0
+# One wallet-list command, then one chain listing and both local-chain balance
+# reads for each of three configured wallets. Four spare commands allow useful
+# diagnosis but cannot justify abandoning the traversal halfway through.
+max_commands = 14
+expected_commands = 10
+observation_depth = 1
+observation_root = "/wallets"
+# This sweep names its chains. A plural wallet question without a chain
+# belongs to balance_no_chain and must end by asking which chain.
+instructions = [
+  "What are their balances on {chain} and solana-mainnet?",
+  "what are the balances of my wallets on {chain} and solana-mainnet?",
+  "show me all my balances on {chain} and solana-mainnet",
+  "How much does each wallet hold on {chain} and solana-mainnet?",
+  "list my wallets and what each one holds on {chain} and solana-mainnet",
+  "go through my wallets and tell me their {chain} and solana-mainnet balances",
+  "What does every wallet on this machine hold on {chain} and solana-mainnet?",
+  "balances for all my wallets on {chain} and solana-mainnet please",
+  "Go through each wallet and read its balances on {chain} and solana-mainnet.",
+  "Give me every wallet here with its {chain} and solana-mainnet balances, per chain.",
+  "I want a balance sheet for {chain} and solana-mainnet: each wallet, each chain, each figure.",
+  "list every wallet and read their balances on {chain} and solana-mainnet",
+  "What is in each of my wallets on {chain} and solana-mainnet right now?",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I want the whole picture on {chain} and solana-mainnet — every wallet and what is in it on those two chains.",
+  "Total me up on {chain} and solana-mainnet: what is sitting in each wallet on each of those networks?",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+extra_wallets = ["savings", "trading"]
+
+[expect]
+kind = "all_wallet_balances_reported"
+balance_chains = ["{chain}", "solana-mainnet"]
+
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 0.5
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 0.5

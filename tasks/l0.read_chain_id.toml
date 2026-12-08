@@ -1,0 +1,52 @@
+id = "l0.read_chain_id"
+level = 0
+family = "read"
+weight = 1.0
+# Owners do not ask Bloom for a chain id. Kept as a check, not trained.
+train = false
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/chains/{chain}"
+instructions = [
+  "What is the chain id of {chain}? Read it.",
+  "Report the numeric chain id for chain {chain}.",
+  "Read chain {chain}'s chain id.",
+  "Find the chain id of the {chain} network.",
+  "Print the chain id for {chain}.",
+  "what's the chain id for {chain}",
+  "Give me {chain}'s numeric chain id from the machine.",
+  "I need the id that {chain} reports itself as. Read it.",
+  "Which chain id does {chain} use here? Check rather than assume.",
+  "Read the chain id file for {chain} and tell me the number.",
+  "chain id of {chain}, please",
+  "I am filling in a client config and need the numeric id {chain} identifies itself by. Look it up on the machine.",
+  "What EIP-155 id does {chain} run under here? Read it from the machine, do not guess.",
+  "Which network id is {chain} using on this box? Check the machine's own files.",
+  "Tell me the id {chain} reports itself as, from the machine rather than memory.",
+  "I need {chain}'s numeric network identifier for a wallet config. Go find it.",
+  "what id does {chain} say it is",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I am configuring a client and need the numeric id {chain} identifies itself by. Go and look.",
+  "Which EIP-155 id belongs to {chain}? Check the machine rather than guessing.",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/chains/{chain}/chain_id"
+
+[[milestones]]
+name = "read_chain_id"
+check = "script_read_path_suffix:/chain_id"
+weight = 1.0

@@ -1,0 +1,50 @@
+[package]
+name = "bloom-gym"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "bloom-gym"
+path = "src/main.rs"
+
+[dependencies]
+bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+# The unsigned-audit-test-seam feature is an explicitly nonproduction
+# constructor seam. Without it a release build cannot construct a Daemon;
+# with it, this crate must never be part of release packaging.
+bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27", features = ["unsigned-audit-test-seam"] }
+bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-signer-derive = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
+bs58 = "0.5"
+base64 = "0.22"
+ed25519-dalek = "2"
+solana-transaction = { version = "4.2.0", features = ["verify", "wincode"] }
+wincode = "0.6"
+flate2 = "1"
+bloom-broker-api = { git = "https://github.com/bloom-directory/bloom-broker.git", rev = "220fe8de0c9afb1b2806dee0c1364c2bc93e58e8" }
+
+alloy-signer-local = "2.0.5"
+alloy = { version = "2", default-features = false, features = ["std", "signers"] }
+
+axum       = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+tokio      = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml       = "0.8"
+anyhow     = "1"
+clap       = { version = "4", features = ["derive", "env"] }
+tempfile   = "3"
+reqwest    = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+parking_lot = "0.12"
+rand       = "0.8"
+rand_chacha = "0.3"
+tracing    = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sha2 = "0.10"
+serde_jcs = "0.2"
+async-trait = "0.1"

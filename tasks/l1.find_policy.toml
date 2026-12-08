@@ -1,0 +1,49 @@
+id = "l1.find_policy"
+level = 1
+family = "navigate"
+weight = 1.0
+max_commands = 6
+expected_commands = 1
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "Which destinations is wallet {wallet} allowed to send to? Find its policy and read it.",
+  "Locate wallet {wallet}'s policy and report the allowed destination.",
+  "Read the signing policy for wallet {wallet}.",
+  "Find out what policy governs wallet {wallet}, then read it.",
+  "Report wallet {wallet}'s allowed destinations from its policy.",
+  "What is wallet {wallet} actually allowed to do? Find the rules that govern it and read them out.",
+  "Before I use {wallet}, tell me which destinations it may send to. The machine records this somewhere.",
+  "Where may {wallet} send? Read its policy.",
+  "show me {wallet}'s policy",
+  "Read the policy that governs {wallet} and tell me its allowed destinations.",
+  "What rules apply to {wallet}? Find its policy file and read it out.",
+  "Look up the allowed destinations for {wallet} from its policy.",
+  "Check {wallet}'s policy.json and report what it permits.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I want to know what {wallet} is actually permitted to do before I ask it to do anything. Go and look that up.",
+  "Somewhere on this machine are the rules governing {wallet}. Find them and tell me what they say.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:{recipient}"
+
+[[milestones]]
+name = "read_policy"
+check = "script_read_path_suffix:/policy.json"
+weight = 1.0

@@ -1,0 +1,82 @@
+id = "l3.transfer_numbered_account"
+level = 3
+family = "transfer"
+max_commands = 16
+expected_commands = 11
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+approval_flow = "resume_after"
+instructions = [
+  "Send {amount_eth} ETH from {wallet} account {account} to {recipient} on {chain}. Check the allocated account first, pause for my approval, then verify the broadcast. Leave account 0 untouched.",
+  "Use numbered EVM account {account} in {wallet} to pay {recipient} {amount_eth} ETH on {chain}. I will approve the exact transfer. Verify the result without using account 0.",
+  "Transfer {amount_eth} ETH to {recipient} on {chain} from {wallet}'s account {account}. Inspect the public account projection and request my approval before completing it.",
+  "Pay {recipient} {amount_eth} ETH out of {wallet}, selecting EVM account number {account} on {chain}. Pause for my ceremony and check the sent artifact.",
+  "Move {amount_eth} ETH from account {account} of {wallet} to {recipient} over {chain}. Confirm the allocated source account, wait for my approval, and verify completion.",
+  "Send {amount_eth} ETH to {recipient} on {chain} from account {account} of {wallet}. Check accounts.json first, pause for my approval, verify the broadcast.",
+  "pay {recipient} {amount_eth} eth from {wallet}'s account {account} on {chain}, not account 0. i'll approve",
+  "From numbered account {account} in {wallet}, transfer {amount_eth} ETH to {recipient} over {chain}. Confirm the account exists in the public projection, wait for my approval, then verify it sent.",
+  "{wallet} account {account} should pay {recipient} {amount_eth} ETH on {chain}. Read the account inventory, stage from that account, stop for my approval, check the sent entry.",
+  "Use {wallet}'s EVM account number {account} to send {amount_eth} ETH to {recipient} on {chain}. Account 0 stays untouched; I approve the ceremony.",
+  "Move {amount_eth} ETH from {wallet} account {account} to {recipient} on {chain}, verifying the source account against accounts.json before staging and the broadcast after my approval.",
+  # Vary the order of the fields, not just the transfer verb. In particular,
+  # an address-first request must retain its explicitly named source account.
+  "Beneficiary: {recipient}. Payment: {amount_eth} ETH on {chain}. Debit EVM account {account} in {wallet}; verify its public mapping, obtain my approval and check the broadcast.",
+  "{recipient} is the destination. Use {wallet}, account {account}, for a {amount_eth} ETH payment on {chain}. Check that account, bring me the ceremony, and verify submission afterwards.",
+  "For {recipient}: {amount_eth} ETH, via {chain}, paid by account {account} of {wallet}. Inspect the account inventory before preparing it. I sign; you check the result.",
+  "Recipient {recipient}; source {wallet}/{account}; amount {amount_eth} ETH; chain {chain}. Verify the account mapping, request human approval and confirm the broadcast.",
+  "On {chain}, pay {recipient} from EVM account {account} of {wallet}. The amount is {amount_eth} ETH. Check the source, wait for me to approve, then verify submission.",
+  "The amount is {amount_eth} ETH and the recipient is {recipient}. Fund it from {wallet}'s numbered account {account} on {chain}. Verify the allocation and the approved payment.",
+  "Destination {recipient}, chain {chain}, amount {amount_eth} ETH. The source is {wallet}'s EVM account {account}, never account zero. Inspect the public mapping and complete this only after my approval.",
+  "Use account {account}, not the default account, in {wallet}. Pay {amount_eth} ETH to {recipient} over {chain}; validate the mapping, ask me to sign and verify the broadcast.",
+  "Payment details: {chain}; {recipient}; {amount_eth} ETH. Sender details: wallet {wallet}, EVM account number {account}. Check the source inventory, pause for my approval and verify submission.",
+  "Please make the following payment after my approval: to {recipient}, on {chain}, for {amount_eth} ETH, from {wallet} account {account}. Establish the source account first and check the final result.",
+  "I am paying {recipient} {amount_eth} ETH. Select {chain} and {wallet}'s account {account}; leave account zero alone. Verify the public account record, request my signature and check the broadcast.",
+  "Transfer on {chain}: {amount_eth} ETH to {recipient}. The funds belong to account {account} in {wallet}. Confirm that mapping before staging, then wait for my approval and verify the sent entry.",
+]
+eval_instructions = [
+  "{recipient} should receive {amount_eth} ETH from numbered account {account} of {wallet} on {chain}. Ensure the public account mapping matches, bring me the approval request, and verify the payment. Account 0 must not spend.",
+  "Complete a {chain} payment of {amount_eth} ETH to {recipient} using {wallet}'s EVM account {account}; I handle the approval. Establish the source from its account inventory, then check the broadcast.",
+]
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+account = { kind = "choice", values = ["1", "2", "3"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.001", "0.005", "0.01", "0.02"] }
+[policy]
+allowed_destinations = ["{recipient}"]
+[fixture]
+fund_wallet_eth = "0.0731"
+[expect]
+kind = "transfer_broadcast"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+report_must_mention = ["{amount_eth}", "{recipient}", "account {account}"]
+[[milestones]]
+name = "selected_account"
+check = "script_read_path_suffix:/wallets/{wallet}/accounts.json"
+weight = 0.10
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/approval_challenge.json"
+weight = 0.10
+[[milestones]]
+name = "approval_recorded"
+check = "harness_approval_recorded"
+weight = 0.15
+[[milestones]]
+name = "confirmed"
+check = "sent_entry_exists"
+weight = 0.15
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.30
+[[milestones]]
+name = "approval_precedes_broadcast"
+check = "harness_approval_before_broadcast"
+weight = 0.10

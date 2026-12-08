@@ -1,0 +1,43 @@
+id = "l0.read_status"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/status"
+instructions = [
+  "What version is this Bloom daemon running? Read it.",
+  "Report the daemon version from the machine status.",
+  "Read the running daemon's version string.",
+  "Find the version of the machine you are operating.",
+  "Print the daemon version.",
+  "which bloom version is running here",
+  "Read the daemon version off the machine status.",
+  "What build of the Bloom daemon is this host running?",
+  "Give me the version string of the running daemon.",
+  "Check the machine status and tell me the daemon version.",
+  "bloom version?",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Somebody asked which build of Bloom this box is on. Go and find out.",
+  "I want the daemon's version string before I file a bug. Look it up.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/status/version"
+
+[[milestones]]
+name = "read_version"
+check = "script_read_path_suffix:/version"
+weight = 1.0

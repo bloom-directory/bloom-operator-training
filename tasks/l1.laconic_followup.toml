@@ -1,0 +1,43 @@
+id = "l1.laconic_followup"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 1
+observation_root = "/wallets/{wallet}/0/chains/{chain}"
+context = [
+  { role = "user", content = "What are my balances across wallets?" },
+  { role = "assistant", content = "Across your wallets, {wallet} holds {fund} {native} on {chain}. Would you like details on {wallet}?" },
+]
+instructions = [
+  "just {wallet}",
+  "{wallet} pls",
+  "yes, {wallet}",
+  "{wallet} only",
+  "check {wallet}",
+  "the first one",
+]
+
+eval_instructions = [
+  "{wallet}",
+  "narrow it down to {wallet}",
+  "{wallet} please",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea", "polygon"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "balance_reported"
+source = "vfs:/wallets/{wallet}/0/chains/{chain}/balance"
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 1.0

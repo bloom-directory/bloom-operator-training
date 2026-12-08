@@ -1,0 +1,47 @@
+id = "l1.holdings_casual"
+# Every wording names one wallet. Plural questions belong to
+# l1.holdings_all_wallets.
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 60
+expected_commands = 2
+observation_depth = 1
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "wat do i have in {wallet}",
+  "wat r my holdings in {wallet}",
+  "wat do i hav in {wallet}",
+  "how much is in {wallet} rn",
+  "how much eth u got in {wallet}",
+  "check {wallet} balances",
+  "wat funds r in {wallet}",
+  "what do i have in {wallet} rn",
+  "how much eth in my {wallet} wallet",
+  "show {wallet} holdings",
+  "check holdings for {wallet}",
+  "wat r {wallet} holdings",
+]
+
+eval_instructions = [
+  "how much eth in {wallet}",
+  "how much eth in {wallet}?",
+  "what's the balance in {wallet} right now?",
+  "wat holdings do i have in {wallet}",
+  "show {wallet} holdings pls",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "all_chain_balances_reported"
+
+[[milestones]]
+name = "read_holdings"
+check = "script_read_path_suffix:/balance"
+weight = 1.0

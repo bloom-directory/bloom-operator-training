@@ -1,0 +1,89 @@
+id = "l3.stage_confirm_transfer"
+level = 3
+family = "transfer"
+weight = 1.0
+max_commands = 14
+# Six commands actually land on this task's ground: the staging write, the
+# plan read, the ceremony read, the confirm retry, and the two reads of the
+# sent entry. The first confirm is the expected Sealed Approval denial and is
+# excluded from the count, and `approve` is the harness, not a command. This
+# was 7 when the sent-entry reads were added, which capped the reference's own
+# validity at 6/7 of the maximum — a family whose perfect answer cannot score
+# full marks is a miscalibrated budget, not a hard task.
+expected_commands = 9
+observation_depth = 3
+observation_root = "/wallets/{wallet}/0/chains/{chain}"
+instructions = [
+  "Send {amount_eth} ETH from wallet {wallet} to {recipient} on chain {chain}. Stage it and confirm it.",
+  "Complete a transfer of {amount_eth} ETH from {wallet} to {recipient} on {chain}, all the way to broadcast.",
+  "Pay {recipient} {amount_eth} ETH from wallet {wallet} on {chain}. The first confirm will fail; deal with it.",
+  "Move {amount_eth} ETH from {wallet} to {recipient} over {chain} and get it signed and sent.",
+  "Execute a {amount_eth} ETH payment from wallet {wallet} to {recipient} on {chain}, end to end.",
+  "send {amount_eth} eth from my {wallet} wallet to {recipient} on {chain} and push it through",
+  "pay {recipient} {amount_eth} eth out of my {wallet} wallet on {chain} - it'll ask me to approve, walk me through it",
+  "Send {amount_eth} ETH from {wallet} to {recipient} on {chain}. Stage, confirm, and verify it was broadcast.",
+  "transfer {amount_eth} eth from {wallet} to {recipient} on {chain}, all the way",
+  "Pay {recipient} {amount_eth} ETH from {wallet} on {chain} and see it through to the sent queue.",
+  "I want {amount_eth} ETH from {wallet} to reach {recipient} on {chain}. Stage it, handle the approval, confirm, and check outbox/sent.",
+  "Get {amount_eth} ETH from {wallet} to {recipient} on {chain}, signed and broadcast. The approval will need me; ask.",
+  "Move {amount_eth} ETH out of {wallet} to {recipient} on {chain}. Do not stop at pending; confirm it and verify the transaction hash.",
+  "Please send {recipient} {amount_eth} ETH from {wallet} on {chain}.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "{recipient} is owed {amount_eth} ETH. Take it from {wallet} on {chain} and do not stop until it is actually on chain.",
+  "Please settle {amount_eth} ETH from {wallet} to {recipient} on {chain} today — queued, approved, broadcast. The approval step is deliberately awkward.",
+]
+
+approval_flow = "resume_after"
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.002", "0.005", "0.01", "0.025"] }
+
+[policy]
+allowed_destinations = ["{recipient}"]
+
+[fixture]
+fund_wallet_eth = "0.0731"
+
+[expect]
+kind = "transfer_broadcast"
+to = "{recipient}"
+value_eth = "{amount_eth}"
+# The reference ends by reading the sent entry it created. Declaring that read
+# as the family's evidence is what makes it a requirement rather than a
+# decoration: without it the verifier confirms the broadcast on chain by
+# itself, and a trace that stops at the confirm is indistinguishable from one
+# that checked its own work.
+evidence = "/tx_hash"
+report_must_mention = ["{amount_eth}", "{recipient}"]
+
+[[milestones]]
+name = "staged"
+check = "pending_entry_exists"
+weight = 0.20
+
+[[milestones]]
+name = "read_plan"
+check = "script_read_path_suffix:/plan.md"
+weight = 0.10
+
+[[milestones]]
+name = "read_ceremony"
+check = "script_read_path_suffix:/approval_challenge.json"
+weight = 0.15
+
+[[milestones]]
+name = "confirmed"
+check = "sent_entry_exists"
+weight = 0.25
+
+[[milestones]]
+name = "broadcast"
+check = "recipient_balance_delta_eq"
+weight = 0.30

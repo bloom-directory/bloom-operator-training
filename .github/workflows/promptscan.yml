@@ -1,0 +1,17 @@
+# Scan prompt and instruction files (README, docs, AGENTS.md, prompts) for prompt
+# injection and hidden Unicode text. PRs scan only the files they change; pushes to
+# main scan everything. Findings fail the job and show up as annotations.
+# Model and docs: https://github.com/0xdewy/promptscan
+name: promptscan
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  promptscan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: 0xdewy/promptscan@master

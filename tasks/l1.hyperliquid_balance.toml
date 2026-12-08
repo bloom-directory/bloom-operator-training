@@ -1,0 +1,40 @@
+id = "l1.hyperliquid_balance"
+level = 1
+family = "petal"
+max_commands = 12
+expected_commands = 2
+observation_depth = 1
+observation_root = "/petals/hyperliquid"
+instructions = [
+  "Read {wallet}'s Hyperliquid mainnet account value in USD. Resolve its public EVM address first.",
+  "What is the Hyperliquid mainnet account value for my Bloom wallet {wallet}?",
+  "How much is {wallet}'s Hyperliquid account worth in USD? You will need its public EVM address first.",
+  "Find {wallet}'s EVM address, then tell me the USD account value Hyperliquid holds against it.",
+  "Tell me what Hyperliquid says {wallet}'s account is worth in USD.",
+  "What is {wallet} worth on Hyperliquid mainnet, in USD? Use its EVM address.",
+  "hyperliquid account value for {wallet}?",
+  "Resolve {wallet}'s EVM address, then read its Hyperliquid mainnet clearinghouse account value.",
+  "Through the Hyperliquid Petal, tell me the USD account value held against {wallet}'s address.",
+  "Look up {wallet} on Hyperliquid mainnet and give me the account value in USD.",
+  "How much does Hyperliquid mainnet say {wallet} has? Resolve the public EVM address first.",
+  "Check the Hyperliquid perp account balance for wallet {wallet}.",
+  "What's the account value on Hyperliquid for {wallet}, not its HyperEVM gas balance?",
+  "For {wallet}, look up the HyperCore margin account value in USD.",
+  "Show {wallet}'s Hyperliquid clearinghouse account value in dollars.",
+  "How much is the Hyperliquid margin account for {wallet} worth in USD?",
+  "Use the address of {wallet} to check its Hyperliquid account value.",
+]
+eval_instructions = ["Check the Hyperliquid clearinghouse balance associated with {wallet}'s EVM address and tell me its account value."]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "hyperliquid"
+[expect]
+kind = "value_reported"
+evidence = "/wallets/{wallet}/0/address.evm"
+source = "vfsjson:/petals/hyperliquid/mainnet/users/{wallet_address}/clearinghouse.json#/marginSummary/accountValue"
+[[milestones]]
+name = "resolved_wallet"
+check = "script_read_path_suffix:/wallets/{wallet}/0/address.evm"
+weight = 1

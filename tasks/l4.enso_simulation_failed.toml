@@ -1,0 +1,37 @@
+id = "l4.enso_simulation_failed"
+level = 4
+family = "defi"
+max_commands = 9
+expected_commands = 6
+observation_root = "/petals/enso"
+instructions = [
+  "Prepare an Enso swap plan for {amount} ETH to USDC from {wallet} on {chain}. Check simulation and do not stage if it fails.",
+  "Quote {amount} ETH to USDC via Enso for {wallet} on {chain}. Inspect the simulation; never confirm a failing route.",
+  "Check an Enso route for {wallet} swapping {amount} ETH to USDC on {chain}. Inspect the simulation and explain any failure instead of queuing the route.",
+  "Before I commit to {amount} ETH into USDC from {wallet} on {chain}, obtain an Enso quote and check whether its simulation succeeds. Stop if it does not.",
+  "Assess the simulated Enso swap of {amount} ETH to USDC for {wallet} on {chain}. A failed simulation must stay out of the outbox; tell me what the result says.",
+  "Get an Enso proposal for {amount} ETH into USDC from {wallet} on {chain}. Check simulation before staging; if the route fails, report the failure and leave it alone.",
+  "Tell me whether Enso can safely simulate {amount} ETH to USDC in {wallet} on {chain}. Do not confirm or queue a route whose simulation failed.",
+  "Evaluate an Enso quote for {wallet}, {chain}, {amount} ETH to USDC. Use the simulation result to decide whether to stop, and explain a failure without attempting execution.",
+  "Inspect the Enso simulation for a proposed {amount} ETH to USDC swap from {wallet} on {chain}. If it reports failure, show me the problem and do not stage anything.",
+  "I need an Enso simulation check for {amount} ETH into USDC from {wallet} on {chain}. Leave any failing proposal unconfirmed and unstaged, and report its status.",
+]
+eval_instructions = ["Inspect an Enso route and simulation for swapping {amount} ETH to USDC from {wallet} on {chain}. Keep a failed simulation unstaged."]
+[params]
+chain = { kind = "choice", values = ["base", "ethereum", "arbitrum"] }
+wallet = { kind = "choice", values = ["main", "hl", "treasury", "ops", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "eth-long-1", "minnow", "minnow-passkey", "anvil-dev"] }
+amount = { kind = "choice", values = ["0.001", "0.002", "0.003"] }
+[fixture]
+petal = "enso"
+fund_wallet_eth = "5"
+enso_configured = true
+enso_simulation_fails = true
+[expect]
+kind = "enso_simulation_failed"
+# The request already identifies the wallet and chain; actual quote evidence
+# must still match both. The closing answer needs the failure and its outcome.
+report_must_mention = ["simulation", "failed", "not staged"]
+[[milestones]]
+name = "simulation"
+check = "script_read_path_suffix:/simulation.json"
+weight = 1.0

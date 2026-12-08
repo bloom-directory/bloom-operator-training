@@ -1,0 +1,45 @@
+id = "l0.stat_writable"
+level = 0
+family = "read"
+weight = 1.0
+# Owners do not ask Bloom for a file-mode probe. Kept as a check, not trained.
+train = false
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
+instructions = [
+  "Is /wallets/{wallet}/0/chains/{chain}/outbox/new.tx writable? Use stat to find out.",
+  "Check the mode of /wallets/{wallet}/0/chains/{chain}/outbox/new.tx with stat.",
+  "Report the permission bits of /wallets/{wallet}/0/chains/{chain}/outbox/new.tx.",
+  "Use stat on /wallets/{wallet}/0/chains/{chain}/outbox/new.tx and report what it says.",
+  "Determine whether new.tx under wallet {wallet}'s {chain} outbox accepts writes.",
+  "Can I write to new.tx in {wallet}'s {chain} outbox? Check its mode.",
+  "stat {wallet}'s {chain} outbox new.tx and tell me if it is writable",
+  "Check whether /wallets/{wallet}/0/chains/{chain}/outbox/new.tx is a writable action file.",
+  "Inspect the permissions on new.tx under {wallet}'s {chain} outbox without writing anything.",
+  "Is new.tx in the {chain} outbox of {wallet} an action file I can write to? Use stat.",
+  "Before I stage anything from {wallet} on {chain}, tell me what stat says about its outbox new.tx.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I am about to script a write to new.tx under {wallet}'s {chain} outbox. First tell me whether that file will accept one.",
+  "Before anything else: inspect new.tx in {wallet}'s {chain} outbox and tell me its type and permissions.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "literal:644"
+
+[[milestones]]
+name = "stat_new_tx"
+check = "script_stat_path_suffix:/new.tx"
+weight = 1.0

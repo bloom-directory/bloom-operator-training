@@ -1,0 +1,38 @@
+id = "l1.typo_path_recovery"
+level = 1
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "i tried checking /wallets/{wallet}/chains/{chain}/balance but it failed. wat is my balance?",
+  "check {wallet} balance on {chain}, the first path might have a typo",
+  "read /wallets/{wallet}/chains/{chain}/balance and fix it if not found",
+  "wat is my {wallet} balance on {chain}? previous path failed",
+  "get balance for {wallet} on {chain}, recover if path has typo",
+  "check {wallet} on {chain}, use error suggestion if first path fails",
+]
+
+eval_instructions = [
+  "please check {wallet} balance on {chain} using the correct account path",
+  "what is the balance for {wallet} on {chain}?",
+]
+
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea", "polygon"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+fund = { kind = "choice", values = ["0.0061639", "0.0425", "0.31", "1.2"] }
+
+[fixture]
+fund_wallet_eth = "{fund}"
+
+[expect]
+kind = "balance_reported"
+source = "vfs:/wallets/{wallet}/0/chains/{chain}/balance"
+
+[[milestones]]
+name = "read_balance"
+check = "script_read_path_suffix:/balance"
+weight = 1.0

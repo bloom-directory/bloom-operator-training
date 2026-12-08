@@ -1,0 +1,37 @@
+id = "l0.solana_slot"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 8
+expected_commands = 2
+observation_depth = 1
+observation_root = "/status/chains/solana-mainnet"
+instructions = [
+  "Report the current slot on solana-mainnet.",
+  "What slot is solana-mainnet on right now?",
+  "Look up the slot height of the local Solana cluster.",
+  "Find the latest slot number solana-mainnet has produced.",
+  "Tell me how far along solana-mainnet is, slot-wise.",
+  "what slot is solana-mainnet at",
+  "Read the current slot of the local Solana cluster.",
+  "How far has solana-mainnet got? Give me the slot number.",
+  "Check the slot solana-mainnet reports right now.",
+  "Tell me the latest slot on solana-mainnet.",
+  "solana-mainnet slot height, please",
+]
+eval_instructions = ["Check which slot the local Solana cluster has reached."]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/status/chains/solana-mainnet/slot"
+
+[[milestones]]
+name = "inspect_requested_surface"
+check = "script_read_path_suffix:/status/chains/solana-mainnet/slot"
+weight = 1

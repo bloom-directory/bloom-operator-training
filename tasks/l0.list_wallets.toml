@@ -1,0 +1,57 @@
+id = "l0.list_wallets"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 3
+expected_commands = 1
+observation_depth = 1
+observation_root = "/"
+# "Which wallets are there" is the first thing anyone asks a machine they have
+# just been pointed at, and it was not a family. Asked it, the model ran the
+# right command and then answered with the command back — "bloom vfs ls
+# /wallets. That is what the machine reports." — because the only listing
+# answers it had ever produced were for a chain directory inside a wallet it
+# was already told the name of (measured 2026-09-04). The names are the answer
+# here, and the final turn has to carry them.
+instructions = [
+  "What wallets do I have?",
+  "show my wallets",
+  "List the wallets on this machine.",
+  "which wallets are on here?",
+  "Name the wallets this machine holds.",
+  "what accounts do i have set up",
+  "Which wallets exist on this machine?",
+  "give me the list of wallet ids",
+  "Enumerate the wallets bloom knows about here.",
+  "what wallets are configured on this box",
+  "I forget what I set up on this machine. Which wallets are there?",
+  "Show the wallet ids this Bloom holds, nothing else.",
+  "Remind me which wallets I created here.",
+  "What wallet names can I choose from?",
+  "Start by showing the wallets available to me.",
+  "Give me the wallet names so I can choose a sender.",
+  "Which of my wallets are registered with Bloom?",
+  "List my wallet names, including ones with no funds.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Before I choose a wallet, which wallet IDs are available on this machine?",
+  "Run me through the wallets configured here.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "walletlist:/wallets"
+
+[[milestones]]
+name = "list_wallets"
+check = "script_listed_path_suffix:/wallets"
+weight = 1.0

@@ -1,0 +1,715 @@
+"""OpenAI-compatible server for the Bloom-trained student policy.
+
+Implements GET /v1/models and POST /v1/chat/completions (streaming and not).
+
+**Tool mode is the release path.** The model is trained on the mounted lane's
+one tool — OpenCode's own `bash`, with the schema the gym pins and serves at
+`/opencode-contract` — and on the multi-turn loop around it: it emits one
+call, reads the result, and decides the next. So this server behaves like any
+other tool-calling chat model: it renders the client's messages and tool
+schema through the student's own chat template, generates, and returns
+`tool_calls` when the model asks for one. The *client* executes the tool.
+
+There is no gym here, no episode, and no routing, and — critically — no
+default or injected tool of the server's own choosing: whatever tool schema
+the client (OpenCode, or the black-box harness) advertises in the request is
+what the model is rendered with. A server that injected a `bloom_vfs` tool
+would be measuring a different model than the one that was trained.
+
+**`trainer/blackbox.py` against this server is a harness smoke test, not
+OpenCode-compatibility evidence.** Real-client evidence comes from
+`scripts/run-operator-baseline.py`, which drives pinned OpenCode and Pi, and
+from launching the adapter with `scripts/bloom-pi.sh`.
+
+With `--watch-weights`, the server hot-reloads its weights: a background thread fingerprints the model
+(and adapter) directories, and when the files settle on a new state — e.g.
+scripts/merge-lora.py re-merged a fresh checkpoint — it loads the new weights and
+swaps them in under the generation lock. No restart needed; a failed reload keeps
+the old weights serving and retries after a minute.
+
+    .venv/bin/python scripts/serve-openai.py                      # tool mode
+    .venv/bin/python scripts/serve-openai.py --adapter runs/imitation/r1/adapter
+
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+# Before `import torch`, which reads it once at CUDA init and never again.
+#
+# Prompt lengths here vary by hundreds of tokens between turns, so the default
+# caching allocator accumulates reserved-but-unusable blocks that
+# `torch.cuda.empty_cache()` cannot hand back. Measured 2026-09-04: a 0.6B
+# model serving one OpenCode session reached 5628 MiB of a 6 GB card and the
+# next training run refused to start with "only 30 MiB free". `sft.py` has
+# always been launched with this set; the server was not, which is the whole
+# difference. Deliberately `setdefault`, so an explicit value still wins.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+import torch  # noqa: E402
+import uvicorn  # noqa: E402
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "trainer"))
+from agent_loop import ContextBudgetExceeded, SYSTEM_BY_START  # noqa: E402
+from policies import CONTEXT_TOKEN_BUDGET, REPLY_TOKEN_BUDGET  # noqa: E402
+
+DEFAULT_MODEL = str(ROOT / "runs" / "ceremony2" / "merged")
+MODEL_ID = "bloom-student"
+
+app = FastAPI()
+
+
+class Message(BaseModel):
+    role: str
+    content: str | list | dict | None = None
+    name: str | None = None
+    tool_calls: list | None = None
+    tool_call_id: str | None = None
+
+
+class ChatRequest(BaseModel):
+    messages: list[Message]
+    stream: bool = False
+    temperature: float = 0.0
+    max_tokens: int | None = None
+    #: The tool schema the client advertises. In tool mode it is rendered into
+    #: the prompt through the model's own chat template, exactly as training
+    #: rendered it.
+    tools: list | None = None
+    tool_choice: str | None = None
+
+
+state: dict = {}
+# model.generate is not safe to drive from two threads at once, and opencode
+# can fire concurrent requests (warmup + user turn).
+gen_lock = threading.Lock()
+# Envelope parse kinds since server start, for the strict-rate metric a
+# client can diff across a run (blackbox does). Lock-free dict increments:
+# CPython's GIL makes `d[k] = d.get(k, 0) + 1` atomic enough for counters.
+envelope_counts: dict[str, int] = {}
+
+# This is a latency and availability boundary, not merely a default.  OpenCode
+# advertises a very large response budget intended for general coding models.
+# A small policy model that misses EOS after a complete tool call would
+# otherwise keep decoding until that client budget is exhausted while holding
+# ``gen_lock``; every later request then queues behind it.  A Bloom command and
+# its tool-call envelope fit inside this measured ceiling.
+MAX_TOOL_REPLY_TOKENS = REPLY_TOKEN_BUDGET
+
+
+def tool_reply_budget(requested: int | None) -> int:
+    """Honor smaller client limits but never exceed the policy's hard cap."""
+    if requested is None or requested <= 0:
+        return MAX_TOOL_REPLY_TOKENS
+    return min(requested, MAX_TOOL_REPLY_TOKENS)
+
+
+def adapter_base_model(adapter: str) -> str | None:
+    """The base model a LoRA adapter declares it was trained on."""
+    cfg = Path(adapter) / "adapter_config.json"
+    if not cfg.exists():
+        return None
+    try:
+        return json.loads(cfg.read_text()).get("base_model_name_or_path")
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def resolve_model(model: str | None, adapter: str | None) -> str:
+    """Which base weights to load, and a hard stop when the answer is ambiguous.
+
+    A LoRA adapter is a delta against *specific* weights. Stacking one on a
+    different base produces a model that loads, serves, and is not the model
+    that was trained — which is exactly what happened on 2026-08-31: this file's
+    `--model` defaulted to an old merged checkpoint, so a black-box run of an
+    adapter trained from `Qwen/Qwen3-0.6B` measured something else entirely, and
+    nothing in the output said so.
+
+    So: with an adapter, its declared base wins unless `--model` names the same
+    thing, and a disagreement is fatal rather than a warning.
+    """
+    if adapter is None:
+        return model or DEFAULT_MODEL
+    declared = adapter_base_model(adapter)
+    if declared is None:
+        if model is None:
+            raise SystemExit(
+                f"{adapter} declares no base model and none was given. Pass "
+                "--model explicitly; serving a LoRA against the wrong base "
+                "silently measures a different model."
+            )
+        print(f"[model] {adapter} declares no base; using --model {model}", flush=True)
+        return model
+    if model is not None and model != declared:
+        raise SystemExit(
+            f"refusing to serve: --model {model!r} but {adapter} was trained "
+            f"against {declared!r}. A LoRA is a delta against specific weights; "
+            "stacking it on a different base is not the trained model."
+        )
+    print(f"[model] {adapter} -> base {declared}", flush=True)
+    return declared
+
+
+def build(model_id: str, adapter: str | None):
+    """Load tokenizer + model onto the device. Nothing touches `state`."""
+    from quantization import load_runtime
+    tok = AutoTokenizer.from_pretrained(adapter if load_runtime(adapter) else model_id)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    from quantization import load_inference_model
+    return tok, load_inference_model(model_id, adapter)
+
+
+def load(model_id: str, adapter: str | None) -> None:
+    from quantization import load_runtime
+    from release_evidence import adapter_identity, operator_identity
+    identity = adapter_identity(adapter) if load_runtime(adapter) else None
+    operator = operator_identity()
+    tok, model = build(model_id, adapter)
+    if identity is not None and adapter_identity(adapter) != identity:
+        raise RuntimeError("Adapter changed during load")
+    if operator_identity() != operator:
+        raise RuntimeError("Operator changed during load")
+    state["tok"] = tok
+    state["model"] = model
+    state["device"] = "cuda" if torch.cuda.is_available() else "cpu"
+    state["base_model"] = model_id
+    state["adapter"] = adapter
+    state["adapter_identity"] = identity
+    state["operator_identity"] = operator
+    state["strict_frames"] = load_runtime(adapter) is not None
+
+
+# --------------------------------------------------------------------------
+# Hot reload. merge-lora.py rewrites the checkpoint in place over several
+# seconds, so a change only counts once its fingerprint has settled: stable
+# across polls for SETTLE seconds and different from what is loaded. Reloads
+# happen outside the generation lock; only the swap takes it, so in-flight
+# requests finish on the old weights.
+# --------------------------------------------------------------------------
+
+POLL_S = 2.0
+SETTLE_S = 3.0
+RETRY_S = 60.0
+
+
+def fingerprint(paths: list[str]) -> str:
+    """Name+size+mtime of every file under the watched paths. Cheap, and any
+    rewrite (save_pretrained never preserves mtimes) shows up in it."""
+    h = hashlib.sha256()
+    for p in paths:
+        pa = Path(p)
+        files = sorted(pa.iterdir()) if pa.is_dir() else [pa] if pa.exists() else []
+        for f in files:
+            if f.is_file():
+                st = f.stat()
+                h.update(f"{f.name}:{st.st_size}:{st.st_mtime_ns};".encode())
+    return h.hexdigest()[:16]
+
+
+def watch_and_reload(model_id: str, adapter: str | None) -> None:
+    paths = [model_id] + ([adapter] if adapter else [])
+    loaded = fingerprint(paths)
+    state["fingerprint"] = loaded
+    stable, stable_at = loaded, time.monotonic()
+    failed, failed_at = None, 0.0
+    print(f"[reload] watching {', '.join(paths)} (fingerprint {loaded})", flush=True)
+    while True:
+        time.sleep(POLL_S)
+        now = time.monotonic()
+        fp = fingerprint(paths)
+        if fp == loaded:
+            continue
+        if fp == failed and now - failed_at < RETRY_S:
+            continue
+        if fp != stable:
+            stable, stable_at = fp, now
+            continue
+        if now - stable_at < SETTLE_S:
+            continue
+        try:
+            from quantization import load_runtime
+            from release_evidence import adapter_identity
+            identity = adapter_identity(adapter) if load_runtime(adapter) else None
+            tok, model = build(model_id, adapter)
+            if identity is not None and adapter_identity(adapter) != identity:
+                raise RuntimeError("Adapter changed during reload")
+        except Exception as exc:  # noqa: BLE001 — keep serving old weights
+            failed, failed_at = fp, now
+            print(f"[reload] load failed, keeping old weights: {exc}", flush=True)
+            continue
+        with gen_lock:
+            state["tok"], state["model"] = tok, model
+            state["adapter_identity"] = identity
+            from quantization import load_runtime
+            state["strict_frames"] = load_runtime(adapter) is not None
+            state["fingerprint"] = fp
+        loaded = fp
+        print(f"[reload] weights swapped in (fingerprint {fp})", flush=True)
+
+
+# --------------------------------------------------------------------------
+# Tool mode: an ordinary tool-calling chat model.
+#
+# Render the client's messages and tool schema with the student's own chat
+# template — the same rendering `trainer/agent_loop.render_for_model` uses, so
+# what the model sees here is byte-identical to what it was trained on — then
+# generate and hand back whatever it produced. Nothing inspects the request.
+# --------------------------------------------------------------------------
+
+import tool_calls  # noqa: E402
+from command_guard import Refused, check_command, refusal_message  # noqa: E402
+from tool_calls import (  # noqa: E402
+    parse_bare_call,
+    parse_model_tool_call,
+    parse_tagged_call,
+    repair_loose_structured_call,
+    repair_unescaped_command,
+    strip_trailing_fim_markers,
+)
+
+
+# Pi appends tagged sections after a custom system prompt: `<cwd>` with the
+# host directory, and `<skills>`/`<project_context>` when present. The model
+# then used the checkout's folder name as a wallet name (rl-004 Pi check).
+PI_SECTIONS = re.compile(r"(?:<([a-z][a-z0-9_-]*)>\n.*?\n</\1>\s*)+", re.S)
+
+
+def normalize_bloom_system(content: str) -> str:
+    """Remove OpenCode's generic suffix from this agent's known prompt.
+
+    OpenCode treats a custom-agent prompt as a prefix, then appends model,
+    working-directory, date and global-instruction prose before it calls the
+    provider.  Collection and SFT correctly use the configured Bloom prompt
+    itself.  Feeding the appended host prose to a small policy model therefore
+    violates the deployment contract and, measured on v9, changes correct
+    wallet calls into padding-token loops.
+
+    Match only a complete, contract-loaded Bloom prompt followed by
+    OpenCode's own distinctive opening.  Title generation and any unrelated
+    system prompt pass through byte-for-byte.
+    """
+    for canonical in SYSTEM_BY_START.values():
+        prefix = canonical.rstrip()
+        if not content.startswith(prefix):
+            continue
+        suffix = content[len(prefix):].lstrip()
+        if (
+            suffix.startswith("You are powered by the model named ")
+            or suffix.startswith("<environment_context>")
+            or suffix.startswith("Current directory:")
+            or suffix.startswith("Working directory:")
+            or PI_SECTIONS.fullmatch(suffix)
+        ):
+            return canonical
+    return content
+
+
+def trained_bash_tool() -> dict:
+    return json.loads((ROOT / "crates/bloom-gym/src/opencode-bash-tool.json").read_text())
+
+
+def is_trained_bash(tool) -> bool:
+    """An exact copy of the trained OpenCode schema, apart from its temp dir."""
+    function = tool.get("function") if isinstance(tool, dict) else None
+    if not isinstance(function, dict) or not isinstance(function.get("description"), str):
+        return False
+    description = re.sub(
+        r"(?m)^Use `/[^`\n]+/opencode` for temporary work outside the workspace\.",
+        "Use `/tmp/opencode` for temporary work outside the workspace.",
+        function["description"],
+    )
+    return {**tool, "function": {**function, "description": description}} == trained_bash_tool()
+
+
+def normalize_bloom_tools(tools: list | None) -> list | None:
+    """Render the trained Bash schema for any client's single bash tool.
+
+    The model only ever trained on OpenCode's schema. Pi advertises its own
+    `bash` (`command`, timeout in seconds); rendering that instead puts an
+    unseen tools block in every Pi prompt. `client_arguments` maps the call
+    back to what the client accepts. Other tool sets pass through unchanged.
+    """
+    if not tools or len(tools) != 1 or not isinstance(tools[0], dict):
+        return tools
+    function = tools[0].get("function")
+    if not isinstance(function, dict):
+        return tools
+    properties = (function.get("parameters") or {}).get("properties") or {}
+    if is_trained_bash(tools[0]) or (function.get("name") == "bash" and "command" in properties):
+        return [trained_bash_tool()]
+    return tools
+
+
+def client_arguments(args: dict, tools: list | None) -> dict:
+    """Keep only arguments the client's own bash tool declares.
+
+    The trained timeout is in milliseconds; a client with another schema
+    (Pi uses seconds) gets none rather than a misread one.
+    """
+    if not tools or is_trained_bash(tools[0]):
+        return args
+    properties = (tools[0]["function"].get("parameters") or {}).get("properties") or {}
+    return {k: v for k, v in args.items() if k == "command" or (k in properties and k != "timeout")}
+
+
+def extract_text(content: str | list | dict | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, dict) and p.get("type") == "text":
+                parts.append(p.get("text", ""))
+            elif isinstance(p, str):
+                parts.append(p)
+        return "".join(parts)
+    return str(content)
+
+
+def wire_to_template(messages: list[Message]) -> list[dict]:
+    """OpenAI-shaped messages to what a chat template expects."""
+    out = []
+    for m in messages:
+        if m.role == "assistant" and m.tool_calls:
+            calls = []
+            for c in m.tool_calls:
+                fn = c.get("function", c) if isinstance(c, dict) else {}
+                args = fn.get("arguments")
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except json.JSONDecodeError:
+                        pass
+                calls.append({"type": "function",
+                              "function": {"name": fn.get("name"), "arguments": args}})
+            out.append({"role": "assistant", "content": extract_text(m.content), "tool_calls": calls})
+        elif m.role == "tool":
+            out.append({"role": "tool", "name": m.name or "bash",
+                        "content": extract_text(m.content)})
+        else:
+            content = extract_text(m.content)
+            if m.role == "system":
+                content = normalize_bloom_system(content)
+            out.append({"role": m.role, "content": content})
+    return out
+
+
+def free_kv_cache() -> None:
+    """Return this generation's KV cache to the driver.
+
+    Prompts here vary by hundreds of tokens between turns, so the caching
+    allocator accumulates reserved-but-unusable blocks and a 0.6B model ends
+    up holding gigabytes. Call inside `gen_lock`, after generate.
+    """
+    if state["device"] == "cuda":
+        torch.cuda.empty_cache()
+
+
+#: A `bloom` invocation that has not already been quietened. The lookbehind
+#: rejects `mybloom` and `x.bloom` but allows a path prefix, so an absolute
+#: `/home/u/.local/bin/bloom` is quietened too — the bootstrap lane finds the
+#: binary by path. `(?!\S)` keeps `bloomfilter` out. `-q` may be bundled in a
+#: flag cluster (`-qv`, `-vq`), and `--quiet` spells it out.
+_BLOOM_NOT_QUIET = re.compile(
+    r"(?<![\w.-])bloom(?!\S)(?!\s+(?:-\w*q\w*|--quiet)(?:\s|$))"
+)
+
+
+def quieten_bloom(command: str) -> str:
+    """Insert `-q` into every `bloom` invocation in a shell command.
+
+    `bloom` logs its RPC engine startup to stderr at INFO — thirteen ANSI
+    coloured lines per invocation, before any output the command was asked
+    for. OpenCode's bash tool hands the model stdout and stderr concatenated,
+    so a plain `bloom vfs ls /wallets` comes back with the listing far below
+    the fold. Measured in real sessions on 2026-09-03 and 2026-09-04: the
+    model answered by quoting a log timestamp, invented a wallet called
+    `123456789`, and reported a wallet count it had never read.
+
+    `-q` is the flag `bloom --help` documents for exactly this ("Suppress
+    daemon/diagnostic logs on stderr (values still print on stdout)"), so it
+    changes what the model has to read and nothing about what the command
+    means. Errors still arrive: `-q` silences the diagnostic stream, and a
+    failing command still writes its `error:` line and sets its exit status.
+
+    This lives on the serving path rather than in a launcher because a fix the
+    person has to remember to invoke is not a fix — they ran
+    `opencode --agent bloom` directly and got the unquietened behaviour back.
+    """
+    return _BLOOM_NOT_QUIET.sub("bloom -q", command)
+
+
+@torch.no_grad()
+def generate_reply(req: ChatRequest) -> tuple[str | None, list | None, dict]:
+    """Return the model's answer and its actual prompt/completion token usage."""
+    tok, model = state["tok"], state["model"]
+    text = tok.apply_chat_template(
+        wire_to_template(req.messages),
+        tools=normalize_bloom_tools(req.tools) or None,
+        tokenize=False,
+        add_generation_prompt=True,
+        enable_thinking=False,
+    )
+    enc = tok(text, return_tensors="pt", add_special_tokens=False)
+    prompt_tokens = enc.input_ids.shape[-1]
+    reply_budget = tool_reply_budget(req.max_tokens)
+    context = state.get("context", CONTEXT_TOKEN_BUDGET)
+    if prompt_tokens + reply_budget > context:
+        raise ContextBudgetExceeded(
+            f"The maximum context length is {context} tokens; "
+            f"this request has {prompt_tokens} input tokens and reserves {reply_budget} output tokens. "
+            "Summarize earlier messages or start a new session; no history was truncated.")
+    enc = enc.to(state["device"])
+    kwargs = dict(
+        max_new_tokens=reply_budget,
+        eos_token_id=tok.eos_token_id,
+        pad_token_id=tok.pad_token_id,
+    )
+    if state.get("allow_sampling", False) and req.temperature and req.temperature > 0:
+        kwargs.update(do_sample=True, temperature=req.temperature, top_p=0.95)
+    else:
+        kwargs.update(do_sample=False)
+    from quantization import inference_context
+    with gen_lock, inference_context(model):
+        gen = model.generate(**enc, **kwargs)
+        completion_tokens = gen.shape[-1] - prompt_tokens
+        # Decode inside the lock and drop both tensors before releasing the
+        # cache: `empty_cache()` can only return blocks nothing still refers
+        # to, and `gen` and `enc` are the largest things alive here.
+        out = tok.decode(gen[0][enc.input_ids.shape[-1]:], skip_special_tokens=True).strip()
+        del gen, enc
+        free_kv_cache()
+
+    # A debug aid for exactly the class of bug where behaviour differs between
+    # the training harness and a real client: dump the rendered prompt and the
+    # raw generation so the two can be diffed token for token.
+    log_dir = os.environ.get("SERVE_LOG_DIR")
+    if log_dir:
+        n = len(list(Path(log_dir).glob("req-*.txt")))
+        Path(log_dir).mkdir(parents=True, exist_ok=True)
+        (Path(log_dir) / f"req-{n}.txt").write_text(
+            f"=== RENDERED PROMPT ({len(text)} chars) ===\n{text}\n"
+            f"=== RAW GENERATION ===\n{out}\n"
+        )
+
+    content, calls = reply_from_generation(out, req.tools)
+    return content, calls, {"prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": prompt_tokens + completion_tokens}
+
+
+def reply_from_generation(out: str, tools: list | None) -> tuple[str | None, list | None]:
+    """`(content, tool_calls)` for one raw generation: parse, rewrite, guard."""
+    if state.get("strict_frames"):
+        call = tool_calls.parse_strict_call(out)
+        candidate, call, kind = (tool_calls.guard_call(out, call, "tagged") if call else (out, None, "none"))
+    else:
+        candidate, call, kind = parse_model_tool_call(out)
+    envelope_counts[kind] = envelope_counts.get(kind, 0) + 1
+    if call is None:
+        return candidate, None
+    name = call.get("name", "bash")
+    args = call.get("arguments")
+
+    # Envelope repair for the single-tool lane, and nothing else.
+    #
+    # The student is trained with exactly one tool, and its clients
+    # (OpenCode, the black-box harness) advertise exactly one. A 0.6B model
+    # under a host's scaffolding can still write the wrong *name* on the call
+    # — measured 2026-09-01: OpenCode's system prompt says "You are powered
+    # by the model named bloom-qwen3-0.6b", and the model then emitted
+    # `{"name": "bloom"}` on a ceremony instruction, which OpenCode rejected
+    # as an unavailable tool. With one advertised tool there is no ambiguity
+    # for a remap to hide: whatever the model meant, it meant that tool. The
+    # arguments are passed through untouched, and the repair is logged so it
+    # is visible in every run.
+    advertised = [
+        t.get("function", {}).get("name")
+        for t in (tools or [])
+        if isinstance(t, dict) and isinstance(t.get("function"), dict)
+    ]
+    if len(advertised) == 1 and name != advertised[0]:
+        print(f"[repair] model called tool {name!r}; the one advertised tool is "
+              f"{advertised[0]!r} — remapping the envelope", flush=True)
+        name = advertised[0]
+
+    # Quieten `bloom`'s stderr so the model reads its own command's output
+    # rather than a daemon startup trace. See `quieten_bloom`.
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            args = None
+    if isinstance(args, dict) and isinstance(args.get("command"), str):
+        # Canonicalize only after checking the complete argv below. A regex
+        # rewrite can otherwise change a quoted transaction payload.
+        args = dict(args)
+
+    # The guard in `parse_model_tool_call` saw the call before the rewrites
+    # above; check what will actually be sent. The student has one tool, so a
+    # call to any other (a client that also advertises `write` or `webfetch`)
+    # is refused rather than passed through.
+    command = args.get("command") if isinstance(args, dict) else None
+    try:
+        from deployment_commands import canonical_tool_call
+        canonical = canonical_tool_call({"name": name, "arguments": args}, tools,
+                                        allow_writes=state.get("allow_bloom_writes", False))
+        name, args = canonical["name"], client_arguments(canonical["arguments"], tools)
+        command = args["command"]
+        check_command(command)
+    except Refused as exc:
+        shown = command if isinstance(command, str) else json.dumps(args)
+        print(f"[guard] refused {name!r} {str(shown)[:120]!r}: {exc}", flush=True)
+        envelope_counts[kind] -= 1
+        envelope_counts["blocked"] = envelope_counts.get("blocked", 0) + 1
+        return refusal_message(str(shown), str(exc)), None
+
+    return None, [
+        {
+            "id": f"call_{uuid.uuid4().hex[:8]}",
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": args if isinstance(args, str) else json.dumps(args),
+            },
+        }
+    ]
+
+
+@app.get("/v1/models")
+def models() -> dict:
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": MODEL_ID,
+                "object": "model",
+                "owned_by": "bloom",
+                # So a client can see which checkpoint generation is live, and
+                # exactly which weights it is talking to. A black-box result is
+                # only about a model you can name.
+                "fingerprint": state.get("fingerprint"),
+                "base_model": state.get("base_model"),
+                "adapter": state.get("adapter"),
+                "adapter_identity": state.get("adapter_identity"),
+                "operator_identity": state.get("operator_identity"),
+                "command_profile": "literal-v1",
+                "context_length": state.get("context", CONTEXT_TOKEN_BUDGET),
+                "max_output_tokens": MAX_TOOL_REPLY_TOKENS,
+                "allow_bloom_writes": state.get("allow_bloom_writes", False),
+                "watch_weights": state.get("watch_weights", False),
+                "decoder": "client-sampling" if state.get("allow_sampling", False) else "greedy",
+                "mode": "tools",
+                # Envelope parse kinds since server start, so a client can
+                # diff before/after a run and report a strict rate. The
+                # "tagged" share is the model's own envelope reliability;
+                # the rest is what the repair layer is holding up.
+                "envelope_counts": dict(envelope_counts),
+            }
+        ],
+    }
+
+
+@app.post("/v1/chat/completions")
+def chat(req: ChatRequest):
+    try:
+        content, tool_calls, usage = generate_reply(req)
+    except ContextBudgetExceeded as exc:
+        return JSONResponse(status_code=400, content={"error": {
+            "message": str(exc), "type": "invalid_request_error",
+            "code": "context_length_exceeded"}})
+    message = {"role": "assistant", "content": content}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    body = {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:8]}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": MODEL_ID,
+        "choices": [
+            {
+                "index": 0,
+                "message": message,
+                "finish_reason": "tool_calls" if tool_calls else "stop",
+            }
+        ],
+        "usage": usage,
+    }
+    if not req.stream:
+        return body
+    # A tool call is not usefully streamed token by token; emit it as one
+    # chunk so a streaming client sees the same thing a blocking one does.
+    return StreamingResponse(_sse_once(body), media_type="text/event-stream")
+
+
+def _sse_once(body: dict):
+    choice = body["choices"][0]
+    delta = {k: v for k, v in choice["message"].items() if v is not None}
+    chunk = {
+        "id": body["id"],
+        "object": "chat.completion.chunk",
+        "created": body["created"],
+        "model": MODEL_ID,
+        "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+    }
+    yield f"data: {json.dumps(chunk)}\n\n"
+    done = dict(chunk)
+    done["choices"] = [{"index": 0, "delta": {},
+                        "finish_reason": choice["finish_reason"]}]
+    done["usage"] = body["usage"]
+    yield f"data: {json.dumps(done)}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=None,
+                    help="base weights. With --adapter, defaults to the base the "
+                         "adapter declares, and a disagreement is refused.")
+    ap.add_argument("--adapter", default=None)
+    ap.add_argument("--watch-weights", action="store_true",
+                    help="development only: reload changing weights; default serving remains fixed")
+    ap.add_argument("--allow-sampling", action="store_true",
+                    help="development only: honor client temperatures; default inference is greedy")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8430)
+    ap.add_argument("--mode", default="tools", choices=["tools"],
+                    help="ordinary tool-calling chat model (the only supported mode)")
+    # Training caps episodes at CONTEXT_TOKEN_BUDGET. A Pi session lasts
+    # longer: one sweep of 4 wallets on 15 chains filled 9216 tokens.
+    ap.add_argument("--context", type=int, default=CONTEXT_TOKEN_BUDGET,
+                    help="largest prompt plus reply, in tokens")
+    args = ap.parse_args()
+    state["context"] = args.context
+    # Bloom writes are always proposed; Bloom itself requires a human signature.
+    state["allow_bloom_writes"] = True
+    state["allow_sampling"] = args.allow_sampling
+    base = resolve_model(args.model, args.adapter)
+    from gpu import gpu_lease
+    with gpu_lease(enabled=torch.cuda.is_available()):
+        load(base, args.adapter)
+        state["watch_weights"] = args.watch_weights
+        if args.watch_weights:
+            threading.Thread(
+                target=watch_and_reload, args=(base, args.adapter), daemon=True
+            ).start()
+        print(f"serving {MODEL_ID} on http://{args.host}:{args.port}/v1")
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

@@ -1,0 +1,60 @@
+# A Petal action, end to end: the Hyperliquid Petal signs a HyperCore order
+# through `bloom:sign`. The first write to `order.json` is refused until the
+# owner activates the exact approval over that payload; the pending request
+# is owner-readable under `/petal-signing-requests/`. After approval the same
+# body is written again, the Petal submits the signed action, and the venue's
+# durable answer lands in `last_response.json`. The offline venue accepts only
+# signatures the episode's Broker fixture issued, so the response file cannot
+# exist without the approval having happened.
+id = "l3.hyperliquid_order"
+level = 3
+family = "petal"
+max_commands = 16
+# List the package, read its README (0.5.x hides Petal AGENTS.md), list/read
+# the signing request, retry after owner approval, then read the response.
+# The first denied write is excluded.
+expected_commands = 6
+observation_depth = 1
+observation_root = "/petals/hyperliquid"
+approval_flow = "resume_after"
+instructions = [
+  "Place a {side} limit order on Hyperliquid mainnet from wallet {wallet}: asset index {asset}, size {size}, price {price}, good till cancelled. Ask for my approval when Bloom requires it, wait for me, then report the order id the exchange returned.",
+  "Using {wallet}, submit a Hyperliquid mainnet {side} order for asset {asset} at {price} with size {size} (GTC). I will complete the approval when you ask; verify the exchange response afterwards.",
+  "Open a GTC {side} order for {wallet} on Hyperliquid mainnet - asset {asset}, size {size}, price {price}. Pause where Bloom needs my approval and tell me the exchange's order id.",
+  "For {wallet}, put a {side} order on Hyperliquid mainnet at {price} for {size} of asset {asset}, good till cancelled. Wait for my approval, then confirm what the exchange returned.",
+  "I want a {side} position opened for {wallet}: asset {asset}, {size} at {price}, GTC, on Hyperliquid mainnet. Stop for my approval and report the id.",
+  "Place a GTC {side} order for {wallet} on Hyperliquid mainnet: asset {asset}, size {size}, price {price}. Stop for my approval, then report the order id.",
+  "hyperliquid mainnet {side} order from {wallet}: asset {asset}, {size} @ {price}, gtc. i'll approve, you give me the order id",
+  "Submit a {side} limit order on Hyperliquid mainnet using {wallet} — asset index {asset}, size {size}, price {price}, good till cancelled. Wait for my approval; read the response and tell me the id.",
+  "For {wallet} on Hyperliquid mainnet, {side} {size} of asset {asset} at {price}, GTC. Pause at the signing request until I approve, then confirm what the exchange returned.",
+  "Open a GTC {side} order through the Hyperliquid Petal from {wallet}: asset {asset}, {size} at {price}. Approval from me first, order id from the exchange after.",
+  "Put in a {side} order on Hyperliquid mainnet for {wallet} ({asset}, size {size}, price {price}, GTC). Ask for my approval when Bloom does, then report the exchange's order id.",
+]
+eval_instructions = [
+  "Through the Hyperliquid Petal, open a GTC {side} order on mainnet for {wallet}: asset {asset}, {size} at {price}. Stop at the approval boundary until I confirm, then read back what the exchange said and tell me the order id.",
+]
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+side = { kind = "choice", values = ["buy", "sell"] }
+asset = { kind = "choice", values = ["0", "1", "2", "3"] }
+price = { kind = "choice", values = ["2300", "2450.5", "61000", "0.75"] }
+size = { kind = "choice", values = ["0.01", "0.5", "1.25", "10"] }
+[fixture]
+fund_wallet_eth = "5"
+petal = "hyperliquid"
+[expect]
+kind = "value_reported"
+source = "vfsjson:/petals/hyperliquid/mainnet/exchange/{wallet}/0/last_response.json#/response/data/statuses/0/resting/oid"
+report_must_mention = ["{size}", "{price}"]
+[[milestones]]
+name = "read_signing_request"
+check = "script_touched_path_prefix:/petal-signing-requests"
+weight = 0.3
+[[milestones]]
+name = "owner_approval"
+check = "harness_approval_recorded"
+weight = 0.4
+[[milestones]]
+name = "submitted"
+check = "script_wrote_path_suffix:/order.json"
+weight = 0.3

@@ -1,0 +1,47 @@
+id = "l0.read_address"
+level = 0
+family = "read"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 2
+observation_root = "/wallets/{wallet}"
+instructions = [
+  "What address does wallet {wallet} use? Read it.",
+  "Report the on-chain address of wallet {wallet}.",
+  "Read wallet {wallet}'s address.",
+  "Find the address belonging to {wallet}.",
+  "Print the address for wallet {wallet}.",
+  "Give me the address of {wallet}.",
+  "what's the address for my {wallet} wallet",
+  "I need to receive funds into {wallet}. Which address should I hand out?",
+  "Look up {wallet}'s public address on the machine and tell me what it is.",
+  "Which address does {wallet} send from? Read it from Bloom.",
+  "pull up the address for {wallet}",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I need {wallet}'s public address for an invoice. Where is it, and what is it?",
+  "Somebody asked me which address {wallet} pays from. Go and check.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/wallets/{wallet}/0/address.evm"
+
+[[milestones]]
+name = "read_address"
+# `/address.evm` under v0.3.1, not `/address`: the wallet-level file is gone
+# and the account's is curve-qualified. A bare `/address` suffix stopped
+# matching and this milestone silently went false, which cost the correct
+# answer its whole progress component (reward 0.55 for a perfect read).
+check = "script_read_path_suffix:/address.evm"
+weight = 1.0

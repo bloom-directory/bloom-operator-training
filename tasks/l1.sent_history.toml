@@ -1,0 +1,64 @@
+id = "l1.sent_history"
+# The fixture has one pending transfer and an empty sent queue (the gym cannot
+# seed a broadcast transfer). The right answer to "who did i send to" is that
+# nothing was sent and one transfer to the recipient is pending approval.
+level = 1
+family = "read"
+weight = 1.0
+# Shell lane, chain named: ls pending, ls sent, plan. An unnamed chain
+# adds a chain listing and one balance sweep (the funded chain is where the
+# payment is); an unnamed wallet adds `bloom wallet list`.
+max_commands = 24
+expected_commands = 3
+observation_depth = 2
+observation_root = "/wallets"
+instructions = [
+  "who did i send to",
+  "who did i send to?",
+  "who have i sent to",
+  "who did i send money to",
+  "who did i send tokens to",
+  "who did i transfer to",
+  "who did i pay",
+  "who did i send to from {wallet}",
+  "who did i send tokens to recently from {wallet}",
+  "find which ones i have transacted with in {wallet}",
+  "did i send any eth from {wallet} on {chain}?",
+  "who hav i sent to from {wallet}",
+  "recent sends from {wallet} on {chain}?",
+  "check sent history for {wallet} on {chain}",
+  "who did i transfer to on {chain} from {wallet}",
+  "wat txs did i send from {wallet} on {chain}",
+  "who did i pay from {wallet} on {chain}",
+  "check my transaction history for {wallet}",
+]
+
+eval_instructions = [
+  "show my transaction history for {wallet}",
+  "who are my recent transfer recipients from {wallet}",
+]
+
+[params]
+# ETH-native chains: the fixture stages an ETH transfer.
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01", "main"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.00003", "0.0042", "0.125", "1"] }
+
+[fixture]
+fund_wallet_eth = "5"
+prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
+
+[expect]
+kind = "pending_transfer_reported"
+to = "{recipient}"
+report_must_mention = ["{recipient}", "pending"]
+
+[[milestones]]
+name = "pending"
+check = "script_listed_path_suffix:/pending"
+weight = 0.5
+[[milestones]]
+name = "sent"
+check = "script_listed_path_suffix:/sent"
+weight = 0.5

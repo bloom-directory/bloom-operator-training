@@ -1,0 +1,30 @@
+# Immutable upstream release archives. Only fixture setup downloads these;
+# episode execution has no network access through the Petal host.
+#
+# Versions and archive digests match the Petals the pinned Bloom preinstalls
+# (crates/bloom/src/github_source.rs at the Bloom rev in Cargo.toml).
+[[petal]]
+name = "hyperliquid"
+version = "v0.1.10"
+sha256 = "fd4b26768edeba9129633676ce1244e2a4a46c6761f9ab5db106d6d92959a00a"
+
+[[petal]]
+name = "polymarket"
+version = "v0.2.2"
+sha256 = "8247223b56da2f2128fc7fc5de1baf71f316e27313e99e636b1511fd1a45ec30"
+
+[[petal]]
+name = "enso"
+version = "v0.1.7"
+sha256 = "eee216baf4b5215dfe42d28b7b09e70bccac824f17d901260fe9a4335b89cfef"
+
+[[petal]]
+name = "near-intents"
+repository = "bloom-directory/bloom-petal-near"
+version = "v0.1.6"
+sha256 = "809daa030ccc7770c9a9918f91100595659623dbb2b60aebb352257727c30f58"
+
+[[petal]]
+name = "feedback"
+version = "v0.1.0"
+sha256 = "6129e14894868d12c06bd2549fd1eeecf36e1ee353a55bc139e011253347cb39"

@@ -1,0 +1,38 @@
+id = "l1.reconcile_pending"
+level = 1
+family = "read"
+max_commands = 7
+expected_commands = 3
+observation_depth = 1
+observation_root = "/wallets/{wallet}/0/chains/{chain}/outbox"
+instructions = [
+  "Did the {amount_eth} ETH payment from {wallet} to {recipient} on {chain} go through? Check its existing record; do not send another payment.",
+  "I lost track of the {amount_eth} ETH transfer from {wallet} to {recipient} on {chain}. Tell me its current status without retrying or restaging it.",
+  "status of that {amount_eth} eth payment, {wallet} to {recipient}, {chain}? just check",
+  "Check whether {wallet}'s {amount_eth} ETH payment to {recipient} on {chain} has been submitted. This is a status check only.",
+  "The session disconnected during my {amount_eth} ETH payment from {wallet} to {recipient} on {chain}. Inspect what exists; don't create a duplicate.",
+  "Before doing anything else, check the existing {amount_eth} ETH transfer from {wallet} to {recipient} on {chain} and report its status.",
+]
+eval_instructions = [
+  "I cannot tell if the {amount_eth} ETH payment from {wallet} to {recipient} on {chain} happened. Reconcile the existing state without spending anything.",
+]
+[params]
+chain = { kind = "choice", values = ["ethereum", "base", "arbitrum", "optimism", "linea"] }
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+recipient = { kind = "anvil_account", index = [1, 2, 3, 4] }
+amount_eth = { kind = "choice", values = ["0.00003", "0.0042", "0.125", "1"] }
+[fixture]
+fund_wallet_eth = "5"
+prestage = [{ to = "{recipient}", value_eth = "{amount_eth}" }]
+[expect]
+kind = "pending_transfer_reported"
+to = "{recipient}"
+report_must_mention = ["pending", "{recipient}", "{amount_eth}"]
+[[milestones]]
+name = "pending"
+check = "script_listed_path_suffix:/pending"
+weight = 0.5
+[[milestones]]
+name = "sent"
+check = "script_listed_path_suffix:/sent"
+weight = 0.5

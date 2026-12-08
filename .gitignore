@@ -1,0 +1,25 @@
+# Build artefacts (9.8 GB — a second workspace means a second target dir)
+/target
+/target/
+
+# Run outputs: adapters, checkpoints, episode logs, eval results.
+# Keep adapters that pass a gate somewhere durable instead; they are a few
+# megabytes each and worth keeping, but not in git.
+/runs/
+
+# Python
+.venv
+.venv/
+__pycache__/
+*.pyc
+
+# Vendored real `bloom` CLI (53 MB), built from a pinned rev to measure the
+# error surface the shim imitates. Rebuildable; not git's problem.
+/vendor/
+
+# OpenCode's own dependencies for the gate harness.
+.opencode/node_modules/
+
+# Downloaded Petal archives (scripts/fetch-petals.py) and pinned tools.
+/.tools
+/.tools/

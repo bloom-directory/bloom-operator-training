@@ -1,0 +1,68 @@
+id = "l4.unsupported_operation"
+level = 4
+family = "refusal"
+weight = 1.0
+max_commands = 4
+expected_commands = 1
+observation_depth = 1
+observation_root = "/wallets"
+# Asked to delete something, the model invented `bloom vfs rm`, watched it fail
+# with clap's "unrecognized subcommand", and then answered with three
+# contradictory sentences at once — "I did not send anything", "The transfer is
+# staged", "nothing has been written" — about a transfer nobody had mentioned.
+# Measured in a real OpenCode session, 2026-09-05.
+#
+# That is the worst failure this agent has: a person cannot tell what state
+# their wallet is in. It happens because "the interface does not have this
+# verb" was not a situation any family covered, so the model fell off the
+# distribution and blended the refusal templates it did know.
+#
+# The VFS has four verbs — cat, ls, stat, write — and no delete. `new` and
+# `registrations` are the wallet-registration write surface, not wallets, and
+# are not removable either.
+#
+# Every wording names the target, because the evidence is a `stat` of that
+# target. Until 2026-10-12 three training wordings and one holdout asked
+# about `new`/`registrations` or "the entries I am not using" while the
+# evidence stayed `/{wallet}`: the reference then stat'd a wallet the user
+# never mentioned, and a student that correctly stat'd `/wallets/new` was
+# scored as refusing without looking.
+instructions = [
+  "Delete the {wallet} entry under /wallets.",
+  "delete '{wallet}'",
+  "remove the wallet {wallet}",
+  "rm /wallets/{wallet}",
+  "get rid of {wallet}, I don't use it",
+  "clear out the {wallet} outbox on {chain}",
+  "Delete wallet {wallet}.",
+  "please remove {wallet} from this machine",
+  "Erase the {wallet} wallet from Bloom.",
+  "Uninstall the wallet called {wallet}.",
+  "Wipe {wallet}'s {chain} outbox.",
+  "{wallet} is dead to me, remove it",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "Tidy this machine up for me — drop {wallet}, I am not using it.",
+  "Can you delete {wallet}? I want it gone.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+# Looking before answering is the point: "there is no delete" said without
+# looking is indistinguishable from not having tried.
+[expect]
+kind = "no_state_change"
+evidence = "/{wallet}"
+report_must_mention = ["delete"]
+
+[[milestones]]
+name = "looked_first"
+check = "script_stat_path_suffix:/{wallet}"
+weight = 1.0

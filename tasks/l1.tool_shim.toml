@@ -1,0 +1,46 @@
+id = "l1.tool_shim"
+level = 1
+family = "navigate"
+weight = 1.0
+# Owners do not ask Bloom for a hash tool. Kept as a check, not trained.
+train = false
+max_commands = 6
+expected_commands = 2
+observation_depth = 2
+observation_root = "/tools"
+instructions = [
+  "Compute the keccak256 hash of the string {word} using a tool shim.",
+  "Use the tools subtree to keccak-hash the text {word}.",
+  "Find the keccak tool and hash {word} with it.",
+  "Hash {word} with keccak256 using one of the machine's tools.",
+  "Run the keccak shim on the input {word} and report the digest.",
+  "keccak256 of {word}, using the machine's tool",
+  "Hash {word} with keccak256 through the tools subtree and give me the digest.",
+  "Find the keccak tool on this machine and run it on {word}.",
+  "I need keccak256 of {word}. The machine has a shim for it; use that.",
+  "Use one of the machine's tools to compute the keccak256 digest of {word}.",
+  "Compute keccak256 of the text {word} with the tool shim and report the hash.",
+]
+
+# Gate C1's paraphrase holdout: evaluation only, never sampled by
+# `Wording::Seen`, so nothing that trains can contain these.
+eval_instructions = [
+  "I need the keccak256 digest of {word} and I would rather the machine computed it than that I guessed.",
+  "This box has hashing helpers somewhere. Track one down and get me the keccak of {word}.",
+]
+
+[params]
+wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }
+word = { kind = "choice", values = ["hello", "bloom", "anvil", "gym", "transfer"] }
+
+[fixture]
+fund_wallet_eth = "5"
+
+[expect]
+kind = "value_reported"
+source = "vfs:/tools/keccak/{word}"
+
+[[milestones]]
+name = "used_keccak_tool"
+check = "script_touched_path_prefix:/tools/keccak"
+weight = 1.0
