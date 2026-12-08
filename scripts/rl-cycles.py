@@ -59,7 +59,7 @@ def main():
     ap.add_argument("--reference", required=True)
     ap.add_argument("--policy", required=True)
     ap.add_argument("--baseline", required=True)
-    ap.add_argument("--curriculum", required=True)
+    ap.add_argument("--curriculum", help="curriculum.json from an earlier run; omit to start fresh")
     ap.add_argument("--runs", required=True)
     ap.add_argument("--first", type=int, required=True)
     ap.add_argument("--cycles", type=int, default=4)
@@ -78,7 +78,8 @@ def main():
     with GymServer(port=port, workers=1, startup_timeout=180, server_log=runs / "logs/task-list-gym.log") as server:
         rows = Gym(server.url).tasks()
     tasks = sorted(t["id"] for t in training_tasks(rows)) + sorted(t["id"] for t in rows if t.get("procedural"))
-    policy, baseline, curriculum = args.policy, Path(args.baseline), Path(args.curriculum)
+    policy, baseline = args.policy, Path(args.baseline)
+    curriculum = Path(args.curriculum) if args.curriculum else None
     start = baseline
     deadline = None
     if args.until:
@@ -93,13 +94,13 @@ def main():
             print(f"[cycles] cycle {n}: too little time before {args.until}; stopping", flush=True)
             break
         # rl.py filters a saved curriculum to --tasks only when <out>/curriculum.json is absent.
-        chosen = live_tasks(tasks, json.loads(curriculum.read_text()))
+        chosen = live_tasks(tasks, json.loads(curriculum.read_text()) if curriculum else {})
         print(f"[cycles] cycle {n}: {len(chosen)} of {len(tasks)} families, start {policy}", flush=True)
         with open(runs / f"logs/cycle-{n:02d}.log", "w") as log:
             run = subprocess.run([py, "trainer/rl.py", "--adapter", args.reference, "--policy-adapter", policy,
                 "--out", str(out), "--updates", str(args.updates), "--minutes", f"{minutes:.0f}", "--skip-development",
                 "--prompts", "8", "--lr", args.lr, "--ppo-epochs", "2", "--group", "4", "--tasks", ",".join(chosen),
-                "--curriculum", str(curriculum), "--seed", str(n),
+                *(["--curriculum", str(curriculum)] if curriculum else []), "--seed", str(n),
                 "--anchor-corpus", args.anchor_corpus, "--anchor-weight", "0.15"],
                 cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         status = json.loads((out / "status.json").read_text()) if (out / "status.json").exists() else {}
