@@ -1171,8 +1171,11 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
                 }
             }
         }
+        // Name the funded rows; summarise the zeros in one sentence.
+        let zeros = lines.values().filter(|v| crate::score::is_zero_figure(v)).count();
         let mut lines = lines
             .into_iter()
+            .filter(|(_, value)| !crate::score::is_zero_figure(value))
             .map(|(path, value)| {
                 let parts: Vec<_> = path.split('/').collect();
                 format!("{}/{}/{}: {value}", parts[2], parts[3], parts[5])
@@ -1182,7 +1185,10 @@ pub fn reference_report(inst: &TaskInstance, results: &[crate::exec::CmdResult])
         for (wallet, chains) in unavailable {
             lines.push_str(&format!("\n{wallet}: unavailable: {}", chains.join(", ")));
         }
-        return format!("Balances (wallet/account/chain):\n{lines}");
+        if zeros > 0 {
+            lines.push_str("\nEvery other balance read is zero.");
+        }
+        return format!("Balances (wallet/account/chain):\n{}", lines.trim_start());
     }
     if matches!(
         inst.base_id.as_str(),

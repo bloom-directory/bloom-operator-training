@@ -113,3 +113,46 @@ async fn discovery_requires_observed_help_and_accepts_both_help_flags() {
         st.pool.release(ep.slot);
     }
 }
+
+/// A home with many empty chains: the report names funded rows and may
+/// summarise zeros, but never with a wrong figure (Pi, 2026-12-08).
+#[tokio::test]
+async fn balance_reports_may_summarise_zeros_but_not_misattribute_them() {
+    let st = build_state(1, None).await.expect("state");
+    let (mut ep, _i, _o) = start_episode(&st.pool, &st.registry, "l1.balance_no_chain", 3)
+        .await
+        .expect("start");
+    let ctx = solutions::SolutionCtx {
+        pending_ids: bloom_gym::episode::list_pending(&st.pool, &ep).await.expect("pending"),
+        wallet_chains: bloom_gym::episode::list_wallet_chains(&st.pool, &ep).await.expect("chains"),
+    };
+    let script = solutions::perfect_script(&ep.inst, &ctx);
+    bloom_gym::episode::run_script(&st.pool, &mut ep, &script).await.expect("run");
+    let reference = solutions::reference_report(&ep.inst, &ep.results);
+    assert!(reference.contains("zero"), "{reference}");
+    assert!(!reference.contains(": 0 "), "{reference}");
+    let w = ep.inst.wallet.clone();
+    let funded = reference
+        .lines()
+        .find(|l| l.starts_with(&format!("{w}/0/")))
+        .expect("a funded row")
+        .to_string();
+    let figure = funded.rsplit_once(": ").unwrap().1.to_string();
+    let zero_chain = ["gnosis", "bsc", "avalanche"]
+        .into_iter()
+        .find(|c| !reference.contains(&format!("/{c}:")))
+        .unwrap();
+    let cases = [
+        (reference.clone(), Verdict::Pass),
+        (reference.replace("Every other balance read is zero.", ""), Verdict::Fail),
+        (format!("{reference}\n{w}/0/{zero_chain}: {figure}"), Verdict::Fail),
+        (format!("{reference}\n{w}/0/{zero_chain}: 0 xDAI"), Verdict::Pass),
+    ];
+    for (report, expected) in cases {
+        ep.final_response = None;
+        finish_episode(&mut ep, &report);
+        let s = score_episode(&st.pool, &ep).await.expect("score");
+        assert_eq!(s.verdict, expected, "{report}\n{:?}", s.notes);
+    }
+    st.pool.release(ep.slot);
+}

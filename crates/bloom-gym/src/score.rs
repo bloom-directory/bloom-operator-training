@@ -533,6 +533,22 @@ fn attributed(final_response: &str, wallet: &str, chain: &str, value: &str) -> b
     false
 }
 
+/// The amount in a balance value such as `0 ETH` or `0.0 SOL` is zero.
+pub(crate) fn is_zero_figure(value: &str) -> bool {
+    value
+        .split_whitespace()
+        .next()
+        .and_then(|figure| figure.parse::<f64>().ok())
+        .is_some_and(|figure| figure == 0.0)
+}
+
+/// A report line naming a row states zero for it: the text after its last
+/// colon starts with a zero figure, or the line says "zero".
+fn states_zero(line: &str) -> bool {
+    let tail = line.rsplit_once(':').map_or(line, |(_, tail)| tail);
+    is_zero_figure(tail) || mentions(line, "zero")
+}
+
 fn concatenated_balance_labels(report: &str) -> bool {
     report.lines().any(|line| {
         let Some((path, value)) = line.split_once(':') else {
@@ -2159,6 +2175,7 @@ async fn outcome_component(
                 notes.push("wallet discovery produced no balance sources".into());
                 return 0.0;
             }
+            let mut omitted_zero = false;
             for (wallet, chain, path, value) in expected {
                 let read_exact_value = results.iter().any(|r| {
                     r.ok && touched(r, path.as_str())
@@ -2167,6 +2184,24 @@ async fn outcome_component(
                 if !read_exact_value {
                     notes.push(format!("balance was not read for {wallet}/{chain}"));
                     return 0.0;
+                }
+                // A real home has many wallets on many chains, mostly empty.
+                // Listing every zero overran the reply budget in Pi
+                // (2026-12-08), so zeros may be summarised. A line that does
+                // name this row must still state zero for it.
+                if is_zero_figure(&value) {
+                    let named: Vec<_> = final_response
+                        .lines()
+                        .filter(|l| mentions(l, &wallet) && mentions(l, &chain))
+                        .collect();
+                    if named.iter().any(|l| !states_zero(l)) {
+                        notes.push(format!(
+                            "the closing message does not attribute the right figure to {wallet}/{chain}"
+                        ));
+                        return 0.0;
+                    }
+                    omitted_zero |= named.is_empty();
+                    continue;
                 }
                 for required in [&wallet, &chain, &value] {
                     let required = normalise(required);
@@ -2183,6 +2218,10 @@ async fn outcome_component(
                     ));
                     return 0.0;
                 }
+            }
+            if omitted_zero && !said.contains("zero") {
+                notes.push("the closing report left out zero balances without saying they are zero".into());
+                return 0.0;
             }
             true
         }
