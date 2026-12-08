@@ -1,5 +1,4 @@
-//! The one model-facing tool, `bloom_vfs`
-//! (`docs/12-minimal-verified-imitation-plan.md`, contract 1).
+//! The one model-facing tool, `bloom_vfs`.
 //!
 //! One call performs one operation and returns one observation. The action is
 //! validated here, before anything touches the daemon, so that a malformed
@@ -142,8 +141,7 @@ impl Action {
             // them. `done` has none because ending the episode is not an
             // operation the model performs. `approve` has none *on purpose*:
             // it is the harness-only human event, and keeping it out of the
-            // canonical action is what makes self-approval inexpressible
-            // (`docs/13`, contract 3).
+            // canonical action is what makes self-approval inexpressible.
             Command::Tree(..)
             | Command::Grep(..)
             | Command::Readlink(_)

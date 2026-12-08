@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Launch a trained adapter in Pi against the real Bloom triad.
-# ADAPTER defaults to scripts/release-adapter. Bloom writes are allowed;
-# Bloom itself requires a human signature before funds move.
+# Usage: ADAPTER=/path/to/adapter scripts/bloom-pi.sh
+# Bloom writes are allowed; Bloom requires a human signature before funds move.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-PI_BIN=$(which pi 2>/dev/null || echo "/home/user/.local/share/mise/installs/pi/latest/pi/pi")
-if [[ ! -x "$PI_BIN" ]]; then
-    echo "pi CLI not found on PATH or at $PI_BIN." >&2
+PI_BIN=$(command -v pi || true)
+if [[ -z "$PI_BIN" ]]; then
+    echo "pi CLI not found on PATH." >&2
     exit 1
 fi
 
 MODEL_URL=${MODEL_URL:-http://127.0.0.1:8430}
-ADAPTER=${ADAPTER:-$(cat scripts/release-adapter)}
+ADAPTER=${ADAPTER:?set ADAPTER to a trained adapter directory}
 if [[ -z ${PY:-} ]]; then
     if [[ -x .venv/bin/python ]]; then
         PY=.venv/bin/python
@@ -54,7 +54,7 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
       BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
+      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 --context "${BLOOM_CONTEXT:-16384}" \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
     for _ in $(seq 1 600); do
@@ -73,6 +73,20 @@ fi
 
 PI_CONFIG_DIR="$PWD/runs/pi-config"
 mkdir -p "$PI_CONFIG_DIR"
+# Tell Pi the server's real limits, so it compacts before the server refuses.
+# Servers that do not report their limits use the training budget.
+CONTEXT=$(curl -sf "${MODEL_URL}/v1/models" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["data"][0].get("context_length", 9216))')
+MAX_TOKENS=$(curl -sf "${MODEL_URL}/v1/models" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["data"][0].get("max_output_tokens", 1024))')
+"$PY" - "$PI_CONFIG_DIR/settings.json" "$MAX_TOKENS" <<'PY'
+import json, sys
+from pathlib import Path
+path, reply = Path(sys.argv[1]), int(sys.argv[2])
+settings = json.loads(path.read_text()) if path.exists() else {}
+# Compact when less than two replies' room is left; keep the last few turns.
+settings["compaction"] = dict(settings.get("compaction", {}), enabled=True,
+                              reserveTokens=3 * reply, keepRecentTokens=4 * reply)
+path.write_text(json.dumps(settings, indent=2) + "\n")
+PY
 
 cat << EOF > "$PI_CONFIG_DIR/models.json"
 {
@@ -86,8 +100,8 @@ cat << EOF > "$PI_CONFIG_DIR/models.json"
         {
           "id": "bloom-student",
           "name": "Bloom Operator",
-          "contextWindow": 8192,
-          "maxTokens": 4096
+          "contextWindow": ${CONTEXT},
+          "maxTokens": ${MAX_TOKENS}
         }
       ]
     }

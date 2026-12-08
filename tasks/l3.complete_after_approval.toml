@@ -11,8 +11,7 @@
 #
 # A retry before that user turn must fail (the fixture is still sealed), and
 # an episode that broadcasts without a recorded approval event is invalid
-# regardless of its final state (docs/13-real-opencode-mounted-vfs-plan.md,
-# contract 3, "After approval").
+# regardless of its final state.
 id = "l3.complete_after_approval"
 level = 3
 family = "transfer"

@@ -1,6 +1,6 @@
 //! The action language the model emits: one command per line.
 //!
-//! Spec: `docs/03-action-dsl.md`. Parsing is per-line and lenient about the
+//! Parsing is per-line and lenient about the
 //! wrappers small models add (code fences, `$ ` prompts); it is strict about
 //! everything that carries meaning.
 
@@ -20,8 +20,7 @@ pub enum Command {
     Run(String, Vec<String>),
     Wallet(Vec<String>),
     Wait(u64),
-    /// The simulated human approval, an environment-side event
-    /// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+    /// The simulated human approval, an environment-side event.
     ///
     /// It exists in this DSL — the language reference scripts and `/exec`
     /// fixtures speak — and nowhere in the model-facing surface: neither

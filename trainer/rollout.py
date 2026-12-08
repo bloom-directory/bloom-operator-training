@@ -126,8 +126,10 @@ class CachedStudentPolicy(StudentPolicy):
         from quantization import inference_context
 
         cached_ids, cache = self._caches.get(key, ([], None))
-        common = common_prefix_length(cached_ids, ids)
-        if cache is None or common == 0:
+        # Generation needs at least one uncached prompt token; a repeated prompt
+        # (the next sample of one request) recomputes only its last token.
+        common = min(common_prefix_length(cached_ids, ids), len(ids) - 1)
+        if cache is None or common <= 0:
             cache, cached_ids = DynamicCache(), []
         elif common < len(cached_ids):
             cache.crop(common)

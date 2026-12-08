@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The label-masking proof.
 
-`docs/12-minimal-verified-imitation-plan.md` calls for exactly this test: a
-conversation containing a student prefix, tool results, teacher calls and a
+This test uses a conversation containing a student prefix, tool results, teacher calls and a
 teacher final response, whose non-ignored labels are decoded and shown to
 contain *only* the intended teacher turns.
 

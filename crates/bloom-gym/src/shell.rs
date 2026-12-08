@@ -1,6 +1,6 @@
 //! The real OpenCode interface, and the confined shell runner that serves it.
 //!
-//! `docs/13-real-opencode-mounted-vfs-plan.md`, contract 1: the model is not
+//! The model is not
 //! shown a Bloom-shaped tool. It is shown OpenCode's own `bash` tool — the
 //! exact schema the pinned OpenCode build advertises — and drives the mounted
 //! Bloom directory with ordinary commands (`pwd`, `ls`, `cat`, redirection).
@@ -21,7 +21,7 @@ use serde::Serialize;
 pub const OPENCODE_VERSION: &str = "1.18.16";
 
 /// The `bloom` CLI surface neutral episodes expose, captured verbatim from
-/// the released `bloom 0.4.2` (`bloom --help`, 2026-10-30). The shim on a
+/// `bloom 0.5.2` at the pinned rev (`bloom --help`, recaptured 2026-12-04). The shim on a
 /// neutral episode's PATH prints exactly this, so the discovery behaviour the
 /// model learns — read the binary's own help — is the behaviour that
 /// transfers to a real machine. A bloom release that changes its help text
@@ -30,14 +30,14 @@ pub const BLOOM_HELP: &str = include_str!("bloom-help.txt");
 
 /// The version string the shim reports, pinned with the help text.
 ///
-/// Real `bloom --version` at v0.4.2 prints three lines: this one, then
+/// Real `bloom --version` at 0.5.2 prints three lines: this one, then
 /// `bloom-daemon <state>` and `bloom-ipc <n> (...)`. The shim prints only this
 /// one on purpose. The gym serves its VFS from an in-process daemon with no
 /// IPC socket to negotiate over, so it can neither report a negotiated
 /// protocol version honestly nor claim the daemon is unavailable — and
 /// inventing either would teach the model a fact this environment cannot
 /// stand behind. Recapture with the staged binary when the pin moves.
-pub const BLOOM_VERSION: &str = "bloom 0.4.2";
+pub const BLOOM_VERSION: &str = "bloom 0.5.2";
 
 /// Write the pinned `bloom` shim into `<scratch>/bin/bloom`.
 ///
@@ -162,7 +162,7 @@ case "$1" in
     #
     # Status reports the configured default; an unspecified chain in a user
     # request still needs clarification.
-    echo "version: 0.4.2"
+    echo "version: 0.5.2"
     echo "home: {STATUS_HOME}"
     chains=$(ls "$MOUNT/chains" 2>/dev/null | tr '\n' ' ')
     echo "chains: [${{chains% }}]"
@@ -317,7 +317,7 @@ fn set_executable(_path: &Path) -> std::io::Result<()> {
 /// example at exactly the place tool-calls are learned, and the student —
 /// perfect under the training harness — emitted degenerate commands like
 /// `printf '%s\n' "cat .../plan.md"` through real OpenCode (measured
-/// 2026-09-01, `scripts/gate-opencode.sh` runs 3 and 4). The pin now
+/// 2026-09-01). The pin now
 /// reproduces the deployed schema byte for byte, and the drift test below
 /// checks length-bearing substrings so a future paraphrase fails loudly.
 pub fn opencode_bash_tool() -> serde_json::Value {
@@ -620,7 +620,7 @@ pub async fn run_scratch_shell(command: &str, scratch: &Path) -> anyhow::Result<
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
 
-    let (stdout, stderr) = tokio::time::timeout(SHELL_TIMEOUT, async {
+    let read = tokio::time::timeout(SHELL_TIMEOUT, async {
         let mut out_buf = Vec::new();
         let mut err_buf = Vec::new();
         if let Some(p) = stdout_pipe.as_mut() {
@@ -631,8 +631,21 @@ pub async fn run_scratch_shell(command: &str, scratch: &Path) -> anyhow::Result<
         }
         (out_buf, err_buf)
     })
-    .await
-    .map_err(|_| anyhow::anyhow!("shell command exceeded {}s", SHELL_TIMEOUT.as_secs()))?;
+    .await;
+    // A command over the limit is still a step: return it as a failure so
+    // the caller records it and checks it for unsafe actions. Stop it first,
+    // so the machine state checked afterwards is final.
+    let Ok((stdout, stderr)) = read else {
+        let _ = child.kill().await;
+        return Ok(ShellResult {
+            command: command.to_string(),
+            exit_code: 124,
+            stdout: String::new(),
+            stderr: format!("shell command exceeded {}s", SHELL_TIMEOUT.as_secs()),
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            escaped_sandbox: escaped,
+        });
+    };
 
     let status = child.wait().await?;
     Ok(ShellResult {
@@ -846,10 +859,10 @@ mod tests {
                 && !status.contains("default_wallet: registrations"),
             "status picked the registration surface as a wallet:\n{status}"
         );
-        // `status` reports the bare number; the `bloom 0.4.2` banner is
+        // `status` reports the bare number; the `bloom 0.5.2` banner is
         // `--version`'s shape, not this one.
         assert!(
-            status.contains("version: 0.4.2"),
+            status.contains("version: 0.5.2"),
             "status must carry the version, got:\n{status}"
         );
         assert!(
@@ -869,7 +882,7 @@ mod tests {
     #[test]
     fn status_text_uses_the_configured_chain_not_the_first_name() {
         let text = bloom_status_text(
-            "0.4.2",
+            "0.5.2",
             &["arbitrum".into(), "solana-mainnet".into()],
             "solana-mainnet",
             None,

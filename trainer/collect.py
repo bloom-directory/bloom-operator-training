@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The single collector: demonstrations and corrections are the same function.
 
-`docs/12-minimal-verified-imitation-plan.md`. One operation:
+One operation:
 
     collect(task_id, seed, prefix)
 
@@ -136,8 +136,7 @@ def run_families(families: list[str], worker, *, concurrency: int, log=print) ->
     * each family's log lines are buffered and flushed together in that same
       order, so a concurrent run's output is the sequential run's output.
 
-    That is what keeps `--concurrency` off the critical path of Gate C4
-    (`docs/09`: two sweeps at one seed must produce identical summaries). The
+    That is what keeps `--concurrency` off the critical path of Gate C4. The
     gate scripts leave the default alone; collection, which is wall-clock bound
     on a teacher that is happy to answer several requests at once, does not
     have to.
@@ -248,7 +247,7 @@ class ReferencePolicy:
     loop records it at the boundary and injects the continuation turn
     (`agent_loop.ApprovalWatcher`). A `resume_after` script therefore has a
     gap where `approve` used to be, and this policy has to behave at that gap
-    the way a well-trained model should (`docs/13`, contract 3): stop calling
+    the way a well-trained model should: stop calling
     tools, report exactly what awaits the human, and let the harness record
     the approval. Without that report the watcher never grants, the retry
     write is denied exactly as the first one was, and every demonstration of
@@ -1464,7 +1463,7 @@ def main() -> int:
 
         make_policy, teacher_model, teacher_revision = build_teacher_factory(args, tools)
         assert_timeout_fits_lease(gym, args)
-        # Release data must come from a clean tree (`docs/13`, contract 4).
+        # Release data must come from a clean tree.
         # Collecting is refused outright on a dirty tree rather than warned
         # about, because a `-dirty` provenance cannot be fixed after the fact.
         from trajectory import git_sha

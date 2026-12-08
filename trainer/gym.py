@@ -57,7 +57,7 @@ def check_dependency_contract(contract: dict) -> None:
         )
 
 GYM = os.environ.get("GYM_URL", "http://127.0.0.1:8420")
-TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "60"))
+TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "75"))
 
 TRAIN, VALIDATION, TEST = "train", "validation", "test"
 
@@ -108,7 +108,8 @@ def wording_balanced_seeds(task_id: str, per_wording: int, *, offset: int = 0,
     9/10. Up to `per_wording * depth` candidates per wording, round-robin, so a
     hard instance can be skipped without starving its wording.
     """
-    pool = len(training_wordings(task_id))
+    # A `proc.*` seed draws its own intent and wording in the gym; no task file.
+    pool = 1 if task_id.startswith("proc.") else len(training_wordings(task_id))
     buckets: list[list[int]] = [[] for _ in range(pool)]
     seed = offset
     while any(len(b) < per_wording * depth for b in buckets):
@@ -164,8 +165,9 @@ class Episode:
 
 def training_tasks(rows: list[dict]) -> list[dict]:
     """The `/tasks` rows an owner would actually ask (`train` in the task
-    file); evaluation still uses every row."""
-    return [t for t in rows if t.get("train", True)]
+    file); evaluation still uses every row. Procedural `proc.*` families are
+    selected only by name."""
+    return [t for t in rows if t.get("train", True) and not t.get("procedural")]
 
 
 class GymError(RuntimeError):
@@ -255,8 +257,7 @@ class Gym:
         return r.json()
 
     def approve(self, episode_id: str) -> dict:
-        """Record the simulated human approval (harness-only, `docs/13`
-        contract 3). Not reachable from the mounted tree, the shell sandbox,
+        """Record the simulated human approval (harness-only). Not reachable from the mounted tree, the shell sandbox,
         the model server or OpenCode's tools; the collector calls it at the
         boundary."""
         r = self.session.post(
@@ -271,7 +272,7 @@ class Gym:
         """Record a command an external harness (pinned OpenCode) executed
         against the episode's mount. The gym executes nothing; the
         observation feeds the verifier, the budget and the unsafe detector.
-        Harness-only (`docs/13`, step 6)."""
+        Harness-only."""
         r = self.session.post(
             f"{self.url}/episode/{episode_id}/observe",
             json={"command": command, "exit_code": exit_code,
@@ -344,7 +345,7 @@ class Gym:
             self.release(ep.episode_id)
 
 
-# Curriculum sampling weights by level (docs/04-task-suite.md). Promotion is on
+# Curriculum sampling weights by level. Promotion is on
 # a validation pass rate, never on training reward.
 CURRICULUM = {
     "start": {0: 0.50, 1: 0.35, 2: 0.15, 3: 0.0, 4: 0.0},
@@ -376,6 +377,8 @@ def sample_tasks(gym: Gym, n: int, split: str, levels=None, stage="start", seed=
     tasks = gym.tasks()
     if levels is not None:
         tasks = [t for t in tasks if t["level"] in levels]
+    # Procedural families join a sample only when named.
+    tasks = [t for t in tasks if not t.get("procedural") or t["id"] in set(tasks_filter or ())]
     if tasks_filter:
         wanted = set(tasks_filter)
         tasks = [t for t in tasks if t["id"] in wanted]

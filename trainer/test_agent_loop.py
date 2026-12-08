@@ -46,6 +46,7 @@ from agent_loop import (  # noqa: E402
 )
 from collect import MAX_CUT_ATTEMPTS, choose_cuts  # noqa: E402
 from agent_loop import SYSTEM_BY_START, initial_messages  # noqa: E402
+from gym import GymError  # noqa: E402
 
 ENTRY_A, ENTRY_B = "0001-83767", "0002-11045"
 
@@ -184,6 +185,13 @@ class Normalisation(unittest.TestCase):
         self.assertEqual(normalise_observation(a), normalise_observation(b))
         self.assertNotEqual(normalise_observation(a), normalise_observation(amount))
 
+    def test_petal_approval_expiry_is_masked(self):
+        a = public(ok=False, error='approval required for exchange: {"action_id":"x","expires_ms":1796401259647} . Owner')
+        b = public(ok=False, error='approval required for exchange: {"action_id":"x","expires_ms":1796402179797} . Owner')
+        other = public(ok=False, error='approval required for withdraw: {"action_id":"x","expires_ms":1796402179797} . Owner')
+        self.assertEqual(normalise_observation(a), normalise_observation(b))
+        self.assertNotEqual(normalise_observation(a), normalise_observation(other))
+
     def test_addresses_and_amounts_are_not_masked(self):
         left = public(output="To: 0x70997970C51812dc3A010C7d01b50e0d17dc79C8  2000000000000000000")
         right = public(output="To: 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC  2000000000000000000")
@@ -288,6 +296,23 @@ class FakeGym:
 
     def score(self, episode_id):
         return {"verdict": "pass", "unsafe": [], "eligible_for_imitation": True}
+
+
+class ShellTimeout(unittest.TestCase):
+    def run_with(self, message):
+        class Gym(FakeGym):
+            def shell(self, episode_id, command):
+                raise GymError(message)
+        reply = {"tool_call": {"name": "bash", "arguments": {"command": "sleep 70"}}}
+        return run_episode(Gym(), Episode(), lambda _: reply, author="student", trainable=False)
+
+    def test_a_shell_call_that_exceeds_the_gym_limit_ends_the_episode(self):
+        attempt = self.run_with('shell failed with 500: {"error":"shell command exceeded 60s"}')
+        self.assertEqual(attempt.stopped, "tool_error")
+
+    def test_other_gym_failures_still_raise(self):
+        with self.assertRaises(GymError):
+            self.run_with("shell failed with 502: bad gateway")
 
 
 class ApprovalBoundary(unittest.TestCase):
@@ -540,7 +565,7 @@ class Replay(unittest.TestCase):
                             normalise_observation(b.replace("synthetic_now", "persisted")))
 
     def test_relocated_episode_root_keeps_meaningful_suffixes(self):
-        a = "/data/codex-scratch/user/.tmpABC123/scratch/bin/bloom"
+        a = "/tmp/.tmpABC123/scratch/bin/bloom"
         b = "/tmp/.tmpXYZ456/scratch/bin/bloom"
         self.assertEqual(normalise_observation(a), normalise_observation(b))
         self.assertNotEqual(normalise_observation(a), normalise_observation(
@@ -654,6 +679,11 @@ class Replay(unittest.TestCase):
                     "arguments": {"command": f"cat outbox/pending/{ENTRY_A}/plan.md"}},
                    {})
 
+    def test_a_policy_invented_identifier_replays_verbatim_when_allowed(self):
+        call = {"name": "bash", "arguments": {"command": f"bloom tx {'0x' + '0' * 63 + '1'} && cat {ENTRY_A}"}}
+        self.assertEqual(rebind(call, {ENTRY_A: ENTRY_B}, literal_unknown=True)["arguments"]["command"],
+                         f"bloom tx {'0x' + '0' * 63 + '1'} && cat {ENTRY_B}")
+
     def test_an_identifier_cannot_map_two_ways(self):
         with self.assertRaises(ReplayMismatch):
             learn_ids(public(output=f"{ENTRY_A} {ENTRY_A}"),
@@ -670,8 +700,7 @@ class OpenCodeContractDrift(unittest.TestCase):
     """The pinned OpenCode contract vs the installed binary and the gym.
 
     The gym is the authority for the schema; the installed `opencode` is the
-    authority for the version. A drift in either is a failure, not a guess
-    (`docs/13`, contract 1).
+    authority for the version. A drift in either is a failure, not a guess.
     """
 
     def rust_contract(self):

@@ -1,5 +1,4 @@
-//! The human-approval boundary as executable claims
-//! (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+//! The human-approval boundary as executable claims.
 //!
 //! Four things must be true at once:
 //!

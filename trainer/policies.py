@@ -42,7 +42,7 @@ CONTEXT_TOKEN_BUDGET = 9216
 # `collect.py` and `evaluate.py` can run episodes on several threads to overlap
 # environment work, but a single HuggingFace model is one set of weights on one
 # device: two concurrent `generate` calls interleave their forward passes and,
-# on the 6 GB card PLAN.md targets, race for the same KV cache allocation. The
+# on a 6 GB card, race for the same KV cache allocation. The
 # generation itself is therefore serialised, and only the environment round
 # trips overlap — which is the half that was idle anyway.
 #

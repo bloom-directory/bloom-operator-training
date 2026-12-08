@@ -14,7 +14,7 @@ Commands:
   request      Paid/free HTTP requests via the `/requests` VFS surface
   serve        Run the daemon as a long-lived process
   ipc          Talk to a running `bloom serve` over its UDS JSON-RPC socket
-  petals       Manage wasm petals: install, app, list, uninstall [aliases: petal]
+  petals       Manage wasm petals: install, app, list, uninstall [alias: petal]
   update       Check for newer bloom releases on GitHub and inspect the current update-checker state
   init         Initialise ~/.bloom with default config + dirs
   completions  Print a shell completion script

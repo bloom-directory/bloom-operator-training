@@ -4,7 +4,7 @@
 `collect.py --concurrency` and `evaluate.py --concurrency` exist to overlap
 environment work. They are opt-in, and they are only safe to have available at
 all because the observable output does not depend on how the threads
-interleaved: Gate C4 (`docs/09-definition-of-done.md`) requires two sweeps at
+interleaved: Gate C4 requires two sweeps at
 one seed to produce identical summaries, and a flag that could quietly break
 that would be a flag that quietly invalidates every number above it.
 

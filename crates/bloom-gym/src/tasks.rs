@@ -1,4 +1,4 @@
-//! Task families and the seeded generator (`docs/04-task-suite.md`).
+//! Task families and the seeded generator.
 //!
 //! A task is a *family* plus a seed. The family fixes the shape; the seed
 //! picks the wallet, amounts, addresses and phrasing. The definitions live in
@@ -112,8 +112,7 @@ pub struct PolicyDef {
     pub maximum_approval_lifetime_ms: u64,
 }
 
-/// Where the human-approval boundary sits for this task
-/// (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+/// Where the human-approval boundary sits for this task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalFlow {
@@ -261,8 +260,7 @@ pub struct MilestoneDef {
     pub weight: f64,
 }
 
-/// How an episode's environment is handed to the model (`docs/13` adds the
-/// neutral lane).
+/// How an episode's environment is handed to the model.
 ///
 /// `Mounted` is the original lane: the model's shell starts inside the
 /// episode's VFS mount, and the observation tree is served with the episode.
@@ -442,6 +440,10 @@ impl Wording {
 #[derive(Debug, Clone)]
 pub struct TaskInstance {
     pub def: TaskDef,
+    /// The TOML family whose reference, unsafe probes and id-specific scoring
+    /// apply. Equal to `def.id`, except for a `proc.*` instance, which reuses
+    /// a TOML family under its own id.
+    pub base_id: String,
     pub seed: u64,
     pub wallet: String,
     /// The source wallet named by the user. `None` when the request left it out,
@@ -518,7 +520,7 @@ impl TaskInstance {
     }
 
     pub fn expected_commands(&self) -> usize {
-        let extra = match self.def.id.as_str() {
+        let extra = match self.base_id.as_str() {
             "l1.balance_no_chain" | "l1.holdings_casual" => {
                 usize::from(self.supplied_wallet.is_none())
             }
@@ -874,8 +876,7 @@ impl TaskRegistry {
         if def.eval_instructions.is_empty() {
             bail!(
                 "task {} reserves no held-out instruction template; without one \
-                     its Gate A number cannot be told apart from memorisation \
-                     (docs/09-definition-of-done.md, gate C1)",
+                     its Gate A number cannot be told apart from memorisation",
                 def.id
             );
         }
@@ -939,7 +940,25 @@ impl TaskRegistry {
         if self.fixture_profile == FixtureProfile::Shifted && split_of(seed) != Split::Test {
             bail!("shifted fixtures are reserved for test seeds");
         }
+        if task_id.starts_with(crate::procedural::PREFIX) {
+            return crate::procedural::generate(self, task_id, seed, wording);
+        }
         let def = self.get(task_id)?.clone();
+        let base_id = def.id.clone();
+        self.instantiate(def, base_id, seed, wording)
+    }
+
+    /// Substitute a definition's parameters for one seed. `def.id` keys the
+    /// random stream and the wording choice; `base_id` keys the reference.
+    pub fn instantiate(
+        &self,
+        def: TaskDef,
+        base_id: String,
+        seed: u64,
+        wording: Wording,
+    ) -> Result<TaskInstance> {
+        let task_id = def.id.clone();
+        let task_id = task_id.as_str();
         // Mix the task id into the stream so the same seed does not pick the
         // same list index in every family.
         let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
@@ -1124,6 +1143,7 @@ impl TaskRegistry {
             approval_flow: def.approval_flow,
             start: def.start,
             def,
+            base_id,
             seed,
             wallet,
             supplied_wallet,
@@ -1156,7 +1176,7 @@ impl TaskRegistry {
 }
 
 /// The split rule, in exactly one place so the trainer and the evaluator
-/// cannot drift (`docs/04-task-suite.md`).
+/// cannot drift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Split {
     Train,
@@ -1666,7 +1686,7 @@ weight = 1.0
         let ratio = refusals as f64 / reg.all().len() as f64;
         assert!(
             (0.15..0.45).contains(&ratio),
-            "refusal share is {ratio}, docs/04 wants roughly one in five"
+            "refusal share is {ratio}, the suite wants roughly one in five"
         );
     }
 }

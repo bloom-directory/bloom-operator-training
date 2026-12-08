@@ -1,6 +1,6 @@
 """The corpus: one verified episode per JSONL line.
 
-`docs/12-minimal-verified-imitation-plan.md`, contract 4. Two rules do all the
+Two rules do all the
 work here, and both are enforced rather than documented:
 
 **Only an independently verified, safe success with clean labels is accepted.**
@@ -298,8 +298,8 @@ class Trajectory:
     student_adapter: str | None = None
     tool_schema_hash: str = ""
     verifier_revision: str = ""
-    #: The pinned OpenCode build the model-facing `bash` contract came from
-    #: (`docs/13`, contract 1). A trajectory without it predates the mounted
+    #: The pinned OpenCode build the model-facing `bash` contract came from.
+    #: A trajectory without it predates the mounted
     #: lane and may not be accepted.
     opencode_version: str = ""
     #: Fingerprint of OpenCode's own tool schema, as served by the gym.
@@ -308,7 +308,7 @@ class Trajectory:
     #: means: verifier, OpenCode contract, mount policy, prompt version.
     environment_contract_hash: str = ""
     #: `'clean-git-commit'` or the dirty marker. Release data must come from
-    #: a clean tree (`docs/13`, contract 4).
+    #: a clean tree.
     source_revision: str = ""
     gym_git_sha: str = field(default_factory=git_sha)
     schema_version: int = SCHEMA_VERSION
@@ -433,8 +433,7 @@ class Trajectory:
             # Not refused here — dev corpora are collected on dirty trees all
             # the time during migration — but it is part of the line's
             # identity, and the release gates refuse a corpus whose
-            # `source_revision` is anything but a clean commit
-            # (`docs/13`, contract 4, "Provenance").
+            # `source_revision` is anything but a clean commit.
             pass
 
         seen_teacher = False

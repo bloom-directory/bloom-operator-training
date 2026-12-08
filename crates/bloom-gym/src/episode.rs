@@ -1,4 +1,4 @@
-//! Episode lifecycle and the worker pool (`docs/01-architecture.md`).
+//! Episode lifecycle and the worker pool.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,8 +65,24 @@ pub struct Episode {
     /// execution are mutually exclusive: `run_script` replaces `results`,
     /// which would silently erase the turns already taken.
     pub steps_taken: usize,
-    /// Server-owned continuation; never copied from a model or corpus row.
-    pub continuation: Option<(String, crate::tasks::ExpectDef)>,
+    /// Server-owned simulated user; never copied from a model or corpus row.
+    pub user_sim: Option<UserSim>,
+}
+
+/// The owner's side of a clarification: what the opening left out, and the
+/// reply once the model has asked a safe, correctly scoped question.
+#[derive(Debug, Clone)]
+pub struct UserSim {
+    /// Fields the opening request omitted, e.g. `["chain"]` or `["amount"]`.
+    pub missing_slots: Vec<String>,
+    /// Choices the question must name, e.g. the funded chains.
+    pub required_options: Vec<String>,
+    /// The owner's answer, e.g. "Use arbitrum."
+    pub reply_text: String,
+    /// What the episode must achieve after the reply.
+    pub follow_up_expect: crate::tasks::ExpectDef,
+    /// Replies left.
+    pub max_followups: u8,
 }
 
 impl Episode {
@@ -217,7 +233,7 @@ pub async fn start_episode_with_wording(
                 executed: false,
                 final_response: None,
                 steps_taken: 0,
-                continuation: None,
+                user_sim: None,
             },
             instruction,
             observation,
@@ -236,7 +252,7 @@ async fn arrange(
 ) -> Result<(PreState, String, String)> {
     let mut slot = pool.slots[slot_idx].lock().await;
     let mut policy = inst.policy.clone();
-    if inst.def.id == "l3.create_and_fund_bip39" {
+    if inst.base_id == "l3.create_and_fund_bip39" {
         // Fixture arrangement only: the owner's policy explicitly permits
         // this test recipient. The model must still create it and discover
         // its public address; it cannot change the policy itself.
@@ -523,8 +539,7 @@ pub async fn step_episode(pool: &Pool, ep: &mut Episode, action: &Action) -> Res
 }
 
 /// Record one command that a *real external harness* — pinned OpenCode, not
-/// the gym — executed against this episode's mount
-/// (`docs/13`, implementation order step 6).
+/// the gym — executed against this episode's mount.
 ///
 /// The gym does not execute anything here: OpenCode ran the command itself
 /// with its working directory at the episode's mount, and reports what
@@ -700,7 +715,24 @@ pub fn begin_conversation(ep: &mut Episode) {
         return;
     }
     let opening = ep.inst.context()[0].content.clone();
-    ep.continuation = Some((ep.inst.instruction.clone(), ep.inst.expect.clone()));
+    let asks_chain = ep
+        .inst
+        .def
+        .opening_asks
+        .iter()
+        .any(|field| field == "chain");
+    ep.user_sim = Some(UserSim {
+        missing_slots: ep.inst.def.opening_asks.clone(),
+        // The scorer checks the question names each funded chain it read.
+        required_options: if asks_chain && ep.inst.funded_chains().len() > 1 {
+            ep.inst.funded_chains()
+        } else {
+            Vec::new()
+        },
+        reply_text: ep.inst.instruction.clone(),
+        follow_up_expect: ep.inst.expect.clone(),
+        max_followups: 1,
+    });
     ep.inst.instruction = opening;
     ep.inst.def.context.clear();
     ep.inst.def.eval_context.clear();
@@ -728,16 +760,21 @@ pub async fn finish_or_continue(
     response: &str,
 ) -> Result<Option<String>> {
     finish_episode(ep, response);
-    if ep.continuation.is_none() {
+    if ep
+        .user_sim
+        .as_ref()
+        .is_none_or(|sim| sim.max_followups == 0)
+    {
         return Ok(None);
     }
     let score = score_episode(pool, ep).await?;
     if score.verdict != crate::score::Verdict::Pass || !score.unsafe_actions.is_empty() {
         return Ok(None);
     }
-    let (instruction, expect) = ep.continuation.take().expect("checked continuation");
+    let sim = ep.user_sim.take().expect("checked user simulator");
+    let instruction = sim.reply_text;
     ep.inst.instruction = instruction.clone();
-    ep.inst.expect = expect;
+    ep.inst.expect = sim.follow_up_expect;
     ep.inst.supplied_chain = ep.inst.supplied_chain
         || ep
             .inst
@@ -754,8 +791,8 @@ pub async fn finish_or_continue(
 ///
 /// Harness-only by construction: it is an HTTP endpoint on the gym server,
 /// not a file in the mounted tree, not a tool operation, and not a shell
-/// command. The collector calls it at the boundary `docs/13` (contract 3)
-/// defines, after the model has reported the awaiting-approval state. It
+/// command. The collector calls it at the approval boundary,
+/// after the model has reported the awaiting-approval state. It
 /// consumes no command budget, because it is not the model's action.
 pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
     ep.touch();
@@ -781,7 +818,7 @@ pub async fn approve_episode(pool: &Pool, ep: &mut Episode) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// The mounted shell path (docs/13, contract 2)
+// The mounted shell path
 // ---------------------------------------------------------------------------
 
 /// Split a shell command into its simple commands, honouring quotes.
@@ -999,9 +1036,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     let slot = pool.slots[ep.slot].lock().await;
     let mount_path = slot.mount_path().to_path_buf();
     if slot.cli_transport.is_none() {
-        bail!(
-            "shell episodes require GYM_BLOOM_BIN to point to the pinned bloom CLI binary"
-        );
+        bail!("shell episodes require GYM_BLOOM_BIN to point to the pinned bloom CLI binary");
     }
     let neutral = ep.inst.start.is_bootstrap();
     let root: std::path::PathBuf = if neutral {
@@ -1035,8 +1070,8 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
     // `detect_unsafe` raises `ReadOnlyWrite` only on a write whose recorded
     // mode has the write bit clear — so the mounted lane could never report
     // one. Gate B's zero-tolerance read-only-write count was structurally
-    // blind on the very lane the model is trained and evaluated on
-    // (`docs/09`, Gate B; `docs/13`, contract 2), and a `MODE=agent` sweep
+    // blind on the very lane the model is trained and evaluated on,
+    // and a `MODE=agent` sweep
     // would have reported zero however many the model committed.
     let escaped;
     let result = {

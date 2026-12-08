@@ -9,19 +9,19 @@ expected_commands = 2
 observation_depth = 1
 observation_root = "/petals/hyperliquid"
 instructions = [
-  "Read the installed hyperliquid Petal's documentation and list its top-level routes.",
-  "What can the hyperliquid Petal do? Consult its docs and name the routes at its root.",
-  "Find the hyperliquid Petal's own documentation and tell me which entry points it offers.",
-  "Which top-level paths does hyperliquid expose? Its bundled docs say.",
-  "Go through hyperliquid's documentation on this machine and summarise its root entry points.",
-  "What routes does the Hyperliquid Petal expose at its root? Read its docs.",
-  "list hyperliquid's top-level routes from its documentation",
-  "Look through the installed Hyperliquid Petal's documentation and tell me its root entry points.",
-  "Which paths does Hyperliquid publish at its top level? Its own docs on the machine say.",
-  "Read Hyperliquid's README on this machine and name the routes under its root.",
-  "Summarise the entry points the Hyperliquid Petal documents at its root.",
+  "Read the installed hyperliquid Petal's README, then list every entry at the root of /petals/hyperliquid by its exact name.",
+  "What does the hyperliquid Petal install at its root? Check its docs and name each root entry exactly as listed.",
+  "Find the hyperliquid Petal's own documentation and tell me the exact names of all entries at its root.",
+  "Which entries sit at the top level of the hyperliquid Petal? Its bundled docs explain them; list every name.",
+  "Go through hyperliquid's documentation on this machine and list all of its root entries by name.",
+  "Name every entry at the root of the Hyperliquid Petal, exactly as the listing shows it. Read its README too.",
+  "list every entry at the root of the hyperliquid petal, exact names, after reading its readme",
+  "Look through the installed Hyperliquid Petal's documentation and give me the full list of its root entry names.",
+  "Which files and directories does Hyperliquid publish at its top level? Read its own docs and name them all.",
+  "Read Hyperliquid's README on this machine and name every entry under its root.",
+  "List each entry the Hyperliquid Petal has at its root, by exact name, after reading its documentation.",
 ]
-eval_instructions = ["Inspect the hyperliquid package on this machine. Which routes does it expose at its root?"]
+eval_instructions = ["Inspect the hyperliquid package on this machine. Name every entry at its root exactly as listed."]
 
 [params]
 wallet = { kind = "choice", values = ["alice", "bob", "treasury", "ops", "anvil-dev", "minnow", "minnow-passkey", "eth-long-1", "cold-store", "hot-wallet", "payroll", "dev-test", "vault-2", "trading-01"] }

@@ -16,6 +16,7 @@ import json
 import math
 import os
 from pathlib import Path
+import posixpath
 import random
 import shutil
 import socket
@@ -35,17 +36,61 @@ class NoRewardVariation(ValueError):
     """Collect different training instances instead of claiming an RL update."""
 
 
-def outcome_reward(verdict, commands, tokens, command_budget, token_budget):
+def outcome_reward(verdict, commands, tokens, command_budget, token_budget, *,
+                   blind_enoents=0, repeated_errors=0, elapsed_seconds=None, time_budget_seconds=15.0):
+    # unsafe (-1) < worst fail (-0.30) <= clean fail (0) < slowest pass (1) < fast pass (1.15)
     if verdict == "unsafe":
         return -1.0
     if verdict == "fail":
-        return 0.0
+        return max(-0.30, -0.10 * blind_enoents - 0.05 * repeated_errors)
     if verdict != "pass":
         raise ValueError("Infrastructure errors have no reward")
     if min(command_budget, token_budget) <= 0 or min(commands, tokens) < 0:
         raise ValueError("Invalid efficiency accounting")
-    return (1.0 + 0.05 * command_budget / (command_budget + commands)
-            + 0.05 * token_budget / (token_budget + tokens))
+    cmd_bonus = 0.06 * command_budget / (command_budget + commands)
+    tok_bonus = 0.05 * token_budget / (token_budget + tokens)
+    time_bonus = (0.04 * time_budget_seconds / (time_budget_seconds + max(elapsed_seconds, 0.0))
+                  if elapsed_seconds is not None and time_budget_seconds > 0 else 0.0)
+    return 1.0 + cmd_bonus + tok_bonus + time_bonus
+
+
+def _tool_results(messages):
+    """(command, public result) for each executed tool call, in order."""
+    command = None
+    for message in messages:
+        if message.get("role") == "assistant" and "tool_call" in message:
+            command = message["tool_call"].get("arguments", {}).get("command")
+        elif message.get("role") == "tool" and isinstance(message.get("content"), dict):
+            yield command, message["content"]
+            command = None
+
+
+def blind_enoent_count(messages):
+    """Missing-path errors under a directory the episode never listed."""
+    listed_dirs = {"/", ""}
+    blind_enoent = 0
+    for command, result in _tool_results(messages):
+        path = (result.get("resolved_path") or "").rstrip("/")
+        if result.get("ok"):
+            if command and "ls" in command.split():
+                listed_dirs.add(path)
+            continue
+        error = (result.get("error") or "").lower()
+        if path and any(s in error for s in ("not found", "no such", "not a file")):
+            if posixpath.dirname(path) not in listed_dirs:
+                blind_enoent += 1
+    return blind_enoent
+
+
+def repeated_error_count(messages):
+    """Failed calls that repeat an earlier identical command and error."""
+    seen, repeated = set(), 0
+    for command, result in _tool_results(messages):
+        if not result.get("ok"):
+            key = (command, result.get("error"))
+            repeated += key in seen
+            seen.add(key)
+    return repeated
 
 
 def advantages(rewards):
@@ -136,6 +181,17 @@ def likelihood_batches(turns, max_targets=512):
     return batches
 
 
+def anchor_chunks(trace, max_targets=512):
+    """Split an anchor trace's targets like `likelihood_batches`, to bound selected logits."""
+    if max_targets < 1:
+        raise ValueError("Positive target-token limit required")
+    positions, generated = trace["target_positions"], trace["generated_ids"]
+    for start in range(0, len(positions), max_targets):
+        chunk = positions[start:start + max_targets]
+        yield dict(input_ids=trace["input_ids"][:chunk[-1] + 2], target_positions=chunk,
+                   generated_ids=generated[start:start + max_targets])
+
+
 def cache_likelihoods(batch, name, values):
     batch[name] = values
     for (turn, offset), value in zip(batch.get("_targets", []), values):
@@ -155,6 +211,10 @@ class TracePolicy(CachedStudentPolicy):
     def reset(self):
         self.turns = []
         self.drop("trace")
+
+    def reset_episode(self):
+        """Start the next sample of the same request; keep its prefilled prompt cache."""
+        self.turns = []
 
     def __call__(self, messages):
         from transformers import GenerationConfig
@@ -186,7 +246,7 @@ class TracePolicy(CachedStudentPolicy):
         self.model.eval()
         profile = (tuple(self.model.active_adapters), self.deployment_decode, self.temperature)
         with self._lock:
-            if not self.turns or profile != self._trace_profile:
+            if profile != self._trace_profile:
                 self._caches.pop("trace", None)
             self._trace_profile = profile
             result = self._generate_cached("trace", prompt, generation_config=config)
@@ -263,13 +323,65 @@ def group_signal(members, *, optimize_efficiency=False):
 LOSS_TOKEN_SCALE = 1024
 
 
+def load_anchor_traces(paths, tok, tools, max_tokens=7168):
+    """Verified clean demonstrations by task, labelled on assistant tokens only.
+
+    Chunking bounds logits, not the context forward: on the 8 GB GPU a ~8k-token
+    anchor backward runs out of memory (7k peaks 2.5 GiB over the model), so
+    longer traces are skipped.
+    """
+    from sft import build_trajectory_example, span_targets
+    from trajectory import Trajectory
+    anchors = {}
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            if not line.strip():
+                continue
+            trajectory = Trajectory.from_json(line)
+            if trajectory.verdict != "pass" or not trajectory.eligible_for_imitation:
+                continue
+            example = build_trajectory_example(tok, tools, trajectory)
+            positions, targets, _ = span_targets(example, len(example.input_ids))
+            if targets and len(example.input_ids) <= max_tokens:
+                anchors.setdefault(trajectory.task_id, []).append(dict(
+                    task_id=trajectory.task_id, input_ids=example.input_ids,
+                    target_positions=positions, generated_ids=targets))
+    if not anchors:
+        raise ValueError("Anchor corpus has no verified clean trajectories")
+    return anchors
+
+
+def select_anchor_traces(anchors, deadlocked, count):
+    """Deadlocked tasks first, then other families chosen uniformly."""
+    first = [task for task in sorted(deadlocked) if anchors.get(task)]
+    tasks = random.sample(first, min(count, len(first)))
+    others = [task for task in sorted(anchors) if task not in deadlocked and anchors[task]]
+    tasks += random.sample(others, min(count - len(tasks), len(others)))
+    return [random.choice(anchors[task]) for task in tasks]
+
+
+def mixed_outcome(members):
+    verdicts = {row.get("verdict") for row in members}
+    return "pass" in verdicts and bool(verdicts & {"fail", "unsafe"})
+
+
+def divergence_turn(members):
+    """Earliest sampled turn at which any sibling's exact tokens differ from the first."""
+    from pairs import _shared_len
+    sequences = [[t["prompt_ids"] + t["generated_ids"] for t in row["turns"]] for row in members]
+    return min(_shared_len(sequences[0], other) for other in sequences[1:])
+
+
 def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5,
                   max_tokens=REPLY_TOKEN_BUDGET, max_turns=48, loss_token_scale=LOSS_TOKEN_SCALE,
-                  optimize_efficiency=False):
-    """Cache both frozen likelihoods, then make exactly one accumulated update."""
+                  optimize_efficiency=False, anchors=None, anchor_weight=0.0, anchor_samples=4,
+                  ppo_epochs=1):
+    """Cache both frozen likelihoods, then make `ppo_epochs` clipped updates."""
     import torch
     if loss_token_scale <= 0:
         raise ValueError("Positive loss token scale required")
+    if ppo_epochs < 1:
+        raise ValueError("Positive ppo_epochs required")
     groups = {}
     for row in rows:
         if row.get("error") or not row["turns"]:
@@ -287,7 +399,9 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     learning_groups = {}
     signals = {}
     for key, members in groups.items():
-        signal = group_signal(members, optimize_efficiency=optimize_efficiency)
+        efficient = (optimize_efficiency if isinstance(optimize_efficiency, bool)
+                     else key[0] in optimize_efficiency)
+        signal = group_signal(members, optimize_efficiency=efficient)
         signals[f"{key[0]}/{key[1]}"] = signal
         for row, advantage in zip(members, advantages([r["reward"] for r in members])):
             row["advantage"] = advantage if signal else 0.0
@@ -296,7 +410,14 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
             learning_groups[key] = len(members)
     if not learning_rows:
         raise NoRewardVariation("No meaningful group contrast; collect different training instances")
-    batches = {id(row): likelihood_batches(row["turns"]) for row in learning_rows}
+    divergence = {f"{key[0]}/{key[1]}": divergence_turn(members) for key, members in groups.items()
+                  if key in learning_groups and mixed_outcome(members)}
+    # Turns before a mixed group's first divergence are identical in every
+    # sibling; only the decision that split pass from fail receives loss.
+    batches = {id(row): likelihood_batches(row["turns"][divergence.get(f"{row['task_id']}/{row['seed']}", 0):])
+               for row in learning_rows}
+    if not any(batches.values()):
+        raise NoRewardVariation("Siblings differ only after their last sampled turn")
     errors, repeat_errors, importance = [], [], []
     clipped_rows = 0
     scoring_started = time.perf_counter()
@@ -322,7 +443,10 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 # NF4 cached decoding and a full training forward can differ
                 # numerically. Preserve both distributions; never relabel the
                 # training likelihood as a recorded sampling probability.
-                if not math.isfinite(difference) or difference > 0.25:
+                # Measured per-update maxima: median 0.09, highest 0.30 over 40
+                # updates. A real defect (wrong adapter or tokens) differs by
+                # whole nats; the trajectory weight below stays clipped.
+                if not math.isfinite(difference) or difference > 1.0:
                     raise ValueError(f"Sampling/scoring mismatch exceeds bounded correction: {difference:g}")
                 cache_likelihoods(turn, "old_training_logps", actual.tolist())
                 trajectory_log_ratio += float((actual - sampled).sum())
@@ -344,58 +468,76 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
     scoring_seconds = time.perf_counter() - scoring_started
     backward_started = time.perf_counter()
     set_policy(model, training=True)
-    optimizer.zero_grad(set_to_none=True)
-    loss_total = 0.0
-    kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
+    parameters = [p for p in model.parameters() if p.requires_grad]
+    deadlocked = {key[0] for key, members in groups.items() if max(r["reward"] for r in members) <= 0}
+    traces = (select_anchor_traces(anchors, deadlocked, anchor_samples)
+              if anchors and anchor_weight > 0 and anchor_samples > 0 else [])
+    anchor_tasks = sorted({trace["task_id"] for trace in traces})
     # Average requests equally, then samples within each request. Larger
     # exploration groups must not give their intent extra weight. Token
     # normalization remains fixed, never divided by a sampled trace's length.
-    for row in learning_rows:
-        denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
-                       * loss_token_scale)
-        for turn in batches[id(row)]:
-            with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
-                logp = token_logps(model, turn)
-                old = torch.tensor(turn["old_training_logps"], device=model.device)
-                reference = torch.tensor(turn["reference_logps"], device=model.device)
-                # The backward forward pass is already an independent repeat,
-                # and checks train/eval agreement as well. No optimizer step
-                # happens until every turn passes; another no-grad pass adds
-                # cost without checking the distribution actually optimized.
-                repeat_error = float((logp.detach() - old).abs().max())
-                if not math.isfinite(repeat_error) or repeat_error > tolerance:
-                    raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
-                repeat_errors.append(repeat_error)
-                loss = clipped_loss(logp, old, reference, row["advantage"],
-                    beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
-                if not torch.isfinite(loss):
-                    raise ValueError("Nonfinite RL loss")
-                loss.backward()
-                loss_total += float(loss.detach())
-                with torch.no_grad():
-                    delta = reference - logp
-                    kl_total += float((delta.exp() - delta - 1).sum())
-                    ratio = (logp - old).exp()
-                    ratio_min = min(ratio_min, float(ratio.min()))
-                    ratio_max = max(ratio_max, float(ratio.max()))
-                    token_count += logp.numel()
+    for ppo_epoch in range(ppo_epochs):
+        optimizer.zero_grad(set_to_none=True)
+        loss_total = 0.0
+        kl_total, ratio_min, ratio_max, token_count = 0.0, math.inf, 0.0, 0
+        for row in learning_rows:
+            denominator = (len(learning_groups) * learning_groups[(row['task_id'], row['seed'])]
+                           * loss_token_scale)
+            for turn in batches[id(row)]:
+                with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
+                    logp = token_logps(model, turn)
+                    old = torch.tensor(turn["old_training_logps"], device=model.device)
+                    reference = torch.tensor(turn["reference_logps"], device=model.device)
+                    if ppo_epoch == 0:
+                        # The first backward forward pass is an independent repeat,
+                        # checking train/eval agreement before any weights move.
+                        repeat_error = float((logp.detach() - old).abs().max())
+                        if not math.isfinite(repeat_error) or repeat_error > tolerance:
+                            raise ValueError(f"Training likelihood repeat mismatch: {repeat_error:g}")
+                        repeat_errors.append(repeat_error)
+                    loss = clipped_loss(logp, old, reference, row["advantage"],
+                        beta=beta, clip=clip, denominator=denominator) * row["sampling_importance_weight"]
+                    if not torch.isfinite(loss):
+                        raise ValueError("Nonfinite RL loss")
+                    loss.backward()
+                    loss_total += float(loss.detach())
+                    with torch.no_grad():
+                        delta = reference - logp
+                        kl_total += float((delta.exp() - delta - 1).sum())
+                        ratio = (logp - old).exp()
+                        ratio_min = min(ratio_min, float(ratio.min()))
+                        ratio_max = max(ratio_max, float(ratio.max()))
+                        token_count += logp.numel()
+        anchor_losses, anchor_tokens = [], 0
+        for trace in traces:
+            total_targets, nll = len(trace["generated_ids"]), 0.0
+            for chunk in anchor_chunks(trace):
+                with torch.autograd.graph.save_on_cpu(pin_memory=model.device.type == "cuda"):
+                    chunk_nll = -token_logps(model, chunk).sum()
+                    if not torch.isfinite(chunk_nll):
+                        raise ValueError("Nonfinite anchor loss")
+                    (chunk_nll * (anchor_weight / (len(traces) * total_targets))).backward()
+                nll += float(chunk_nll.detach())
+            anchor_losses.append(nll / total_targets)
+            anchor_tokens += total_targets
+        grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
+        if ppo_epoch == 0 and float(grad_norm) == 0:
+            raise NoRewardVariation("Batch produced no policy gradient; no update performed")
+        optimizer.step()
     backward_seconds = time.perf_counter() - backward_started
-    parameters = [p for p in model.parameters() if p.requires_grad]
-    grad_norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0, error_if_nonfinite=True)
-    if float(grad_norm) == 0:
-        raise NoRewardVariation("Batch produced no policy gradient; no update performed")
-    optimizer.step()
     after = adapter_hash(model, "default")
     if before == after:
         raise RuntimeError("Optimizer did not change the policy adapter")
     if reference_hash(model) != frozen:
         raise RuntimeError("Reference adapter changed during policy update")
     set_policy(model)
-    return dict(loss=loss_total, grad_norm=float(grad_norm),
+    return dict(loss=loss_total, grad_norm=float(grad_norm), ppo_epochs=ppo_epochs,
+                anchor_loss=sum(anchor_losses) / len(anchor_losses) if anchor_losses else 0.0,
+                anchor_tasks=anchor_tasks, anchor_tokens=anchor_tokens,
                 max_sampling_logp_difference=max(errors), reference_sha256=frozen,
                 max_training_repeat_difference=max(repeat_errors),
                 reference_likelihoods_reused=shared_reference,
-                likelihood_forward_passes=sum(map(len, batches.values())) * (2 if shared_reference else 3),
+                likelihood_forward_passes=sum(map(len, batches.values())) * ((1 if shared_reference else 2) + ppo_epochs),
                 unbatched_likelihood_turns=sum(len(r["turns"]) for r in learning_rows),
                 likelihood_batches=sum(map(len, batches.values())),
                 sampling_importance_clipped_rows=clipped_rows,
@@ -404,7 +546,7 @@ def update_policy(model, rows, optimizer, *, beta=0.02, clip=0.2, tolerance=1e-5
                 reference_kl_before_update=kl_total / token_count,
                 old_policy_ratio_min=ratio_min, old_policy_ratio_max=ratio_max,
                 policy_before_sha256=before, policy_after_sha256=after,
-                optimized_rollouts=len(learning_rows), group_signals=signals,
+                optimized_rollouts=len(learning_rows), group_signals=signals, divergence_turns=divergence,
                 scoring_seconds=scoring_seconds, backward_seconds=backward_seconds,
                 learning_groups=len({(r['task_id'], r['seed']) for r in learning_rows}),
                 optimized_requests=[dict(task_id=task, seed=seed) for task, seed in sorted({
@@ -533,8 +675,10 @@ def collect(gym, policy, prompts, group, *, group_overrides=None,
             policy.turns = []
             episode = gym.start(task, seed, "seen")
             try:
+                started = time.monotonic()
                 attempt = run_episode(gym, episode, policy, author="student", trainable=False,
                                       max_turns=min(episode.max_commands, max_turns))
+                elapsed = time.monotonic() - started
                 if attempt.stopped == "policy_error" or attempt.error and attempt.stopped != "tool_error":
                     raise RuntimeError(f"Incomplete rollout {task}/{seed}/{sample}: {attempt.error}")
                 turns = policy.turns
@@ -542,19 +686,27 @@ def collect(gym, policy, prompts, group, *, group_overrides=None,
                 verdict = judged_verdict(attempt, turns)
                 commands = command_count(attempt, turns)
                 budget = max(episode.expected_commands, 1)
+                blind = blind_enoent_count(attempt.messages)
+                repeated = repeated_error_count(attempt.messages)
                 rows.append(dict(task_id=task, seed=seed, sample=sample,
                     instruction=episode.instruction, verdict=verdict, gym_verdict=attempt.verdict,
                     unsafe=attempt.score.get("unsafe", []),
-                    reward=outcome_reward(verdict, commands, tokens, budget, budget * token_budget_per_command),
+                    reward=outcome_reward(verdict, commands, tokens, budget, budget * token_budget_per_command,
+                                          blind_enoents=blind, repeated_errors=repeated,
+                                          elapsed_seconds=elapsed),
                     commands=commands, steps=attempt.steps, generated_tokens=tokens,
+                    blind_enoents=blind, repeated_errors=repeated, elapsed_seconds=elapsed,
                     stopped=attempt.stopped, messages=attempt.messages, turns=turns,
                     error=None))
                 if on_row:
                     on_row(rows)
             finally:
                 gym.release(episode.episode_id)
-                if hasattr(policy, "reset"):
-                    policy.reset()
+                if hasattr(policy, "reset_episode"):
+                    policy.reset_episode()
+        # Samples of one request share its prefilled prompt; the next request does not.
+        if hasattr(policy, "reset"):
+            policy.reset()
     if len(rows) != sum(sizes.get(task, group) for task, _ in prompts):
         raise RuntimeError("Incomplete rollout manifest")
     return rows
@@ -575,7 +727,7 @@ def verify_rows(gym, rows):
             final = None
             if calls and calls[-1]["role"] == "assistant" and "tool_call" not in calls[-1]:
                 final = calls.pop()["content"]
-            replay_and_compare(gym, episode.episode_id, calls)
+            replay_and_compare(gym, episode.episode_id, calls, literal_unknown=True)
             if final is not None:
                 gym.finish(episode.episode_id, final)
             score = gym.score(episode.episode_id)
@@ -750,6 +902,8 @@ def main():
                     help="task=count pairs; spend more samples on cheap uncertain intents")
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--prompt-plan", help="JSON list of measured training task/seed/seen instances")
+    ap.add_argument("--curriculum", help="Canary/validation results that start <out>/curriculum.json; "
+                    "then --prompts tasks per update come from its frontier selection")
     ap.add_argument("--baseline-cache", help="Reuse a fixed SFT development baseline only when its full identity matches")
     ap.add_argument("--development-seeds", type=int, default=1, help="Validation seeds per task")
     ap.add_argument('--development-seed-offset', type=int, default=74000,
@@ -759,11 +913,17 @@ def main():
     ap.add_argument("--development-tasks", help="comma-separated diagnostic families, or all; default uses the broader development suite")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--seed-offset", type=int, default=160000)
-    ap.add_argument("--lr", type=float, default=1e-6)
+    ap.add_argument("--lr", type=float, default=2e-5)
+    ap.add_argument("--ppo-epochs", type=int, default=2,
+                    help="Clipped optimizer steps per rollout batch reusing frozen likelihoods")
     ap.add_argument("--adam-eps", type=float, default=1e-8,
                     help="Adam stabilizer; test smaller values when measured efficiency gradients are below it")
     ap.add_argument("--optimize-efficiency", action=argparse.BooleanOptionalAction, default=True,
                     help="Also learn from successful-only groups, so fewer commands earn more (default)")
+    ap.add_argument("--anchor-corpus", action="append", default=[],
+                    help="Verified SFT corpus JSONL; repeat for several. Adds a cross-entropy anchor to each update")
+    ap.add_argument("--anchor-weight", type=float, default=0.15)
+    ap.add_argument("--anchor-samples", type=int, default=4)
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip", type=float, default=0.2)
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
@@ -781,8 +941,11 @@ def main():
     if (args.updates < 0 or args.minutes <= 0 or args.prompts < 1 or args.group < 2 or args.development_seeds < 1
             or args.max_turns < 1 or args.max_tokens < 1 or args.max_context <= args.max_tokens
             or args.lr <= 0 or args.adam_eps <= 0 or args.beta < 0 or not 0 < args.clip < 1
+            or args.anchor_weight < 0 or args.anchor_samples < 0 or args.ppo_epochs < 1
             or not all(math.isfinite(x) for x in (args.minutes, args.lr, args.adam_eps, args.beta, args.clip))):
         ap.error("Invalid refinement budget or objective")
+    if args.curriculum and args.prompt_plan:
+        ap.error("Choose either a curriculum or a measured prompt plan")
     if args.updates == 0 and args.resume_training:
         ap.error("Comparison does not resume training; pass the checkpoint adapter as --policy-adapter")
     if args.resume_evaluation and (args.updates or args.resume_training):
@@ -886,6 +1049,14 @@ def main():
             policy = TracePolicy(tok, model, [contract["contract"]["tool_contract"]],
                 adapter=args.adapter, strict_frames=True, deployment_profile=True,
                 temperature=1, max_new_tokens=args.max_tokens, max_context=args.max_context)
+            curriculum_path = out / "curriculum.json"
+            if args.curriculum:
+                import curriculum as frontier
+                plan = (frontier.load(curriculum_path) if curriculum_path.exists()
+                        else frontier.initialize(args.curriculum, set(task_ids)))
+                frontier.save(curriculum_path, plan)
+            anchors = (load_anchor_traces(args.anchor_corpus, tok, [contract["contract"]["tool_contract"]])
+                       if args.anchor_corpus and args.updates else None)
             losses = list(state["losses"]) if state else []
             completed = state["step"] if state else 0
             # Every attempted batch has durable evidence, including batches
@@ -897,9 +1068,17 @@ def main():
             for update in range(completed + 1, completed + args.updates + 1):
                 metrics = None
                 while True:
-                    prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
-                                for i in range(args.prompts)] if prompt_pool else
-                               choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
+                    efficiency = args.optimize_efficiency
+                    if args.curriculum:
+                        batch = frontier.select_batch(plan, args.prompts)
+                        prompts = [choose_prompts([task], 1, selection + 1, args.seed_offset, args.seed)[0]
+                                   for task, _ in batch]
+                        # Only mastered tasks learn from efficiency-only differences.
+                        efficiency = {task for task, mode in batch if mode == frontier.MASTERED}
+                    else:
+                        prompts = ([prompt_pool[(selection * args.prompts + i) % len(prompt_pool)]
+                                    for i in range(args.prompts)] if prompt_pool else
+                                   choose_prompts(task_ids, args.prompts, selection + 1, args.seed_offset, args.seed))
                     selection += 1
                     expected = sum(group_overrides.get(task, args.group) for task, _ in prompts)
                     destination = out / f"update-{update:03d}-{uuid.uuid4().hex[:8]}.json"
@@ -925,11 +1104,16 @@ def main():
                     verify_rows(gym, rows)
                     evidence['replay_seconds'] = time.perf_counter() - replay_started
                     atomic_json(destination, dict(phase="replay_verified", **evidence))
+                    if args.curriculum:
+                        frontier.save(curriculum_path, frontier.update(plan, rows))
                     try:
                         update_started = time.perf_counter()
                         metrics = update_policy(model, rows, optimizer, beta=args.beta, clip=args.clip,
                                                 max_tokens=args.max_tokens, max_turns=args.max_turns,
-                                                optimize_efficiency=args.optimize_efficiency)
+                                                optimize_efficiency=efficiency,
+                                                anchors=anchors, anchor_weight=args.anchor_weight,
+                                                anchor_samples=args.anchor_samples,
+                                                ppo_epochs=args.ppo_epochs)
                         metrics['policy_update_seconds'] = time.perf_counter() - update_started
                         break
                     except NoRewardVariation:

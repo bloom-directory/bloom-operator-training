@@ -7,6 +7,7 @@ pub mod episode;
 pub mod exec;
 pub mod fixtures;
 pub mod obs;
+pub mod procedural;
 pub mod score;
 pub mod server;
 pub mod shell;

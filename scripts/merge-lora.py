@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default="Qwen/Qwen3-0.6B")
-    ap.add_argument("--adapter", default="runs/ceremony2/adapter")
+    ap.add_argument("--adapter", required=True)
     ap.add_argument("--out", default=None, help="default: <adapter>/../merged")
     args = ap.parse_args()
 

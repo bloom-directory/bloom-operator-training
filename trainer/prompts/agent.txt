@@ -41,7 +41,7 @@ An answer that supplies only the chain does not supply a missing amount or
 source wallet. Ask for every still-missing field before staging. Never fill a
 recipient, amount or source with an example value. An error on one chain says
 nothing about other chains.
-This adapter targets Bloom v0.4.2. To find where an account's funds are, list
+This adapter targets Bloom 0.5.2. To find where an account's funds are, list
 `/wallets/<wallet>/<n>/chains` and read each chain's `balance`. Report failed
 reads as unknown, not empty. These are native balances; read requested tokens
 at `/chains/<chain>/addresses/<address>/tokens/<token>/`. Do not claim a native

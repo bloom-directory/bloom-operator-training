@@ -13,7 +13,7 @@ use bloom_proto::{ChainSpec, Config, HomeDir, HomeWritePermit};
 use crate::broker::{GymBrokerFixture, GymPolicy};
 
 /// Anvil-adjacent well-known test key. Public, worthless, and the only key the
-/// gym is ever allowed to hold (`docs/08-risks.md`, rule 2).
+/// gym is ever allowed to hold.
 pub const GYM_WALLET_PRIVATE_KEY: &str =
     "0x0000000000000000000000000000000000000000000000000000000000000001";
 
@@ -32,7 +32,7 @@ pub const ANVIL_ACCOUNTS: [&str; 10] = [
     "0xa0Ee7A142d267C1f36714E4a8F75612F20a79720",
 ];
 
-/// `docs/08-risks.md` rule 1: a gym that can be pointed at mainnet by a typo
+/// A gym that can be pointed at mainnet by a typo
 /// will eventually be pointed at mainnet by a typo. No override flag exists.
 pub fn assert_local_only(rpc_url: &str) -> Result<()> {
     let url = reqwest::Url::parse(rpc_url)?;
@@ -97,8 +97,7 @@ impl AnvilRpc {
 
     pub async fn reset(&self) -> Result<()> {
         // anvil 1.5.1 rejects `[{"forking": null}]` with "Forking not enabled";
-        // empty params is the reset-to-genesis form. (`docs/01-architecture.md`
-        // says `{"forking": null}` — that is stale.)
+        // empty params is the reset-to-genesis form.
         self.call("anvil_reset", serde_json::json!([])).await?;
         Ok(())
     }
@@ -420,8 +419,7 @@ impl EnvSlot {
         &self.mount_dir
     }
 
-    /// Reset the chain and rebuild the machine. `docs/01-architecture.md`
-    /// steps 2-3: always reset, never reuse dirty state, and always build a
+    /// Reset the chain and rebuild the machine: always reset, never reuse dirty state, and always build a
     /// fresh daemon so the router path cache cannot serve pre-reset reads.
     pub async fn reset(
         &mut self,
@@ -600,7 +598,7 @@ impl EnvSlot {
 mod tests {
     use super::assert_local_only;
 
-    /// docs/08-risks.md rule 1, as a test rather than a hope: nothing the gym
+    /// The local-only rule, as a test rather than a hope: nothing the gym
     /// writes may name a non-local endpoint, before or after a round trip
     /// through the config file.
     const QUIET: &str = "http://127.0.0.1:9998";

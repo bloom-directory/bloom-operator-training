@@ -1,0 +1,12 @@
+# Versions tested on Python 3.12 with CUDA 12.1.
+torch==2.4.1
+transformers==4.56.1
+peft==0.20.0
+bitsandbytes==0.45.5
+accelerate==1.14.0
+safetensors==0.8.0
+tokenizers==0.22.2
+fastapi==0.162.2
+uvicorn==0.54.0
+pydantic==2.14.3
+requests==2.34.2

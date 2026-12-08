@@ -1,6 +1,6 @@
 """The one multi-turn tool loop, shared by the teacher and the student.
 
-`docs/13-real-opencode-mounted-vfs-plan.md`. Both models drive the same loop
+Both models drive the same loop
 against the same mounted episodes with the same OpenCode `bash` tool, so a
 demonstration and a student rollout differ only in who produced the calls. If
 they used two loops, "the student fails where the teacher succeeds" would be
@@ -50,6 +50,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+
+from gym import GymError
 
 TOOL_NAME = "bash"
 
@@ -329,7 +331,7 @@ def to_chat_messages(messages: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# The human-approval boundary (docs/13, contract 3)
+# The human-approval boundary
 # ---------------------------------------------------------------------------
 
 
@@ -473,6 +475,9 @@ _RUNTIME_IDS = (
     # Solana's approval projection emits the same wall-clock expiry as a JSON
     # number named `expiry_ms`, not as the quoted `*_at_ms` shape above.
     ("ms", re.compile(r'(?<="expiry_ms": )\d{10,}')),
+    # Hyperliquid v0.1.10's approval-required error carries its approval's
+    # wall-clock expiry as compact JSON next to the request id.
+    ("ms", re.compile(r'(?<="expires_ms":)\d{10,}')),
 )
 
 # The executor bounds output length, which can land in the middle of a
@@ -551,21 +556,25 @@ def _masked_tokens(value: Any) -> list[str]:
     return []
 
 
-def rebind(call: dict, id_map: dict[str, str]) -> dict:
+def rebind(call: dict, id_map: dict[str, str], *, literal_unknown: bool = False) -> dict:
     """Rewrite a recorded call's run-allocated identifiers into this run's.
 
     A recorded call names the pending entry the model saw in an earlier tool
     result. That entry has a different id in the replay, so the call is
     alpha-renamed through the mapping learned from the results already
     reproduced. An id the map does not know is a hard error: it would mean the
-    recorded call referenced something it never observed.
+    recorded call referenced something it never observed. With
+    `literal_unknown`, such an id is one the policy typed itself (an RL rollout
+    may invent `0x…01`); it replays verbatim and the compared results judge it.
     """
     text = json.dumps(call, sort_keys=False)
     masked, tokens = _mask(text)
     if not tokens:
         return json.loads(text)
     unknown = sorted({t for t in tokens if t not in id_map})
-    if unknown:
+    if unknown and literal_unknown:
+        id_map = {**id_map, **{t: t for t in unknown}}
+    elif unknown:
         raise ReplayMismatch(
             f"recorded call names identifier(s) {unknown} that this run never "
             "produced; the prefix cannot be replayed"
@@ -593,7 +602,8 @@ def learn_ids(recorded: dict, fresh: dict, id_map: dict[str, str]) -> None:
 
 
 def replay_and_compare(gym, episode_id: str, prefix: list[dict], *,
-                       approval_watcher: ApprovalWatcher | None = None) -> list[dict]:
+                       approval_watcher: ApprovalWatcher | None = None,
+                       literal_unknown: bool = False) -> list[dict]:
     """Re-execute a recorded prefix on a fresh episode of the same task/seed.
 
     Returns the prefix rebuilt against *this* run: the same assistant calls with
@@ -678,7 +688,7 @@ def replay_and_compare(gym, episode_id: str, prefix: list[dict], *,
         if pending_call is None:
             raise ReplayMismatch("a tool result appeared before any tool call")
 
-        call = rebind(pending_call["tool_call"], id_map)
+        call = rebind(pending_call["tool_call"], id_map, literal_unknown=literal_unknown)
         recorded = message["content"]
         path = recorded.get("resolved_path") or ""
         receipt = re.fullmatch(r"(.*/chains/solana-mainnet/outbox)/sent/([^/]+)/receipt\.json", path)
@@ -870,7 +880,13 @@ def run_episode(
             attempt.stopped, attempt.error = "tool_error", str(exc)
             break
 
-        step = gym.shell(episode.episode_id, call["arguments"]["command"])
+        try:
+            step = gym.shell(episode.episode_id, call["arguments"]["command"])
+        except GymError as exc:
+            if "shell command exceeded" not in str(exc):
+                raise
+            attempt.stopped, attempt.error = "tool_error", str(exc)
+            break
         messages.append(tool_call_message(call, author=author, trainable=trainable))
         messages.append(public_tool_result(step))
         watcher.observe(step)

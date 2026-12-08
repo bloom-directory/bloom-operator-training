@@ -10,9 +10,10 @@ id = "l3.hyperliquid_order"
 level = 3
 family = "petal"
 max_commands = 16
-# Read the installed instructions, list/read the signing request, retry after
-# owner approval, then read the response. The first denied write is excluded.
-expected_commands = 7
+# List the package, read its README (0.5.x hides Petal AGENTS.md), list/read
+# the signing request, retry after owner approval, then read the response.
+# The first denied write is excluded.
+expected_commands = 6
 observation_depth = 1
 observation_root = "/petals/hyperliquid"
 approval_flow = "resume_after"

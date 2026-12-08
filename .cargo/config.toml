@@ -1,7 +1,6 @@
 # Cap build parallelism. Each integration-test binary statically links the
 # full bloom daemon, so an unbounded `cargo test` runs one multi-GB rust-lld
-# per test target at once — 15 concurrent linkers took this machine to load 35
-# and 8 GB of swap on 2026-08-31. Six jobs keeps the build brisk without
-# starving the desktop.
+# per test target at once — 15 concurrent linkers can exhaust memory and swap.
+# Six jobs keeps the build brisk without starving the machine.
 [build]
 jobs = 6

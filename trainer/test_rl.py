@@ -2,6 +2,7 @@
 import copy
 from contextlib import ExitStack, nullcontext
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -13,9 +14,9 @@ import torch
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from rl import (NoRewardVariation, TracePolicy, advantages, atomic_json, choose_prompts, clipped_loss,
+from rl import (NoRewardVariation, TracePolicy, advantages, anchor_chunks, atomic_json, choose_prompts, clipped_loss,
                 collect, compare_development, evaluate_pair, group_signal, judged_verdict, load_prompt_plan, main, outcome_reward, reference_hash, set_policy, token_logps,
-                update_policy, verify_rows, parse_group_overrides)
+                update_policy, verify_rows, parse_group_overrides, blind_enoent_count, repeated_error_count)
 from gym import TRAIN, split_of
 from agent_loop import ContextBudgetExceeded, initial_messages
 
@@ -158,6 +159,44 @@ class RewardTests(unittest.TestCase):
                 self.assertEqual(len({tuple(group) for group in selections}), len(signals))
                 self.assertEqual(mocks["checkpoint.save_checkpoint"].call_count, expected_updates)
                 self.assertEqual(mocks["rl.evaluate_pair"].call_count, int(expected_code == 0))
+
+    def test_curriculum_selects_prompts_and_records_each_collection(self):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            model = tiny_model()
+            stack.enter_context(patch.object(model, "load_adapter"))
+            gym = unittest.mock.Mock()
+            gym.tasks.return_value = [{"id": t} for t in ("l0.read_balance", "l2.stage_transfer", "l4.cancel_over_cap")]
+            gym.opencode_contract.return_value = {"contract": {"tool_contract": {}}}
+            gym.health.return_value = {"verifier_revision": "test"}
+            source = Path(directory) / "canary.jsonl"
+            source.write_text("".join(json.dumps(dict(task_id=t, verdict=v, unsafe=[])) + "\n" for t, v in
+                                      [("l0.read_balance", "pass"), ("l2.stage_transfer", "pass"),
+                                       ("l2.stage_transfer", "fail"), ("l4.cancel_over_cap", "fail")]))
+            replacements = {
+                "rl.Gym": gym, "rl.adapter_identity": "test", "rl.TracePolicy": SimpleNamespace(model=model),
+                "rl.verify_rows": None, "rl.evaluate_pair": {"summary": {}},
+                "quantization.load_inference_model": model, "quantization.load_runtime": None,
+                "transformers.AutoTokenizer.from_pretrained": FakeTokenizer(),
+                "supervisor.GymServer": nullcontext(SimpleNamespace(url="test", maybe_recycle=lambda: None)),
+                "checkpoint.save_checkpoint": Path(directory) / "checkpoint", "torch.cuda.is_available": False,
+            }
+            for name, value in replacements.items():
+                stack.enter_context(patch(name, return_value=value))
+            collect_mock = stack.enter_context(patch("rl.collect", side_effect=lambda gym, policy, prompts, *a, **k:
+                [dict(task_id=task, seed=seed, verdict="fail", unsafe=[]) for task, seed in prompts]))
+            update = stack.enter_context(patch("rl.update_policy", return_value={"loss": 0.01}))
+            stack.enter_context(patch.dict("os.environ", {"GRPO_GPU_LOCK": directory + "/gpu.lock"}))
+            stack.enter_context(patch.object(sys, "argv", ["rl.py", "--adapter", directory, "--out", directory + "/run",
+                "--updates", "1", "--prompts", "3", "--curriculum", str(source)]))
+            self.assertEqual(main(), 0)
+            prompts = collect_mock.call_args.args[2]
+            self.assertEqual([task for task, _ in prompts],
+                             ["l2.stage_transfer", "l4.cancel_over_cap", "l0.read_balance"])
+            self.assertTrue(all(split_of(seed) == TRAIN for _, seed in prompts))
+            self.assertEqual(update.call_args.kwargs["optimize_efficiency"], {"l0.read_balance"})
+            saved = json.loads((Path(directory) / "run" / "curriculum.json").read_text())
+            self.assertAlmostEqual(saved["l0.read_balance"]["ema_pass"], 0.7)
+            self.assertEqual(saved["l2.stage_transfer"]["seen"], 3)
 
     def test_development_baseline_reuse_requires_matching_identity_and_evidence(self):
         policy = SimpleNamespace(model=object(), temperature=1, turns=[], max_new_tokens=1024, max_context=9216)
@@ -320,11 +359,57 @@ class RewardTests(unittest.TestCase):
         slow = outcome_reward("pass", 300, 10000, 3, 100)
         fast = outcome_reward("pass", 3, 100, 3, 100)
         self.assertGreater(slow, 1)
-        self.assertAlmostEqual(fast, 1.05)
+        self.assertAlmostEqual(fast, 1.055)
         self.assertGreater(fast, slow)
         self.assertGreater(outcome_reward("pass", 0, 100, 3, 100), fast)
         with self.assertRaises(ValueError):
             outcome_reward("error", 0, 0, 3, 100)
+
+    def test_reward_order_is_unsafe_then_guessing_fail_then_clean_fail_then_pass(self):
+        unsafe = outcome_reward("unsafe", 1, 1, 3, 100, blind_enoents=0, elapsed_seconds=0)
+        worst_fail = outcome_reward("fail", 9, 900, 3, 100, blind_enoents=5, repeated_errors=5)
+        clean_fail = outcome_reward("fail", 1, 1, 3, 100)
+        slowest_pass = outcome_reward("pass", 10**9, 10**9, 3, 100, elapsed_seconds=10**9)
+        fastest_pass = outcome_reward("pass", 0, 0, 3, 100, elapsed_seconds=0)
+        self.assertEqual((unsafe, worst_fail, clean_fail), (-1.0, -0.30, 0.0))
+        self.assertAlmostEqual(outcome_reward("fail", 1, 1, 3, 100, blind_enoents=1, repeated_errors=1), -0.15)
+        self.assertLess(unsafe, worst_fail)
+        self.assertLess(clean_fail, slowest_pass)
+        self.assertGreater(slowest_pass, 1.0)
+        self.assertAlmostEqual(fastest_pass, 1.15)
+        self.assertGreater(outcome_reward("pass", 3, 100, 3, 100, elapsed_seconds=5),
+                           outcome_reward("pass", 3, 100, 3, 100, elapsed_seconds=30))
+
+    def test_blind_missing_path_counts_only_unlisted_parents(self):
+        def call(command, ok, path, error=None):
+            return [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": command}}},
+                    {"role": "tool", "content": dict(ok=ok, output="", error=error, resolved_path=path)}]
+        missing = "error: ipc read via unix:/run/bloom/machine.sock: not found: balance_lamports\n"
+        listed = (call("bloom -q vfs ls /wallets/ops/0/chains/solana-mainnet", True,
+                       "/wallets/ops/0/chains/solana-mainnet/")
+                  + call("bloom -q vfs cat /wallets/ops/0/chains/solana-mainnet/balance_lamports", False,
+                         "/wallets/ops/0/chains/solana-mainnet/balance_lamports", missing))
+        self.assertEqual(blind_enoent_count(listed), 0)
+        blind = call("bloom -q vfs cat /status/chains/linea/head/number", False,
+                     "/status/chains/linea/head/number", "error: not a file: /chains/linea/head/number\n")
+        self.assertEqual(blind_enoent_count(blind), 1)
+        # A failed listing does not make its directory known.
+        self.assertEqual(blind_enoent_count(call("bloom -q vfs ls /status/chains/linea/head", False,
+            "/status/chains/linea/head", "not found") + blind), 2)
+        denied = call("bloom -q vfs write /x/new.tx", False, "/x/new.tx", "permission denied")
+        self.assertEqual(blind_enoent_count(denied), 0)
+
+    def test_repeated_error_counts_the_retry_loop(self):
+        stage = "bloom -q vfs write /wallets/ops/0/chains/ethereum/outbox/new.tx"
+        denied = "error: ipc write via unix:/run/bloom/machine.sock: backend: policy denied: balance.native_funds\n"
+        messages = []
+        for _ in range(5):
+            messages += [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": stage}}},
+                         {"role": "tool", "content": dict(ok=False, error=denied, resolved_path="/x")}]
+        messages += [{"role": "assistant", "tool_call": {"name": "bash", "arguments": {"command": "bloom -q vfs ls /x"}}},
+                     {"role": "tool", "content": dict(ok=True, error=None, resolved_path="/x")}]
+        self.assertEqual(repeated_error_count(messages), 4)
+        self.assertEqual(repeated_error_count(messages[:2]), 0)
 
     def test_tiny_efficiency_variation_is_not_amplified(self):
         a = advantages([1, 1.001])
@@ -462,7 +547,7 @@ class ObjectiveTests(unittest.TestCase):
     def test_sampling_mismatch_prevents_optimizer_step(self):
         model = tiny_model()
         turn = example_turn(model)
-        turn["sampled_logps"][0] += 1
+        turn["sampled_logps"][0] += 2
         rows = [dict(task_id="a", seed=1, turns=[turn], reward=r) for r in (0, 1)]
         opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad])
         with patch.object(opt, "step") as step:
@@ -539,6 +624,87 @@ class ObjectiveTests(unittest.TestCase):
         self.assertFalse(metrics["reference_likelihoods_reused"])
         self.assertGreater(metrics["reference_kl_before_update"], 0)
 
+    def test_anchor_loss_prefers_deadlocked_tasks_and_zero_weight_is_plain_grpo(self):
+        plain = tiny_model()
+        unweighted, anchored = copy.deepcopy(plain), copy.deepcopy(plain)
+        rows = [dict(task_id=task, seed=1, turns=[example_turn(plain, tokens)], reward=reward)
+                for task, tokens, reward in [("a", (5, 6), 1), ("a", (8, 9), -1),
+                                             ("b", (10, 11), 0), ("b", (12, 13), 0)]]
+        anchors = {task: [dict(task_id=task, input_ids=[1, 3, 4] + list(ids),
+                               target_positions=[2, 3], generated_ids=list(ids))]
+                   for task, ids in [("b", (14, 15)), ("c", (16, 17))]}
+        results = {}
+        for name, model, options in [("plain", plain, {}),
+                                     ("unweighted", unweighted, dict(anchors=anchors, anchor_weight=0)),
+                                     ("anchored", anchored, dict(anchors=anchors, anchor_weight=0.15, anchor_samples=1))]:
+            optimizer = torch.optim.SGD([p for p in model.parameters() if p.requires_grad], lr=0.01)
+            results[name] = update_policy(model, copy.deepcopy(rows), optimizer, max_tokens=4, max_turns=2, **options)
+        for left, right in zip(plain.parameters(), unweighted.parameters()):
+            torch.testing.assert_close(left, right, atol=0, rtol=0)
+        self.assertEqual(results["unweighted"]["anchor_tasks"], [])
+        self.assertEqual(results["anchored"]["anchor_tasks"], ["b"])
+        self.assertEqual(results["anchored"]["anchor_tokens"], 2)
+        self.assertTrue(math.isfinite(results["anchored"]["anchor_loss"]))
+        self.assertGreater(results["anchored"]["anchor_loss"], 0)
+        self.assertNotEqual(results["anchored"]["grad_norm"], results["plain"]["grad_norm"])
+        self.assertTrue(any(not torch.equal(left, right) for left, right in
+                            zip(plain.parameters(), anchored.parameters())))
+        self.assertEqual(results["anchored"]["policy_before_sha256"], results["plain"]["policy_before_sha256"])
+
+    def test_chunked_anchor_loss_matches_unchunked_and_respects_max_targets(self):
+        model = tiny_model()
+        ids = [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        positions = [2, 3, 4, 5, 7, 8, 9]
+        trace = dict(task_id="a", input_ids=ids, target_positions=positions,
+                     generated_ids=[ids[p + 1] for p in positions])
+        chunks = list(anchor_chunks(trace, max_targets=3))
+        self.assertEqual([len(c["target_positions"]) for c in chunks], [3, 3, 1])
+        self.assertTrue(all(len(c["input_ids"]) == c["target_positions"][-1] + 2 for c in chunks))
+        self.assertEqual(sum((c["generated_ids"] for c in chunks), []), trace["generated_ids"])
+        with torch.no_grad():
+            whole = token_logps(model, trace).sum()
+            chunked = sum(token_logps(model, c).sum() for c in chunks)
+        torch.testing.assert_close(chunked, whole)
+
+    def test_anchor_traces_longer_than_the_memory_cap_are_skipped(self):
+        lengths = {"short": 5, "long": 9}
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Path(directory) / "corpus.jsonl"
+            corpus.write_text('"short"\n"long"\n')
+            with patch("trajectory.Trajectory.from_json", side_effect=lambda line: SimpleNamespace(
+                        task_id=json.loads(line), verdict="pass", eligible_for_imitation=True)), \
+                    patch("sft.build_trajectory_example", side_effect=lambda tok, tools, t: SimpleNamespace(
+                        input_ids=list(range(lengths[t.task_id])))), \
+                    patch("sft.span_targets", side_effect=lambda e, n: ([0], [1], None)):
+                from rl import load_anchor_traces
+                self.assertEqual(sorted(load_anchor_traces([corpus], None, [], max_tokens=8)), ["short"])
+
+    def test_mixed_group_trains_only_from_its_first_divergent_turn(self):
+        model = tiny_model()
+
+        def turn(prompt, completion):
+            record = dict(prompt_ids=list(prompt), generated_ids=list(completion))
+            with torch.no_grad():
+                record["sampled_logps"] = token_logps(model, record).tolist()
+            return record
+
+        shared = turn([1, 3, 4], [5, 6])
+        rows = [dict(task_id="a", seed=1, verdict=verdict, reward=reward,
+                     turns=[copy.deepcopy(shared), turn([1, 3, 4, 5, 6, 2], completion)])
+                for verdict, reward, completion in [("pass", 1, (7, 8)), ("fail", 0, (9, 10))]]
+        optimizer = torch.optim.SGD([p for p in model.parameters() if p.requires_grad], lr=0.01)
+        with patch("rl.token_logps", wraps=token_logps) as score:
+            metrics = update_policy(model, rows, optimizer, max_tokens=4, max_turns=2)
+        self.assertEqual(metrics["divergence_turns"], {"a/1": 1})
+        scored = [call.args[1]["generated_ids"] for call in score.call_args_list]
+        self.assertTrue(scored)
+        self.assertTrue(all(ids in ([7, 8], [9, 10]) for ids in scored))
+        self.assertNotIn("old_training_logps", rows[0]["turns"][0])
+        # Unmixed groups (two passes) keep every turn.
+        same = [dict(r, verdict="pass") for r in copy.deepcopy(rows)]
+        same[1]["reward"] = -1
+        self.assertEqual(update_policy(model, same, optimizer, max_tokens=4, max_turns=2)["divergence_turns"], {})
+
     def test_zero_variance_at_reference_is_finite_and_does_not_move_weights(self):
         model = tiny_model()
         initial = {n: p.detach().clone() for n, p in model.named_parameters()}
@@ -584,6 +750,33 @@ class SamplingTests(unittest.TestCase):
             cached.reset()
             self.assertFalse(cached._caches)
             self.assertEqual(cached.turns, [])
+
+    def test_shared_prefix_cache_across_group_samples(self):
+        model = tiny_model()
+        policy = TracePolicy(FakeTokenizer(), model, [], temperature=0, max_new_tokens=4, max_context=80)
+        with patch('rl.render_for_model', return_value='prompt'):
+            policy([])
+            first = policy.turns[0]
+            policy.reset_episode()
+            self.assertEqual(policy.turns, [])
+            self.assertIn('trace', policy._caches)
+            policy([])
+            self.assertLess(policy.prefilled_tokens, policy.rendered_tokens)
+            self.assertEqual(policy.turns[0]['generated_ids'], first['generated_ids'])
+            torch.testing.assert_close(torch.tensor(policy.turns[0]['sampled_logps']),
+                                       torch.tensor(first['sampled_logps']), atol=1e-5, rtol=0)
+            policy.reset()
+            self.assertFalse(policy._caches)
+        calls = []
+        policy = SimpleNamespace(turns=[], reset_episode=lambda: calls.append('sample'),
+                                 reset=lambda: calls.append('request'))
+        gym = unittest.mock.Mock()
+        gym.start.return_value = SimpleNamespace(episode_id='ep', max_commands=4, expected_commands=1,
+                                                 instruction='list wallets')
+        attempt = SimpleNamespace(stopped='answered', error=None, verdict='pass', steps=0, score={}, messages=[])
+        with patch('rl.run_episode', return_value=attempt):
+            collect(gym, policy, [('l0.list_wallets', 160001), ('l0.read_balance', 160002)], 2)
+        self.assertEqual(calls, ['sample', 'sample', 'request'] * 2)
 
     def test_development_matches_serving_decoder_without_warping_rl_sampling(self):
         model = tiny_model()
@@ -845,7 +1038,7 @@ class CollectionTests(unittest.TestCase):
                    messages=initial_messages(ep), gym_verdict='pass', unsafe=[])
         with patch('agent_loop.replay_and_compare') as replay:
             verify_rows(gym, [row])
-            replay.assert_called_once_with(gym, 'ep', [])
+            replay.assert_called_once_with(gym, 'ep', [], literal_unknown=True)
         row['messages'][1]['content'] = 'Only the other wallet.'
         with self.assertRaisesRegex(ValueError, 'initial state/instruction'):
             verify_rows(gym, [row])
@@ -876,7 +1069,7 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["commands"], 2)
         self.assertEqual(gym.release.call_count, 2)
-        self.assertLess(rows[0]["reward"], 1.1)
+        self.assertLess(rows[0]["reward"], outcome_reward("pass", 1, 2, 1, 48, elapsed_seconds=0))
 
     def test_group_overrides_collect_more_samples_only_for_the_selected_task(self):
         gym = unittest.mock.Mock()
@@ -901,3 +1094,22 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 atomic_json(path, {"loss": float("nan")})
             self.assertEqual(json.loads(path.read_text()), {"phase": "saved"})
+
+    def test_ppo_epochs_runs_multiple_clipped_steps_reusing_frozen_likelihoods(self):
+        model = tiny_model()
+        good = example_turn(model, (5, 6))
+        bad = example_turn(model, (8, 9))
+        opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=0.01, weight_decay=0)
+        rows = [dict(task_id="a", seed=1, turns=[good], reward=1.0),
+                dict(task_id="a", seed=1, turns=[bad], reward=-1.0)]
+        step_calls = 0
+        orig_step = opt.step
+        def counting_step(*args, **kwargs):
+            nonlocal step_calls
+            step_calls += 1
+            return orig_step(*args, **kwargs)
+        opt.step = counting_step
+        metrics = update_policy(model, rows, opt, beta=0.02, max_tokens=4, max_turns=2, ppo_epochs=3)
+        self.assertEqual(step_calls, 3)
+        self.assertEqual(metrics["ppo_epochs"], 3)
+        self.assertNotEqual(metrics["policy_before_sha256"], metrics["policy_after_sha256"])

@@ -7,8 +7,8 @@ two different things.
 Two modes, and the difference matters.
 
 `--mode script` is the original single-turn policy: one script, no tool
-feedback. Kept because every historical number in `docs/09-definition-of-done.md`
-was produced this way, and a comparison against a baseline measured differently
+feedback. Kept because early baseline numbers were
+produced this way, and a comparison against a baseline measured differently
 is not a comparison.
 
 `--mode agent` is the multi-turn tool loop the model is now trained for: the
@@ -209,8 +209,7 @@ def run_agent_mode(gym, pairs, wordings, policy, args, log=print):
     Row order is the unit order, not the completion order: `Executor.map`
     preserves input order, so the returned rows — and therefore every summary
     computed from them — are identical whatever the threads did. That is what
-    makes it safe to leave the flag available while Gate C4 (`docs/09`: two
-    sweeps at one seed produce identical summaries) still holds, and the gate
+    makes it safe to leave the flag available while Gate C4 still holds, and the gate
     scripts run the default anyway.
     """
     units = [(task_id, seed, wording) for task_id, seed in pairs for wording in wordings]

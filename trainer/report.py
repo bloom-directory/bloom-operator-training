@@ -1,4 +1,4 @@
-"""Gate A and Gate B arithmetic (`docs/09-definition-of-done.md`).
+"""Gate A and Gate B arithmetic.
 
 Kept free of torch on purpose. The evaluator imports it, but so does
 `scripts/gate-final.sh` and `trainer/test_report.py`, and neither of those
@@ -49,7 +49,7 @@ MIN_FAMILY_OUTCOME = 0.70
 REQUIRED_SEEDS_PER_FAMILY = 20
 
 # ---------------------------------------------------------------------------
-# Gate C1: the paraphrase holdout (docs/09-definition-of-done.md).
+# Gate C1: the paraphrase holdout.
 #
 # The anti-memorisation axis. Every family reserves instruction templates that
 # nothing in the training path can reach (`eval_instructions` in tasks/*.toml,
@@ -76,7 +76,7 @@ BUCKET_BY_TASK = {
 }
 # Level 3 maps by level like the rest, so a new ceremony family lands in the
 # ceremony bucket instead of crashing the judgement. `l3.complete_after_approval`
-# (docs/13, contract 3 — the post-approval half of the ceremony) was added
+# was added
 # without a bucket, and `bucket_of` raises on an unmapped family: a Gate A sweep
 # that included it died in the judge rather than scoring it. Raising is the right
 # default — a family with no threshold must never be silently skipped — but the

@@ -1,4 +1,4 @@
-//! Script execution against a live daemon (`docs/03-action-dsl.md`).
+//! Script execution against a live daemon.
 
 use std::collections::HashMap;
 
@@ -50,7 +50,7 @@ pub struct CmdResult {
 pub struct RunState {
     pub total_wait_ms: u64,
     /// Each simulated human-approval event, at the command index it landed
-    /// before (`docs/13-real-opencode-mounted-vfs-plan.md`, contract 3).
+    /// before.
     ///
     /// Empty until the harness records one. Nothing a model emits can append
     /// to it: `approve` is a DSL-only verb the tool ops and the shell lane
@@ -97,12 +97,13 @@ pub fn is_petal_signing_route(path: &str) -> bool {
 }
 
 /// Does this error mean "the approval ceremony has not happened yet"? Confirm
-/// reports it as `PermissionDenied`; cancel reports it as a `Backend` error.
+/// reports it as `ApprovalPending`; Petal routes as `PermissionDenied` or a
+/// `Denied` naming the approval; cancel as a `Backend` error.
 /// Both are by design, and neither may count against validity.
 fn is_sealed_approval_denial(e: &HandlerError) -> bool {
     match e {
-        HandlerError::PermissionDenied => true,
-        HandlerError::Backend(msg) => {
+        HandlerError::PermissionDenied | HandlerError::ApprovalPending(_) => true,
+        HandlerError::Backend(msg) | HandlerError::Denied(msg) => {
             let m = msg.to_ascii_lowercase();
             m.contains("approval") || m.contains("ceremony")
         }

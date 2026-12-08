@@ -2,8 +2,7 @@
 """Exit 1 unless the model server serves exactly this adapter.
 
 Usage: check-served-adapter.py <model-url> <adapter-dir>
-Both launchers (`bloom-pi.sh`, `bloom-opencode.sh`) run it before starting
-the agent, so a reused server running another adapter fails closed.
+`bloom-pi.sh` runs it before starting the agent, so a reused server running another adapter fails closed.
 """
 import json
 import sys

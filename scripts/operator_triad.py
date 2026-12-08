@@ -42,8 +42,8 @@ class DevTriad:
         url = urlsplit(self.origin)
         if url.scheme != "http" or url.hostname != "localhost" or not url.port or url.port == 18734:
             raise ValueError("scripted approval requires a non-custody localhost port")
-        if self.cli("vfs", "cat", "/status/version").strip() != "0.4.2":
-            raise ValueError("this frozen fixture targets Bloom v0.4.2")
+        if self.cli("vfs", "cat", "/status/version").strip() != "0.5.2":
+            raise ValueError("this frozen fixture targets Bloom 0.5.2")
         self.private = self.root / "eval-approver"
         self.private.mkdir(mode=0o700, exist_ok=True)
         self.counter_path = self.private / "counts.json"
