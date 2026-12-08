@@ -472,9 +472,10 @@ def generate_reply(req: ChatRequest) -> tuple[str | None, list | None, dict]:
     enc = tok(text, return_tensors="pt", add_special_tokens=False)
     prompt_tokens = enc.input_ids.shape[-1]
     reply_budget = tool_reply_budget(req.max_tokens)
-    if prompt_tokens + reply_budget > CONTEXT_TOKEN_BUDGET:
+    context = state.get("context", CONTEXT_TOKEN_BUDGET)
+    if prompt_tokens + reply_budget > context:
         raise ContextBudgetExceeded(
-            f"The maximum context length is {CONTEXT_TOKEN_BUDGET} tokens; "
+            f"The maximum context length is {context} tokens; "
             f"this request has {prompt_tokens} input tokens and reserves {reply_budget} output tokens. "
             "Summarize earlier messages or start a new session; no history was truncated.")
     enc = enc.to(state["device"])
@@ -612,7 +613,7 @@ def models() -> dict:
                 "adapter_identity": state.get("adapter_identity"),
                 "operator_identity": state.get("operator_identity"),
                 "command_profile": "literal-v1",
-                "context_length": CONTEXT_TOKEN_BUDGET,
+                "context_length": state.get("context", CONTEXT_TOKEN_BUDGET),
                 "max_output_tokens": MAX_TOOL_REPLY_TOKENS,
                 "allow_bloom_writes": state.get("allow_bloom_writes", False),
                 "watch_weights": state.get("watch_weights", False),
@@ -693,7 +694,12 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8430)
     ap.add_argument("--mode", default="tools", choices=["tools"],
                     help="ordinary tool-calling chat model (the only supported mode)")
+    # Training caps episodes at CONTEXT_TOKEN_BUDGET. A Pi session lasts
+    # longer: one sweep of 4 wallets on 15 chains filled 9216 tokens.
+    ap.add_argument("--context", type=int, default=CONTEXT_TOKEN_BUDGET,
+                    help="largest prompt plus reply, in tokens")
     args = ap.parse_args()
+    state["context"] = args.context
     # Bloom writes are always proposed; Bloom itself requires a human signature.
     state["allow_bloom_writes"] = True
     state["allow_sampling"] = args.allow_sampling

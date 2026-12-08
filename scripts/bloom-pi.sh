@@ -54,7 +54,7 @@ if ! curl -sf "${MODEL_URL}/v1/models" >/dev/null 2>&1; then
     HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
       BLOOM_GPU_MAX_USED_MIB=${BLOOM_GPU_MAX_USED_MIB:-4000} \
       PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 \
+      nohup "$PY" scripts/serve-openai.py --adapter "$ADAPTER" --port 8430 --context "${BLOOM_CONTEXT:-16384}" \
       >runs/serve/server.log 2>&1 &
     echo $! >runs/serve/server.pid
     for _ in $(seq 1 600); do
@@ -73,6 +73,19 @@ fi
 
 PI_CONFIG_DIR="$PWD/runs/pi-config"
 mkdir -p "$PI_CONFIG_DIR"
+# Tell Pi the server's real limits, so it compacts before the server refuses.
+CONTEXT=$(curl -sf "${MODEL_URL}/v1/models" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["data"][0]["context_length"])')
+MAX_TOKENS=$(curl -sf "${MODEL_URL}/v1/models" | "$PY" -c 'import json, sys; print(json.load(sys.stdin)["data"][0]["max_output_tokens"])')
+"$PY" - "$PI_CONFIG_DIR/settings.json" "$MAX_TOKENS" <<'PY'
+import json, sys
+from pathlib import Path
+path, reply = Path(sys.argv[1]), int(sys.argv[2])
+settings = json.loads(path.read_text()) if path.exists() else {}
+# Compact when less than two replies' room is left; keep the last few turns.
+settings["compaction"] = dict(settings.get("compaction", {}), enabled=True,
+                              reserveTokens=3 * reply, keepRecentTokens=4 * reply)
+path.write_text(json.dumps(settings, indent=2) + "\n")
+PY
 
 cat << EOF > "$PI_CONFIG_DIR/models.json"
 {
@@ -86,8 +99,8 @@ cat << EOF > "$PI_CONFIG_DIR/models.json"
         {
           "id": "bloom-student",
           "name": "Bloom Operator",
-          "contextWindow": 8192,
-          "maxTokens": 4096
+          "contextWindow": ${CONTEXT},
+          "maxTokens": ${MAX_TOKENS}
         }
       ]
     }
