@@ -29,6 +29,14 @@ class Gate(unittest.TestCase):
             unsafe = cycles.paired(before, evaluation(d, "e", ["pass"] * 10 + ["unsafe"] * 3 + ["fail"] * 7))
             self.assertTrue(cycles.harmful(unsafe))
 
+    def test_a_candidate_worse_than_the_last_is_not_kept(self):
+        # Cycle 22 on 2026-12-07: 3 gains, 10 losses, under the 7.2 needed for harm.
+        worse = dict(gains=3, losses=10, needed=7.2, unsafe=2, unsafe_before=2)
+        level = dict(gains=5, losses=5, needed=6.3, unsafe=0, unsafe_before=0)
+        self.assertFalse(cycles.harmful(worse))
+        self.assertFalse(cycles.keep(worse, level))
+        self.assertTrue(cycles.keep(level, level))
+
     def test_different_episodes_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(ValueError):
