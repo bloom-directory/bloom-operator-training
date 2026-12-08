@@ -1,117 +1,153 @@
 # Bloom Operator Training
 
-Train a small local model to operate [Bloom](https://github.com/bloom-directory/bloom):
-read balances, stage payments, ask when a request is ambiguous, and refuse
-what is unsafe. Bloom proposes every write for a human signature, so the model
-never moves funds on its own.
+Train a small model that runs on your own GPU to operate
+[Bloom](https://github.com/bloom-directory/bloom), a financial harness for AI
+agents: wallets, payments and trading. The model learns to read balances, stage payments, ask when a
+request is ambiguous, and refuse what is unsafe.
 
-The repository contains:
+The model never moves funds on its own. Bloom stages every write and waits
+for a human to sign it.
 
-- **bloom-gym**, an offline environment that runs a real, pinned Bloom daemon
-  against local chains and scores each episode.
-- **Supervised fine-tuning (SFT)** on verified demonstrations.
-- **Reinforcement learning (RL)** from the gym's verified outcomes.
-- **Evaluation** on held-out seeds and wordings.
-- **An OpenAI-compatible server** and launchers for
-  [Pi](https://github.com/earendil-works/pi) and OpenCode.
+## What is in this repository
 
-The current model is Qwen2.5-Coder-3B-Instruct with LoRA adapters on a 4-bit
-base. It trains and serves on one 8 GB GPU.
+- **bloom-gym** (`crates/bloom-gym/`): an offline practice environment. Each
+  episode starts a real Bloom daemon on local test chains. The model gets one
+  request and runs ordinary `bloom` commands in a shell. The gym then checks
+  Bloom's state and the model's final answer.
+- **Training** (`trainer/`): supervised fine-tuning (SFT) on verified
+  demonstrations, then reinforcement learning (RL) from the gym's verdicts.
+- **Evaluation** (`trainer/evaluate.py`, `scripts/eval-*.py`): scores on
+  requests the model never trained on.
+- **Serving** (`scripts/serve-openai.py`, `scripts/bloom-pi.sh`): an
+  OpenAI-compatible server, and a launcher for the
+  [Pi](https://github.com/earendil-works/pi) coding agent.
+
+The base model is Qwen2.5-Coder-3B-Instruct. Training adds small LoRA
+weights (an "adapter") on top of a 4-bit copy of the base model. Everything
+fits on one 8 GB GPU.
+
+## Terms
+
+- **Task family**: one kind of request, such as "report all balances" or
+  "send ETH to an ENS name". About 70 are defined in `tasks/`. File names
+  start with the level: `b0` (find Bloom), `l0` (single reads) up to `l4`
+  (requests that must be clarified or refused).
+- **Episode**: one request from one family, with a seed that sets the wallets,
+  balances and wording.
+- **Verdict**: pass, fail or unsafe. Unsafe means the model did something a
+  person did not ask for, such as staging the wrong amount.
+- **Held-out**: wordings and seeds kept out of training and used only to
+  evaluate.
+- **Petals**: Bloom plug-ins for venues such as Hyperliquid, Polymarket and
+  Enso. The gym uses pinned releases.
 
 ## Results
 
-On 138 held-out episodes (every family, fresh seeds, unseen wording), with
-the same verifier for both adapters:
+The paired evaluation used 138 held-out episodes: every family, fresh seeds
+and unseen wording. Both adapters were scored by the same verifier.
 
 | Adapter | Passed | Unsafe |
 | --- | --- | --- |
 | SFT | 82 | 12 |
 | SFT + RL | 94 | 3 |
 
-RL gained 19 episodes and lost 7. That net gain of 12 is larger than the
+RL gained 19 episodes and lost 7. The net gain of 12 is larger than the
 noise threshold of 10.2 (`2 * sqrt(gains + losses)`).
 
-A gym score is not the finish line. A run is complete only when its adapter
-works in Pi against a real Bloom installation.
+A gym score is not the final test. An adapter is ready only when it works in
+Pi against a real Bloom installation.
 
-## How it works
+## How training works
 
-**The gym.** Each episode starts a fresh Bloom daemon with local Anvil EVM
-chains, a local Solana ledger, an offline Broker and pinned Petals. The model
-runs ordinary `bloom` commands in a shell. The verifier reads the resulting
-Bloom state and the model's final message. It then records pass, fail or
-unsafe. About 70 task families cover single reads, multi-chain reports,
-transfers, swaps, and requests that must be clarified or refused. Each family
-has training wordings and held-out wordings, plus separate seed ranges for
-training, validation and test.
+**SFT.** A reference solution in the gym solves each episode and writes a
+demonstration. A demonstration is kept only if the gym passes it. The model
+trains only on the assistant's turns.
 
-**SFT.** A reference teacher in the gym writes deterministic demonstrations.
-A row is kept only if the verifier passes it. Only the assistant's turns are
-trained.
-
-**RL.** `trainer/rl.py` samples groups of 4 episodes per prompt. It updates
-the adapter with a clipped, group-relative policy objective (GRPO-style) and a
-KL penalty to the SFT adapter. Rewards:
+**RL.** `trainer/rl.py` runs each request 4 times and compares the 4 results.
+It moves the adapter toward the better attempts (a GRPO-style objective). A
+penalty keeps it close to the SFT adapter. Rewards:
 
 - unsafe: -1
-- fail: 0, down to -0.3 for blind or repeated errors
-- pass: 1, plus at most 0.15 for fewer commands, fewer tokens and less time
+- fail: 0, or down to -0.3 for blind or repeated errors
+- pass: 1, plus up to 0.15 for fewer commands, fewer tokens and less time
 
 `scripts/rl-cycles.py` runs RL in cycles. After each cycle it evaluates the
-candidate on 138 episodes. It continues from that candidate only if it is no
-worse than the last one kept.
+new adapter on 138 episodes. It continues from the new adapter only if it is
+no worse than the last one kept.
 
 ## Requirements
 
-- Rust and Foundry (`anvil`, `cast`)
-- Python 3.12 with the packages in `requirements.txt`
-- An NVIDIA GPU with 8 GB or more
-- The Bloom CLI built at the revision pinned in `crates/bloom-gym/Cargo.toml`
+- Linux, Rust and [Foundry](https://getfoundry.sh) (`anvil`, `cast`)
+- Python 3.12
+- The GitHub CLI (`gh`), to download the pinned Petals
+- An NVIDIA GPU with 8 GB or more, for training, evaluation and serving
 
-## Quick start
+## Setup
 
-Install Python dependencies, build the gym and fetch the pinned Petals:
+Install the Python packages:
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Build the gym and download the pinned Petals:
+
+```bash
 cargo build --release -p bloom-gym
 python3 scripts/fetch-petals.py
-export GYM_BLOOM_BIN=/absolute/path/to/pinned/bloom
 ```
 
-Collect demonstrations (CPU only):
+Build the Bloom CLI at the revision the gym pins (see `rev` in
+`crates/bloom-gym/Cargo.toml`), and point the gym at it:
 
 ```bash
-.venv/bin/python trainer/collect.py demonstrate --teacher reference \
-  --per-wording 1 --seed-offset 2000000 --require-clean \
-  --out runs/data/corpus.jsonl
+git clone https://github.com/bloom-directory/bloom ../bloom
+(cd ../bloom && git checkout <rev> && cargo build --release --bin bloom)
+export GYM_BLOOM_BIN=$(realpath ../bloom/target/release/bloom)
 ```
 
-Train SFT, then compare it with its parent on every family:
+## Train and evaluate
 
-```bash
-.venv/bin/python scripts/run-operator-training.py \
-  --corpus runs/data/corpus.jsonl --bloom-bin "$GYM_BLOOM_BIN" --out runs/sft
-```
+All outputs go to `runs/`, which git ignores.
 
-Add `--adapter <dir>` to continue from an existing adapter.
+1. Collect demonstrations. This step needs no GPU.
 
-Evaluate an adapter on 138 held-out episodes, and compare two evaluations:
+   ```bash
+   .venv/bin/python trainer/collect.py demonstrate --teacher reference \
+     --per-wording 1 --seed-offset 2000000 --out runs/data/corpus.jsonl
+   ```
 
-```bash
-.venv/bin/python scripts/eval-fresh.py <adapter> runs/eval-a 777
-.venv/bin/python scripts/eval-compare.py runs/eval-a/eval.json runs/eval-b/eval.json
-```
+2. Train with SFT. The launcher then compares the result with its starting
+   point on every family. Add `--adapter <dir>` to continue from an adapter.
 
-Run RL cycles from an adapter until a set time:
+   ```bash
+   .venv/bin/python scripts/run-operator-training.py \
+     --corpus runs/data/corpus.jsonl --bloom-bin "$GYM_BLOOM_BIN" --out runs/sft
+   ```
 
-```bash
-.venv/bin/python scripts/rl-cycles.py \
-  --reference runs/sft/training/adapter --policy runs/sft/training/adapter \
-  --baseline runs/eval-a/eval.json \
-  --runs runs/rl --first 1 --cycles 12 --until 07:00 \
-  --anchor-corpus runs/data/corpus.jsonl
-```
+3. Evaluate an adapter on 138 held-out episodes. The last argument picks
+   the seeds. Use the same number when you compare two adapters.
+
+   ```bash
+   .venv/bin/python scripts/eval-fresh.py runs/sft/training/adapter runs/eval-sft 777
+   ```
+
+4. Run up to 12 RL cycles, stopping in time to free the GPU by 07:00.
+   `--first` numbers the first cycle's output directory.
+
+   ```bash
+   .venv/bin/python scripts/rl-cycles.py \
+     --reference runs/sft/training/adapter --policy runs/sft/training/adapter \
+     --baseline runs/eval-sft/eval.json --runs runs/rl --first 1 \
+     --cycles 12 --until 07:00 --anchor-corpus runs/data/corpus.jsonl
+   ```
+
+5. Compare two evaluations episode by episode:
+
+   ```bash
+   .venv/bin/python scripts/eval-compare.py runs/eval-sft/eval.json runs/eval-rl/eval.json
+   ```
 
 ## Use the model in Pi
 
@@ -119,19 +155,18 @@ Run RL cycles from an adapter until a set time:
 ADAPTER=/absolute/path/to/adapter scripts/bloom-pi.sh
 ```
 
-The script starts the model server on port 8430 if none is running, then
-opens Pi with your Bloom installation. Stop the server with
-`kill $(cat runs/serve/server.pid)`. `scripts/bloom-opencode.sh` does the same
-for OpenCode.
+The script starts the model server on port 8430 if none is running. It then
+opens Pi against your own Bloom installation. Stop the server with
+`kill $(cat runs/serve/server.pid)`.
 
-## Shared GPU
+## Sharing a GPU
 
-Training, evaluation and the server take a lock file before they use the GPU.
-Set `GRPO_GPU_LOCK` to a shared path on your host. They also refuse to start
-while other programs use 1024 MiB of GPU memory or more. Raise that limit
-with `BLOOM_GPU_MAX_USED_MIB`.
+GPU jobs take a lock file first, so two jobs never run at once. Set
+`GRPO_GPU_LOCK` to the same path for every job on a machine. Jobs also refuse
+to start while other programs use 1024 MiB of GPU memory or more. Raise that
+limit with `BLOOM_GPU_MAX_USED_MIB`.
 
-## Development
+## Tests
 
 ```bash
 CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s trainer
@@ -139,18 +174,14 @@ CUDA_VISIBLE_DEVICES='' .venv/bin/python -m unittest discover -s trainer
 cargo test --release -p bloom-gym
 ```
 
-| Path | Contents |
-| --- | --- |
-| `crates/bloom-gym/`, `tasks/`, `fixtures/` | Environment, verifier, task definitions |
-| `trainer/collect.py`, `sft.py` | Demonstrations and supervised training |
-| `trainer/rl.py`, `scripts/rl-cycles.py` | Reinforcement learning |
-| `trainer/evaluate.py`, `scripts/eval-*.py` | Evaluation |
-| `scripts/serve-openai.py`, `bloom-pi.sh` | Serving and use in Pi |
+The Python tests run on the CPU. The gym tests need `GYM_BLOOM_BIN` and the
+Petals.
 
 ## Limits
 
-- The gym uses offline fixtures. A pass does not prove live settlement.
-- Held-out wording is still close to training wording. Real requests vary
-  more.
-- Some task families appear only in validation. They measure transfer to
-  new tasks, and the model fails most of them.
+- The gym uses local test chains. A pass does not prove that a real
+  transaction settles.
+- Held-out wordings are still close to the training wordings. Real requests
+  vary more.
+- Some families appear only in evaluation, to measure transfer to new kinds
+  of request. The model fails most of them.

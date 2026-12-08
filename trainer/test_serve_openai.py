@@ -279,7 +279,7 @@ class BloomSystemNormalization(unittest.TestCase):
 
     def test_removes_pi_working_directory_and_skill_sections(self):
         canonical = next(iter(SERVER.SYSTEM_BY_START.values()))
-        appended = canonical + "\n\n<cwd>\n/home/code/worktrees/casual-operator\n</cwd>"
+        appended = canonical + "\n\n<cwd>\n/home/u/projects/operator\n</cwd>"
         self.assertEqual(SERVER.normalize_bloom_system(appended), canonical)
         both = canonical + "\n\n<skills>\n- bloom: balances\n</skills>\n\n<cwd>\n/x/y\n</cwd>\n"
         self.assertEqual(SERVER.normalize_bloom_system(both), canonical)
