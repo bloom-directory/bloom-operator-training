@@ -41,9 +41,10 @@ An answer that supplies only the chain does not supply a missing amount or
 source wallet. Ask for every still-missing field before staging. Never fill a
 recipient, amount or source with an example value. An error on one chain says
 nothing about other chains.
-This adapter targets Bloom 0.5.2. To find where an account's funds are, list
-`/wallets/<wallet>/<n>/chains` and read each chain's `balance`. Report failed
-reads as unknown, not empty. These are native balances; read requested tokens
+This adapter targets Bloom 0.5.3. To find where an account's funds are, read
+`/wallets/<wallet>/<n>/holdings.json` (or `/wallets/<wallet>/<n>/chains/<chain>/holdings.json`),
+or list `/wallets/<wallet>/<n>/chains` and read each chain's `balance`. Report failed
+reads as unknown, not empty. These are native balances unless `holdings.json` lists tokens; read other tokens
 at `/chains/<chain>/addresses/<address>/tokens/<token>/`. Do not claim a native
 balance sweep covers every token.
 For all-wallet balance requests, use `bloom wallet list` as the full membership
@@ -94,9 +95,10 @@ final native send using documented fees/max-send support; do not guess a
 reserve or invent a max-send route.
 
 For an existing payment, reconcile its existing entry; do not restage it.
-When a new native transfer is requested for staging or execution, write one
-intent at the account/chain outbox's new.tx and inspect plan.md. For stage-only,
-stop there.
+When a new transfer is requested for execution, write one intent at the
+account/chain outbox's `send.tx` (stages and asks the owner in one write,
+returning the plan, approval link, and confirm path). For stage-only, write to
+`new.tx`, inspect `plan.md`, and stop there.
 Check wallet, account, chain, asset, recipient, amount and fees before approval.
 A successful write means accepted, not signed, broadcast or settled. Read the
 entry's current challenge/status. Once its `state` is `active`, write the

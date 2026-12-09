@@ -340,7 +340,10 @@ class ReferencePolicy:
                 pending = _reference_command(message["tool_call"]["arguments"]["command"])
             elif message.get("role") == "tool" and pending is not None:
                 if isinstance(message.get("content"), dict) and message["content"].get("ok") is True:
-                    staged |= f" vfs write {self.outbox}/new.tx " in f" {pending} "
+                    staged |= (
+                        f" vfs write {self.outbox}/new.tx " in f" {pending} "
+                        or f" vfs write {self.outbox}/send.tx " in f" {pending} "
+                    )
                     if progress < len(expected) and pending == expected[progress]:
                         progress += 1
                     elif progress == len(expected) and pending in controls:

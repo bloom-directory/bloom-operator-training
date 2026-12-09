@@ -489,7 +489,10 @@ pub async fn execute(
                 // directory the write created an entry in, not the outbox.
                 let projection = match explicit {
                     Some(p) => resolve(p, inst, vfs).await.unwrap_or_else(|_| p.clone()),
-                    None => match resolved.strip_suffix("/new.tx") {
+                    None => match resolved
+                        .strip_suffix("/new.tx")
+                        .or_else(|| resolved.strip_suffix("/send.tx"))
+                    {
                         Some(parent) => format!("{parent}/pending"),
                         None => match resolved.rsplit_once('/') {
                             Some((parent, _)) if !parent.is_empty() => parent.to_string(),

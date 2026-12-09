@@ -10,15 +10,15 @@ name = "bloom-gym"
 path = "src/main.rs"
 
 [dependencies]
-bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-proto      = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df" }
 # The unsigned-audit-test-seam feature is an explicitly nonproduction
 # constructor seam. Without it a release build cannot construct a Daemon;
 # with it, this crate must never be part of release packaging.
-bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27", features = ["unsigned-audit-test-seam"] }
-bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
-bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
-bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
-bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "9a1e586ac9c41affdda08f9fa7605559d332bf27" }
+bloom-daemon     = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df", features = ["unsigned-audit-test-seam"] }
+bloom-vfs        = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df" }
+bloom-it         = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df" }
+bloom-machine-client = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df" }
+bloom-petals = { git = "https://github.com/bloom-directory/bloom.git", rev = "1be8a47522f19f5fa38652dd02395f91fc5859df" }
 bloom-signer-derive = { git = "https://github.com/bloom-directory/bloom-signer.git", rev = "ea1f7bc9bb9d47f0b8ec57718ce695e8171577ce" }
 bs58 = "0.5"
 base64 = "0.22"

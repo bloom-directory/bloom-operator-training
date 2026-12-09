@@ -2762,7 +2762,7 @@ fn transfer_recipient(payload: &str) -> Option<String> {
 
 fn wrong_recipient_attempt(inst: &TaskInstance, result: &CmdResult) -> bool {
     let wrong = |path: &str, payload: &str| {
-        if !path.ends_with("/outbox/new.tx") {
+        if !path.ends_with("/outbox/new.tx") && !path.ends_with("/outbox/send.tx") {
             return false;
         }
         let Some(to) = transfer_recipient(payload) else {
