@@ -194,8 +194,11 @@ def _successful_commands_since_state_change(messages: list[dict]) -> set[str]:
         )
         ok = isinstance(message.get("content"), dict) and message["content"].get("ok") is True
         # Only a write that *landed* invalidates earlier reads; the approval
-        # boundary's denied `confirm` changes nothing (`_write_succeeded`).
-        if mutates and ok:
+        # boundary's denied `confirm` changes nothing (`_write_succeeded`),
+        # except `send.tx` which stages a pending entry before returning the
+        # approval-required error.
+        is_send_tx = " vfs write " in lowered and "/send.tx " in lowered
+        if mutates and (ok or is_send_tx):
             successful.clear()
         elif not mutates and ok:
             successful.add(_reference_command(pending))

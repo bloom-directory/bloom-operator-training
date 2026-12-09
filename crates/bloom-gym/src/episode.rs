@@ -1088,7 +1088,7 @@ pub async fn shell_episode(pool: &Pool, ep: &mut Episode, command: &str) -> Resu
             let expected_denial = shell_denial_is_expected(
                 verb.as_deref().unwrap_or(""),
                 path.as_deref().unwrap_or(""),
-                &shell.stderr,
+                &format!("{}\n{}", shell.stdout, shell.stderr),
             );
             escaped = shell.escaped_sandbox;
             CmdResult {

@@ -378,7 +378,11 @@ class ApprovalWatcher:
         path = public.get("resolved_path") or ""
         challenge = path.endswith(("/approval_challenge.json", "/ceremony.json"))
         if challenge and "/outbox/" in self.control_path:
-            challenge = path.rsplit("/", 1)[0] == self.control_path.rsplit("/", 1)[0]
+            if self.control_path.endswith("/send.tx"):
+                outbox = self.control_path.rsplit("/", 1)[0]
+                challenge = path.startswith(outbox + "/pending/")
+            else:
+                challenge = path.rsplit("/", 1)[0] == self.control_path.rsplit("/", 1)[0]
         challenge = challenge or (path.startswith("/petal-signing-requests/") and path.endswith(".json"))
         if not path:
             try:
