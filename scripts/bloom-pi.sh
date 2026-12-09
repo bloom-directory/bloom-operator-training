@@ -125,5 +125,7 @@ exec "$PI_BIN" \
     --model bloom-student \
     --tools bash \
     --no-context-files \
+    --no-skills \
+    --no-prompt-templates \
     --system-prompt "$SYSTEM_PROMPT" \
     "$@"
