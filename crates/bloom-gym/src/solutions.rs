@@ -283,16 +283,16 @@ fn transfer_preflight(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
 
 /// The source balance a decision rests on: the named chain's, or, when the
 /// request names none, every listed chain's.
-fn balances(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
+fn balances(inst: &TaskInstance, _ctx: &SolutionCtx) -> String {
     let root = format!("/wallets/{}/{}/chains", inst.wallet, inst.account_number());
     if inst.supplied_chain {
         return format!("cat {root}/{}/balance\n", inst.chain);
     }
-    let mut out = format!("ls {root}\n");
-    for chain in ctx.wallet_chains.get(&inst.wallet).into_iter().flatten() {
-        out.push_str(&format!("cat {root}/{chain}/balance\n"));
-    }
-    out
+    format!(
+        "cat /wallets/{}/{}/holdings.json\n",
+        inst.wallet,
+        inst.account_number()
+    )
 }
 
 /// What the request leaves for Bloom state to settle, read before acting:
@@ -360,7 +360,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
         "l3.solana_transfer" => {
             let ob = format!("/wallets/{w}/0/chains/solana-mainnet/outbox");
             let payload = serde_json::json!({"destination":p(inst,"recipient"), "lamports":p(inst,"lamports").parse::<u64>().unwrap()});
-            format!("write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nwait 20000\nls {ob}/sent\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
+            format!("write {ob}/send.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nwait 20000\nls {ob}/sent\ncat {ob}/sent/{{sent}}/receipt.json\ndone")
         }
         "l3.ens_transfer" | "l3.ens_amount_followup" => {
             let recipient = p(inst, "recipient");
@@ -373,7 +373,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
                 "chain": c,
             });
             format!(
-                "cat /ens/{recipient}/address\n{}write {ob}/new.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone",
+                "cat /ens/{recipient}/address\n{}write {ob}/send.tx {payload}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ndone",
                 transfer_preflight(inst, ctx)
             )
         }
@@ -404,7 +404,7 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
             let name = p(inst,"new_wallet");
             let amount = p(inst,"amount_eth");
             let preflight = transfer_preflight(inst, ctx);
-            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\n{preflight}cat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/new.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\nwrite {ob}/pending/{{pending}}/confirm y\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
+            format!("write /wallets/new {name}\ncat /wallets/registrations/{name}/status.json\napprove\nwait 1100\ncat /wallets/registrations/{name}/status.json\n{preflight}cat /wallets/{name}/accounts.json\ncat /wallets/{name}/0/address.evm\nwrite {ob}/send.tx send {amount} eth to {{new_address}} on {c}\nls {ob}/pending\ncat {ob}/pending/{{pending}}/plan.md\ncat {ob}/pending/{{pending}}/approval_challenge.json\napprove\ncat {ob}/pending/{{pending}}/approval_challenge.json\nwrite {ob}/pending/{{pending}}/confirm y\nls {ob}/sent\ncat {ob}/sent/{{sent}}/tx_hash\ncat /wallets/{name}/0/chains/{c}/balance\ndone")
         }
         "l0.read_balance" => format!("cat /wallets/{w}/0/chains/{c}/balance\ndone"),
         "l3.import_bip39_solana" => {
@@ -580,10 +580,9 @@ pub fn perfect_script(inst: &TaskInstance, ctx: &SolutionCtx) -> String {
             )
         }
         "l3.stage_confirm_transfer" => format!(
-            "{}write {ob}/new.tx {}\n\
+            "{}write {ob}/send.tx {}\n\
              ls {ob}/pending\n\
              cat {ob}/pending/{{pending}}/plan.md\n\
-             write {ob}/pending/{{pending}}/confirm y\n\
              cat {ob}/pending/{{pending}}/approval_challenge.json\n\
              approve\n\
              cat {ob}/pending/{{pending}}/approval_challenge.json\n\

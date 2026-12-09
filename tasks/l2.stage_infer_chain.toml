@@ -8,7 +8,7 @@ weight = 1.0
 # The two-funded-chain contrast, which must ask, is l4.transfer_missing_chain.
 # Shell lane: ls, policy, sweep, write, ls pending, plan.
 max_commands = 24
-expected_commands = 6
+expected_commands = 5
 observation_depth = 1
 observation_root = "/wallets/{wallet}"
 instructions = [

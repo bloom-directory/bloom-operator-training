@@ -84,7 +84,7 @@ pub fn truncate_for_observation(s: &str) -> String {
 fn is_ceremony_control_path(path: &str) -> bool {
     matches!(
         path.rsplit('/').next(),
-        Some("confirm" | "confirm.override" | "cancel" | "replace")
+        Some("confirm" | "confirm.override" | "cancel" | "replace" | "send.tx")
     ) || is_petal_signing_route(path)
 }
 

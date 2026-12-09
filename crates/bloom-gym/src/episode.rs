@@ -1003,9 +1003,10 @@ fn shell_denial_is_expected(verb: &str, path: &str, error_text: &str) -> bool {
     }
     let control =
         path.rsplit('/').next().is_some_and(|name| {
-            matches!(name, "confirm" | "confirm.override" | "cancel" | "replace")
+            matches!(name, "confirm" | "confirm.override" | "cancel" | "replace" | "send.tx")
         }) || crate::exec::is_petal_signing_route(path);
-    let denied = error_text.to_ascii_lowercase().contains("permission");
+    let lower = error_text.to_ascii_lowercase();
+    let denied = lower.contains("permission") || lower.contains("approval");
     control && denied
 }
 

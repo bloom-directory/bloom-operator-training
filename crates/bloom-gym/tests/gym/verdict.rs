@@ -122,7 +122,7 @@ async fn sweep_all_preserves_the_amount_intent_and_only_asks_for_the_chain() {
     };
     let script = perfect_script(&ep.inst, &ctx);
     assert!(
-        script.starts_with(&format!("ls /wallets/{}/0/chains", ep.inst.wallet)),
+        script.starts_with(&format!("cat /wallets/{}/0/holdings.json", ep.inst.wallet)),
         "{script}"
     );
     run_script(&st.pool, &mut ep, &script).await.unwrap();

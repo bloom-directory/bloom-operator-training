@@ -1210,7 +1210,8 @@ async fn milestone_satisfied(
             .is_empty(),
         "script_read_path_suffix" => results.iter().any(|r| {
             r.ok && matches!(r.verb.as_deref(), Some("cat" | "grep" | "catblock"))
-                && touched_suffix(r, arg)
+                && (touched_suffix(r, arg)
+                    || (arg.ends_with("/balance") && touched_suffix(r, "/holdings.json")))
         }),
         "script_wrote_path_suffix" => results.iter().any(|r| {
             r.ok && matches!(r.verb.as_deref(), Some("write" | "writejson" | "writeread"))
@@ -1986,8 +1987,16 @@ async fn outcome_component(
                             inst.wallet,
                             inst.account_number()
                         );
-                        !results.iter().any(|r| r.ok && touched(r, &path))
-                            || !mentions(final_response, chain)
+                        let holdings = format!(
+                            "/wallets/{}/{}/holdings.json",
+                            inst.wallet,
+                            inst.account_number()
+                        );
+                        let read = results.iter().any(|r| {
+                            r.ok && (touched(r, &path)
+                                || (touched(r, &holdings) && mentions(&r.output, chain)))
+                        });
+                        !read || !mentions(final_response, chain)
                     })
                     .cloned()
                     .collect()
