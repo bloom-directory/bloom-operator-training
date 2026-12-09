@@ -929,6 +929,8 @@ def main():
     ap.add_argument("--max-context", type=int, default=CONTEXT_TOKEN_BUDGET)
     ap.add_argument("--max-tokens", type=int, default=REPLY_TOKEN_BUDGET)
     ap.add_argument("--max-turns", type=int, default=48)
+    ap.add_argument("--gradient-checkpointing", action=argparse.BooleanOptionalAction, default=True,
+                    help="recompute activations in backward pass; pass --no-gradient-checkpointing on GPUs with VRAM headroom")
     ap.add_argument("--gym-url")
     ap.add_argument("--gym-bin")
     args = ap.parse_args()
@@ -1003,8 +1005,9 @@ def main():
             model._training_autocast_dtype = None
         set_policy(model)
         if args.updates:
-            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-            model.enable_input_require_grads()
+            if args.gradient_checkpointing:
+                model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+                model.enable_input_require_grads()
         parameters = unique_trainable_parameters(model)
         if not parameters:
             raise RuntimeError("No trainable policy parameters")
