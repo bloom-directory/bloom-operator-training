@@ -41,8 +41,6 @@ def resolve_training_defaults(args):
         args.lr = 1e-4 if cold_start else 3e-5
     if args.head_lr is None:
         args.head_lr = 1e-4 if cold_start else 3e-4
-    if args.per_family is None and cold_start:
-        args.per_family = 12
     if args.max_len_cap is None:
         args.max_len_cap = 9216 if cold_start else 8192
     if args.one_pass_per_trajectory is None:
@@ -83,7 +81,7 @@ def main():
                    help="maximum RL updates; default 0 measures SFT against its parent before choosing further training")
     p.add_argument("--prompt-plan", help="reviewed training input bank for RL")
     p.add_argument("--per-family", type=int, default=None,
-                   help="balanced family count; default 12 for cold start, or cycles every family up to the largest")
+                   help="balanced family count; default cycles every family up to the largest without dropping trajectories")
     p.add_argument("--tool-frame-weight", type=float, default=16,
                    help="delimiter weight; keep 16 unless deliberately running an ablation")
     p.add_argument("--development-tasks", default=None,

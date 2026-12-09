@@ -57,7 +57,9 @@ def check_dependency_contract(contract: dict) -> None:
         )
 
 GYM = os.environ.get("GYM_URL", "http://127.0.0.1:8420")
-TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "75"))
+# First /episode triggers cold Wasmtime AOT compilation for all 5 petals, which
+# exceeds 75s on 2-vCPU VMs (measured ~91s on Colab T4).
+TIMEOUT = float(os.environ.get("GYM_TIMEOUT", "240"))
 
 TRAIN, VALIDATION, TEST = "train", "validation", "test"
 

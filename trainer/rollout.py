@@ -70,6 +70,15 @@ def rl_reward(verdict: str, steps: int, expected: int) -> float | None:
     return 0.5 + 0.5 * min(budget / taken, 2.0)
 
 
+def _crop_cache(cache, common: int, cached_len: int) -> None:
+    """Trim a KV cache to `common` tokens on both transformers 4.x and 5.x."""
+    try:
+        cache.crop(common)
+    except ValueError:
+        # transformers 5.x rejects positive lengths and expects a negative delta.
+        cache.crop(common - cached_len)
+
+
 def common_prefix_length(a: list[int], b: list[int]) -> int:
     n = 0
     for x, y in zip(a, b):
@@ -132,7 +141,7 @@ class CachedStudentPolicy(StudentPolicy):
         if cache is None or common <= 0:
             cache, cached_ids = DynamicCache(), []
         elif common < len(cached_ids):
-            cache.crop(common)
+            _crop_cache(cache, common, len(cached_ids))
             cached_ids = cached_ids[:common]
         self.prefilled_tokens += len(ids) - len(cached_ids)
         self.rendered_tokens += len(ids)

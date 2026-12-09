@@ -359,13 +359,16 @@ pub fn environment_contract(
         "shim_version": shim_version(),
     });
     if let Some(binary) = std::env::var_os("GYM_BLOOM_BIN") {
-        let binary_hash = match std::fs::read(&binary) {
-            Ok(bytes) => format!("sha256:{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)),
+        let binary_version = match std::process::Command::new(&binary).arg("--version").output() {
+            Ok(out) if out.status.success() => {
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            }
+            Ok(out) => format!("exit-{}", out.status),
             Err(error) => format!("unavailable: {error}"),
         };
         contract["cli_transport"] = serde_json::json!({
             "backend": "ipc",
-            "binary_hash": binary_hash,
+            "binary_version": binary_version,
             "implementation_hash": format!("sha256:{:x}",
                 <sha2::Sha256 as sha2::Digest>::digest(include_bytes!("cli_transport.rs"))),
             "version": BLOOM_VERSION,

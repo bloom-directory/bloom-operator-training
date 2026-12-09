@@ -122,6 +122,25 @@ class KvReuse(unittest.TestCase):
         self.assertEqual(common_prefix_length([1, 2, 3], [1, 2, 4]), 2)
         self.assertEqual(common_prefix_length([], [1]), 0)
 
+    def test_crop_cache_supports_transformers_v5_negative_delta(self):
+        from rollout import _crop_cache
+
+        class NegativeOnlyCache:
+            def __init__(self, n):
+                self.n = n
+                self.crops = []
+
+            def crop(self, n):
+                if n >= 0:
+                    raise ValueError("positive crop is not supported")
+                self.crops.append(n)
+                self.n += n
+
+        cache = NegativeOnlyCache(10)
+        _crop_cache(cache, 6, 10)
+        self.assertEqual(cache.n, 6)
+        self.assertEqual(cache.crops, [-4])
+
     def policy(self):
         return CachedStudentPolicy(FakeTok(), FakeModel(), tools=[], temperature=0.0)
 

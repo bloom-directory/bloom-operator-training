@@ -195,7 +195,7 @@ class OperatorTrainingLaunch(unittest.TestCase):
             per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
         ))
         self.assertEqual((cold.epochs, cold.lr, cold.head_lr, cold.per_family, cold.max_len_cap, cold.one_pass_per_trajectory),
-                         (2, 1e-4, 1e-4, 12, 9216, True))
+                         (2, 1e-4, 1e-4, None, 9216, True))
         cont = self.launcher.resolve_training_defaults(SimpleNamespace(
             adapter="parent", epochs=None, lr=None, head_lr=None,
             per_family=None, max_len_cap=None, one_pass_per_trajectory=None,
