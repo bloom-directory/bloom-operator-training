@@ -25,11 +25,13 @@ def main() -> None:
     ap.add_argument("--base", default="Qwen/Qwen3-0.6B")
     ap.add_argument("--adapter", required=True)
     ap.add_argument("--out", default=None, help="default: <adapter>/../merged")
+    ap.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16"])
     args = ap.parse_args()
 
     out = Path(args.out) if args.out else (ROOT / args.adapter).parent / "merged"
+    torch_dtype = torch.bfloat16 if args.dtype == "bfloat16" else torch.float16
     model = AutoModelForCausalLM.from_pretrained(
-        args.base, dtype=torch.float16, attn_implementation="sdpa"
+        args.base, dtype=torch_dtype, attn_implementation="sdpa", device_map="cpu"
     )
     model = PeftModel.from_pretrained(model, args.adapter)
     model = model.merge_and_unload()

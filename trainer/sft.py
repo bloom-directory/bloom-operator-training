@@ -1101,6 +1101,9 @@ def load_contract(gym_url: str | None) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--corpus", default="runs/imitation/corpus.jsonl")
+    ap.add_argument("--extra-corpus", default=None,
+                    help="optional supplementary JSONL of general operator trajectories "
+                         "(same message schema; bypasses gym-only command_guard)")
     ap.add_argument("--out", default="runs/imitation/sft")
     ap.add_argument("--model", default="Qwen/Qwen2.5-Coder-3B-Instruct")
     ap.add_argument("--epochs", type=int, default=3)
@@ -1237,6 +1240,27 @@ def main() -> int:
         one_pass=args.one_pass_per_trajectory,
         unique=args.unique_trajectories,
     )
+    if args.extra_corpus:
+        from types import SimpleNamespace
+        extra_path = Path(args.extra_corpus)
+        extra_rows = [
+            json.loads(line) for line in extra_path.read_text().splitlines()
+            if line.strip()
+        ]
+        extra_examples = []
+        for idx, row in enumerate(extra_rows):
+            traj = SimpleNamespace(
+                task_id=row.get("task_id", f"extra.{idx}"),
+                seed=int(row.get("seed", idx)),
+                source=row.get("source", "extra"),
+                messages=row["messages"],
+            )
+            if args.one_pass_per_trajectory:
+                extra_examples.append(build_trajectory_example(tok, tools, traj))
+            else:
+                extra_examples.extend(build_examples(tok, tools, traj))
+        print(f"[sft] extra corpus {extra_path}: {len(extra_rows)} trajectories -> {len(extra_examples)} examples")
+        examples.extend(extra_examples)
     if args.one_pass_per_trajectory:
         if args.tool_calls_only:
             raise SystemExit("--tool-calls-only is a per-turn repair pass; drop --one-pass-per-trajectory")
