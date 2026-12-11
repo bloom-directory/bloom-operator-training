@@ -39,62 +39,25 @@ colab upload -s "$S" "$GYM/serve_qwen3_bf16.py" /content/serve_qwen3_bf16.py
 colab upload -s "$S" "$DATA" /content/train_all.jsonl
 
 echo "=== 3. Install deps & start detached BF16 training $(date +%H:%M)"
-colab exec -s "$S" --timeout 0 -c '
-import subprocess, sys, os
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "peft>=0.14.0", "accelerate>=1.0.0", "transformers>=4.49.0", "vllm"], check=True)
-cmd = [
-    sys.executable, "-u", "/content/train_qwen3_bf16.py",
-    "--model", "Qwen/Qwen3-14B",
-    "--data", "/content/train_all.jsonl",
-    "--out", "/content/runs/qwen3-14b-syn-v1",
-    "--epochs", "3", "--lr", "1e-4", "--grad-accum", "16",
-    "--lora-r", "32", "--lora-alpha", "64", "--max-len", "12288",
-]
-env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True", PYTHONUNBUFFERED="1")
-wrapper = """
-import subprocess, sys
-from pathlib import Path
-try:
-    subprocess.run(""" + repr(cmd) + """, check=True)
-    subprocess.run(["tar", "-czf", "/content/adapter.tar.gz", "-C", "/content/runs/qwen3-14b-syn-v1", "adapter", "train.json"], check=True)
-    subprocess.run(["split", "-b", "8M", "/content/adapter.tar.gz", "/content/part_"], check=True)
-    Path("/content/TRAIN_DONE").touch()
-except BaseException as e:
-    Path("/content/TRAIN_FAILED").write_text(repr(e))
-    raise
-"""
-open("/content/run_train.py", "w").write(wrapper)
-log = open("/content/train.log", "w")
-subprocess.Popen([sys.executable, "-u", "/content/run_train.py"], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-print("TRAIN_LAUNCHED")
-'
+colab exec -s "$S" -f "$GYM/colab_launch_train.py" --timeout 0
 
 echo "=== 4. Wait for training to finish $(date +%H:%M)"
 while true; do
-  status=$(colab exec -s "$S" --timeout 120 -c '
-from pathlib import Path
-if Path("/content/TRAIN_DONE").exists():
-    print("STATUS:DONE")
-elif Path("/content/TRAIN_FAILED").exists():
-    print("STATUS:FAILED", Path("/content/TRAIN_FAILED").read_text())
-else:
-    txt = Path("/content/train.log").read_text() if Path("/content/train.log").exists() else ""
-    lines = [l for l in txt.splitlines() if l.strip()]
-    print("STATUS:RUNNING", lines[-1] if lines else "starting")
-' 2>&1 | grep "STATUS:" | tail -1 || true)
+  out=$(colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 120 2>&1 || true)
+  status=$(echo "$out" | grep "STATUS:" | tail -1 || true)
   echo "$(date +%H:%M) $status"
   if echo "$status" | grep -q "STATUS:DONE"; then
     break
   fi
   if echo "$status" | grep -q "STATUS:FAILED"; then
-    colab exec -s "$S" --timeout 120 -c 'print(open("/content/train.log").read()[-3000:])' || true
+    echo "$out" | tail -40
     exit 2
   fi
   sleep 45
 done
 
 echo "=== 5. Download trained adapter $(date +%H:%M)"
-parts=$(colab exec -s "$S" --timeout 120 -c 'import glob; print(" ".join(sorted(glob.glob("/content/part_*"))))' | grep "/content/part_" | tail -1)
+parts=$(colab exec -s "$S" -f "$GYM/colab_list_parts.py" --timeout 120 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
 rm -f "$RUN"/part_* "$RUN/adapter.tar.gz"
 for p in $parts; do
   bn=$(basename "$p")
