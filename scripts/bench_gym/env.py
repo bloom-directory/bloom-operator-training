@@ -351,11 +351,29 @@ class BloomGymEnv:
         self._container_started = True
 
     def reset_episode(self, workspace_files: dict[str, str]) -> None:
-        """Revert Anvil to clean snapshot and repopulate /workspace and /logs/artifacts."""
+        """Revert Anvil to clean snapshot, clear any pending Bloom tx, and repopulate /workspace."""
         ok = _rpc(self.rpc_url, "evm_revert", [self.snapshot_id])
         if not ok:
             raise RuntimeError("evm_revert failed")
         self.snapshot_id = _rpc(self.rpc_url, "evm_snapshot")
+
+        # Cancel any leftover pending Bloom outbox tx from a failed previous episode
+        try:
+            ls_out = subprocess.run(
+                ["docker", "exec", "-u", "node", self.container_name, "bash", "-lc",
+                 "bloom vfs ls wallets/$BLOOM_WALLET_ID/0/chains/ethereum/outbox/pending 2>/dev/null || true"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout
+            for line in ls_out.splitlines():
+                tid = line.strip().split()[0] if line.strip() else ""
+                if tid and "-" in tid:
+                    subprocess.run(
+                        ["docker", "exec", "-u", "node", self.container_name, "bash", "-lc",
+                         f"bloom vfs write wallets/$BLOOM_WALLET_ID/0/chains/ethereum/outbox/pending/{tid}/cancel y 2>/dev/null || true"],
+                        capture_output=True, text=True, timeout=15,
+                    )
+        except Exception:
+            pass
 
         for root in (self.workspace_dir, self.artifacts_dir):
             for child in list(root.iterdir()):
