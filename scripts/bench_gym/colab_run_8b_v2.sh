@@ -2,12 +2,12 @@
 # Fast L4 iteration: BF16 Qwen3-8B LoRA train + download + vLLM BF16 serve + held-out val + 4-task slice.
 set -euo pipefail
 
-S=bloom-qwen3-8b-syn-v2
+S=bloom-qwen3-8b-syn-v3
 K=~/.ssh/id_ed25519_colab
 GYM=/home/code/bloom/worktrees/antigravity/bloom-grpo-gym/bloom-053/scripts/bench_gym
 BENCH=/home/code/bloom/worktrees/antigravity/onchain-agent-bench/local-operator-eval
-RUN=/data/bloom-operator-runs/qwen3-8b-syn-v2
-DATA=/data/bloom-operator-runs/syn-gym-v2/train_v2.jsonl
+RUN=/data/bloom-operator-runs/qwen3-8b-syn-v3
+DATA=/data/bloom-operator-runs/syn-gym-v3/train_v3.jsonl
 mkdir -p "$RUN"
 
 TP=""
@@ -42,7 +42,7 @@ colab exec -s "$S" -f "$GYM/colab_launch_8b.py" --timeout 0
 
 echo "=== 4. Wait for training to finish $(date +%H:%M)"
 while true; do
-  out=$(colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 120 2>&1 || true)
+  out=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 90 2>&1 || true)
   status=$(echo "$out" | grep "STATUS:" | tail -1 || true)
   echo "$(date +%H:%M) $status"
   if echo "$status" | grep -q "STATUS:DONE"; then
