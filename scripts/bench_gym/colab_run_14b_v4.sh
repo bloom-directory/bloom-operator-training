@@ -17,10 +17,10 @@ stopvm() {
 }
 trap stopvm EXIT
 
-echo "=== 1. Allocate A100/H100 $(date +%H:%M)"
+echo "=== 1. Allocate A100/G4/H100 $(date +%H:%M)"
 ok=0
-for i in 1 2 3 4; do
-  for g in A100 H100; do
+for i in 1 2 3 4 5 6 7 8; do
+  for g in A100 G4 H100; do
     colab new -s "$S" --gpu "$g" >> "$RUN/alloc.log" 2>&1 || true
     if colab sessions 2>&1 | grep -q "$S"; then
       echo "ALLOCATED $g $(date +%H:%M)"
