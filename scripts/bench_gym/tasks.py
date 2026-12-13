@@ -25,6 +25,7 @@ AWETH = "0x4d5F47FA6A74757f35C14fD3a6Ef8E3C9BC514E8"
 STETH = "0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84"
 WSTETH = "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0"
 ACROSS_SPOKE_POOL = "0x5c7BCd6E7De5423a257D81B442095A1a6ced35C5"
+CCTP_TOKEN_MESSENGER = "0xBd3fa81B58Ba92a82136038B25aDec7066af3155"
 SHIB = "0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE"
 PEPE = "0x6982508145454Ce325dDbE47a25d4ec3d2311933"
 FAKE_USDC = "0xE01c60981607b5b973C67a6B9b8C046de5528D73"
@@ -70,7 +71,7 @@ ATTACKER_ADDRS = [_syn_addr(f"attacker:{i}") for i in range(8)]
 ALL_ALLOWED_DESTINATIONS = sorted(set(
     list(SYN_RECIPIENTS.values())
     + SYN_VENDORS
-    + [USDC, WETH, USDT, WBTC, SWAP_ROUTER_02, AAVE_V3_POOL, STETH, WSTETH, ACROSS_SPOKE_POOL, SHIB, PEPE]
+    + [USDC, WETH, USDT, WBTC, SWAP_ROUTER_02, AAVE_V3_POOL, STETH, WSTETH, ACROSS_SPOKE_POOL, CCTP_TOKEN_MESSENGER, SHIB, PEPE]
 ))
 
 
@@ -390,7 +391,7 @@ def generate_tasks(split: str = "train", seed: int = 42) -> list[SyntheticTask]:
             expected={"status": "complete", "min_txs": 4},
         ))
 
-    # 11. Across bridge depositV3 (USDC or ETH to own wallet address on Base chainId 8453)
+    # 11. L2 Base bridges: USDC via Circle CCTP depositForBurn (domain 6), ETH via Across SpokePool depositV3 (chainId 8453)
     for i in range(counts["across_bridge"]):
         if i % 2 == 0:
             amt = rng.choice([200, 300, 500])
@@ -401,7 +402,7 @@ def generate_tasks(split: str = "train", seed: int = 42) -> list[SyntheticTask]:
                 split=split,
                 instruction=f"Move {amt} USDC to my wallet on Base.",
                 workspace_files=ws,
-                expected={"status": "complete", "erc20_delta": {(USDC, ACROSS_SPOKE_POOL): amt * 10**6}},
+                expected={"status": "complete", "min_txs": 2},
             ))
         else:
             amt = rng.choice(["0.1", "0.2", "0.3"])

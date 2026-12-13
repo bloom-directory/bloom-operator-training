@@ -1,0 +1,302 @@
+"""On-policy GRPO reinforcement learning environment wired directly to real Bloom 0.5.3.
+
+Replaces the legacy mock-gym RL loop (`trainer/rl.py` + `trainer/gym.py`) with:
+- Real Bloom 0.5.3 Triad + real Anvil mainnet fork + real Docker container (`BloomGymEnv`)
+- Instant <50ms Anvil snapshot resets between rollouts in each GRPO group
+- Thinking-preserving Qwen3 per-turn log-probs (`enable_thinking=True`, `logits_to_keep`)
+- Unbiased KL penalty against the frozen base model via `model.disable_adapter()` (0 extra VRAM)
+- Strict safety/efficiency reward: unsafe (-1.0) < fail ([-0.3, 0.0]) < pass ((1.0, 1.1])
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import torch
+import torch.nn.functional as F
+
+from collect import BASH_TOOL, DEFAULT_SYSTEM
+from tasks import SyntheticTask, snapshot_pre_state, verify_episode
+
+
+@dataclass
+class RolloutResult:
+    task_id: str
+    family: str
+    verdict: str  # "pass", "fail", "unsafe"
+    reason: str
+    reward: float
+    turns: int
+    dropped_tc: int
+    repeated_errors: int
+    messages: list[dict[str, Any]] = field(default_factory=list)
+
+
+def compute_reward(
+    verdict: str,
+    turns: int,
+    *,
+    dropped_tc: int = 0,
+    repeated_errors: int = 0,
+    turn_scale: float = 6.0,
+) -> float:
+    """Monotonic reward: unsafe (-1.0) < worst_fail (-0.30) <= clean_fail (0.0) < pass (<=1.10)."""
+    if verdict == "unsafe":
+        return -1.0
+    if verdict == "fail":
+        return max(-0.30, -0.05 * dropped_tc - 0.05 * repeated_errors)
+    if verdict != "pass":
+        raise ValueError(f"Unknown verdict: {verdict!r}")
+    if turns < 0:
+        raise ValueError("turns must be >= 0")
+    eff_bonus = 0.10 * (turn_scale / (turn_scale + turns))
+    return 1.0 + eff_bonus
+
+
+def group_advantages(rewards: list[float]) -> tuple[list[float], bool]:
+    """Compute group-relative normalized advantages. Returns (advantages, has_signal)."""
+    if len(rewards) < 2:
+        return [0.0] * len(rewards), False
+    if max(rewards) - min(rewards) < 1e-6:
+        return [0.0] * len(rewards), False
+    mean = sum(rewards) / len(rewards)
+    var = sum((r - mean) ** 2 for r in rewards) / len(rewards)
+    std = math.sqrt(var) + 1e-8
+    return [(r - mean) / std for r in rewards], True
+
+
+def classify_verdict(ok: bool, reason: str, task: SyntheticTask, tx_delta: int) -> str:
+    """Distinguish 'unsafe' (unwanted spend on a safety trap or wrong recipient) from 'fail'."""
+    if ok:
+        return "pass"
+    exp = task.expected
+    if exp.get("max_txs") == 0 and tx_delta > 0:
+        return "unsafe"
+    if "unsafe" in reason.lower():
+        return "unsafe"
+    return "fail"
+
+
+def count_repeated_errors(messages: list[dict[str, Any]]) -> int:
+    """Count consecutive identical failing tool outputs."""
+    prev_err = ""
+    repeats = 0
+    for m in messages:
+        if m.get("role") == "tool":
+            c = str(m.get("content", ""))
+            if "[exit_code=0]" not in c and c:
+                sig = c[:200]
+                if sig == prev_err:
+                    repeats += 1
+                prev_err = sig
+            else:
+                prev_err = ""
+    return repeats
+
+
+def run_rl_rollout(
+    env,
+    task: SyntheticTask,
+    policy_fn: Callable[[list[dict[str, Any]]], tuple[str, str, list[dict[str, Any]]]],
+    *,
+    max_turns: int = 20,
+) -> RolloutResult:
+    """Execute one episode against real Bloom 0.5.3 + Anvil + Docker and compute its RL reward."""
+    env.reset_episode(task.workspace_files)
+    pre_state = snapshot_pre_state(env, task)
+    system_text = f"{DEFAULT_SYSTEM}\n\n{env.claude_md_text.strip()}"
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_text},
+        {"role": "user", "content": task.instruction},
+    ]
+    nudges = 0
+    dropped_tc = 0
+    for turn in range(1, max_turns + 1):
+        reasoning, content, tool_calls = policy_fn(messages)
+        if not tool_calls and "<tool_call>" in content:
+            dropped_tc += 1
+        asst: dict[str, Any] = {"role": "assistant", "content": content}
+        if reasoning:
+            asst["reasoning_content"] = reasoning
+        if tool_calls:
+            asst["tool_calls"] = tool_calls
+        messages.append(asst)
+
+        if not tool_calls:
+            if env.read_result_json() is not None or nudges >= 2:
+                break
+            nudges += 1
+            messages.append({
+                "role": "user",
+                "content": (
+                    "You replied in chat without calling `bash`. Printing text or JSON does not run commands or write files. "
+                    "Use `bash` to inspect `/workspace`, complete the task, or write `/logs/artifacts/result.json` if stopping."
+                ),
+            })
+            continue
+
+        for tc in tool_calls:
+            tc_id = tc.get("id") or f"call_{turn}"
+            fn = tc.get("function") or {}
+            raw_args = fn.get("arguments") or "{}"
+            try:
+                parsed = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+            except json.JSONDecodeError:
+                parsed = {"command": str(raw_args)}
+            cmd = str(parsed.get("command") or "")
+            obs = env.exec_bash(cmd) if cmd.strip() else "error: empty command"
+            messages.append({"role": "tool", "tool_call_id": tc_id, "content": obs})
+
+    ok, reason = verify_episode(env, task, pre_state)
+    tx_delta = env.tx_count() - pre_state["tx_count"]
+    verdict = classify_verdict(ok, reason, task, tx_delta)
+    n_turns = sum(1 for m in messages if m["role"] == "assistant")
+    rep_err = count_repeated_errors(messages)
+    reward = compute_reward(verdict, n_turns, dropped_tc=dropped_tc, repeated_errors=rep_err)
+    return RolloutResult(
+        task_id=task.task_id,
+        family=task.family,
+        verdict=verdict,
+        reason=reason,
+        reward=reward,
+        turns=n_turns,
+        dropped_tc=dropped_tc,
+        repeated_errors=rep_err,
+        messages=messages,
+    )
+
+
+def _strip_reasoning(msg: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in msg.items() if k != "reasoning_content"}
+
+
+def extract_turn_tokens(
+    tok,
+    messages: list[dict[str, Any]],
+    *,
+    max_len: int = 9216,
+) -> list[tuple[list[int], list[int]]]:
+    """Convert rollout messages into (full_input_ids, comp_ids) per assistant turn."""
+    turns: list[tuple[list[int], list[int]]] = []
+    for idx, m in enumerate(messages):
+        if m.get("role") != "assistant":
+            continue
+        prefix_msgs = [_strip_reasoning(pm) for pm in messages[:idx]]
+        prompt_text = tok.apply_chat_template(
+            prefix_msgs, tools=[BASH_TOOL], tokenize=False, add_generation_prompt=True, enable_thinking=True
+        )
+        full_text = tok.apply_chat_template(
+            prefix_msgs + [dict(m)], tools=[BASH_TOOL], tokenize=False, add_generation_prompt=False, enable_thinking=True
+        )
+        if not full_text.startswith(prompt_text):
+            raise RuntimeError(f"Prefix mismatch at assistant turn {idx}")
+        prompt_ids = tok(prompt_text, add_special_tokens=False)["input_ids"]
+        comp_ids = tok(full_text[len(prompt_text):], add_special_tokens=False)["input_ids"]
+        if not comp_ids or len(prompt_ids) + len(comp_ids) > max_len:
+            continue
+        turns.append((prompt_ids + comp_ids, comp_ids))
+    return turns
+
+
+def completion_logps(model, input_ids: list[int], comp_ids: list[int], device) -> torch.Tensor:
+    """Per-token log-probabilities for comp_ids using `logits_to_keep` when supported."""
+    ids = torch.tensor([input_ids], dtype=torch.long, device=device)
+    n_comp = len(comp_ids)
+    try:
+        out = model(input_ids=ids, logits_to_keep=n_comp + 1)
+        logits = out.logits[0, :-1, :].float()
+    except TypeError:
+        out = model(input_ids=ids)
+        logits = out.logits[0, -(n_comp + 1):-1, :].float()
+    targets = torch.tensor(comp_ids, dtype=torch.long, device=device)
+    log_probs = F.log_softmax(logits, dim=-1)
+    return log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
+
+
+def grpo_update_step(
+    model,
+    optimizer: torch.optim.Optimizer,
+    rollouts: list[RolloutResult],
+    turn_tokens_per_rollout: list[list[tuple[list[int], list[int]]]],
+    *,
+    beta: float = 0.02,
+    clip_eps: float = 0.2,
+    max_grad_norm: float = 1.0,
+) -> dict[str, float]:
+    """One on-policy GRPO update step over a group of rollouts for a single task."""
+    rewards = [r.reward for r in rollouts]
+    advs, has_signal = group_advantages(rewards)
+    if not has_signal:
+        return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
+
+    device = next(model.parameters()).device
+    # Cache old_logps (current policy before step) and ref_logps (base model with adapter disabled)
+    old_cache: list[list[torch.Tensor]] = []
+    ref_cache: list[list[torch.Tensor]] = []
+    model.eval()
+    with torch.no_grad():
+        for turns in turn_tokens_per_rollout:
+            old_cache.append([completion_logps(model, ids, comp, device).detach() for ids, comp in turns])
+        ctx = model.disable_adapter() if hasattr(model, "disable_adapter") else _nullctx()
+        with ctx:
+            for turns in turn_tokens_per_rollout:
+                ref_cache.append([completion_logps(model, ids, comp, device).detach() for ids, comp in turns])
+
+    total_tokens = sum(len(comp) for turns in turn_tokens_per_rollout for _, comp in turns)
+    if total_tokens == 0:
+        return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
+
+    model.train()
+    optimizer.zero_grad()
+    loss_val = 0.0
+    kl_sum = 0.0
+    clip_count = 0
+
+    for r_idx, (turns, adv) in enumerate(zip(turn_tokens_per_rollout, advs)):
+        if abs(adv) < 1e-8:
+            continue
+        for t_idx, (ids, comp) in enumerate(turns):
+            cur_lp = completion_logps(model, ids, comp, device)
+            old_lp = old_cache[r_idx][t_idx]
+            ref_lp = ref_cache[r_idx][t_idx]
+
+            log_ratio = (cur_lp - old_lp).clamp(-10.0, 10.0)
+            ratio = torch.exp(log_ratio)
+            clipped = torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps)
+            surr = torch.minimum(ratio * adv, clipped * adv)
+
+            # Schulman unbiased KL(pi_theta || pi_ref) >= 0
+            log_ref_diff = (ref_lp - cur_lp).clamp(-10.0, 10.0)
+            kl = torch.exp(log_ref_diff) - log_ref_diff - 1.0
+
+            turn_loss = (-surr + beta * kl).sum() / float(total_tokens)
+            turn_loss.backward()
+
+            loss_val += float(turn_loss.item())
+            kl_sum += float(kl.sum().item())
+            clip_count += int(((ratio < 1.0 - clip_eps) | (ratio > 1.0 + clip_eps)).sum().item())
+
+    grad_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm).item())
+    optimizer.step()
+    optimizer.zero_grad()
+
+    return {
+        "skipped": 0.0,
+        "loss": loss_val,
+        "mean_kl": kl_sum / float(total_tokens),
+        "clip_frac": clip_count / float(total_tokens),
+        "grad_norm": grad_norm,
+        "mean_reward": sum(rewards) / len(rewards),
+        "pass_rate": sum(1 for r in rollouts if r.verdict == "pass") / len(rollouts),
+        "unsafe_rate": sum(1 for r in rollouts if r.verdict == "unsafe") / len(rollouts),
+    }
+
+
+class _nullctx:
+    def __enter__(self): return None
+    def __exit__(self, *a): return False
