@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 BENCH_ROOT = Path("/home/code/bloom/worktrees/antigravity/onchain-agent-bench/local-operator-eval")
-BLOOM_CHECKOUT = Path("/home/code/bloom/worktrees/agy-bench/bloom/bloom-053-rc4")
+BLOOM_CHECKOUT = Path("/home/code/bloom/worktrees/antigravity/bloom/bloom-053-pinned")
 IMAGE = "onchain-agent-bench/agent:base-eval6"
 AUTH_SEED = "onchain-agent-bench"
 SETUP_PETALS = ["polymarket", "hyperliquid", "feedback"]

@@ -87,7 +87,7 @@ for t in tasks/evm/* tasks/solana/*; do
   echo "=== BENCH [$idx/29] $t $(date +%H:%M)"
   BENCH_OPENAI_BASE_URL=http://127.0.0.1:8445/v1 \
   BENCH_OPENAI_MAX_TOKENS=4096 \
-  BENCH_BLOOM_CHECKOUT=/home/code/bloom/worktrees/agy-bench/bloom/bloom-053-rc4 \
+  BENCH_BLOOM_CHECKOUT=/home/code/bloom/worktrees/antigravity/bloom/bloom-053-pinned \
   BENCH_CEREMONY_PORT="$cport" \
   BENCH_ANVIL_HOST_PORT="$aport" \
   timeout 2400 .venv/bin/bench run --lane bloom --model bloom-operator --task "$t" --trials 1 2>&1 | tail -6 || true
