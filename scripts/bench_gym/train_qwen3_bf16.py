@@ -153,7 +153,7 @@ def main() -> int:
     lora_cfg = LoraConfig(
         r=args.lora_r,
         lora_alpha=args.lora_alpha,
-        lora_dropout=0.05,
+        lora_dropout=0.0,
         bias="none",
         task_type="CAUSAL_LM",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
@@ -204,6 +204,7 @@ def main() -> int:
             (loss / args.grad_accum).backward()
 
             loss_sum += float(loss.item())
+            del out, logits, loss, ids, targets
             n_seen += 1
             accum_count += 1
 
@@ -212,6 +213,7 @@ def main() -> int:
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad()
+                torch.cuda.empty_cache()
                 global_step += 1
                 accum_count = 0
                 if global_step % 10 == 0 or step_idx == len(order):

@@ -50,10 +50,10 @@ vram_mb="${vram_mb:-40960}"
 echo "GPU VRAM: ${vram_mb} MiB"
 SFT_MAX_LEN=16384
 if [ "$vram_mb" -lt 60000 ]; then
-  SFT_MAX_LEN=10240
+  SFT_MAX_LEN=8192
   export RL_WORKERS=2
-  export RL_MAX_LEN=10240
-  echo "VRAM < 60GB -> setting SFT_MAX_LEN=10240, RL_WORKERS=2, RL_MAX_LEN=10240"
+  export RL_MAX_LEN=8192
+  echo "VRAM < 60GB -> setting SFT_MAX_LEN=8192, RL_WORKERS=2, RL_MAX_LEN=8192"
 fi
 
 if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
