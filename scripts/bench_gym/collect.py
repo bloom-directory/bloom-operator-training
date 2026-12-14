@@ -213,7 +213,11 @@ def run_episode(
     student_model: str = "bloom-student",
     max_turns: int = 20,
 ) -> tuple[bool, str, list[dict[str, Any]]]:
-    env.reset_episode(task.workspace_files)
+    env.reset_episode(
+        task.workspace_files,
+        claude_md_extra=getattr(task, "claude_md_extra", ""),
+        pre_commands=getattr(task, "pre_commands", None),
+    )
     pre_state = snapshot_pre_state(env, task)
 
     system_text = f"{DEFAULT_SYSTEM}\n\n{env.claude_md_text.strip()}"

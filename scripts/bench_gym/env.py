@@ -322,9 +322,10 @@ class BloomGymEnv:
     def _start_container(self) -> None:
         readme = (BENCH_ROOT / "lanes/bloom/README.md").read_text().rstrip()
         common = (BENCH_ROOT / "lanes/common.md").read_text().rstrip()
-        self.claude_md_text = f"{readme}\n\n{common}\n"
-        claude_md_file = self.directory / "CLAUDE.md"
-        claude_md_file.write_text(self.claude_md_text)
+        self._base_claude_md = f"{readme}\n\n{common}\n"
+        self.claude_md_text = self._base_claude_md
+        self._claude_md_file = self.directory / "CLAUDE.md"
+        self._claude_md_file.write_text(self.claude_md_text)
 
         cli = BENCH_ROOT / "bin/bloom-debian"
         subprocess.run(
@@ -335,7 +336,7 @@ class BloomGymEnv:
                 "--user", "1000:1000",
                 "-v", f"{cli}:/usr/local/bin/bloom:ro",
                 "-v", f"{self.socket_path}:/home/node/.bloom/run/bloom.sock",
-                "-v", f"{claude_md_file}:/app/CLAUDE.md:ro",
+                "-v", f"{self._claude_md_file}:/app/CLAUDE.md:ro",
                 "-v", f"{self.workspace_dir}:/workspace",
                 "-v", f"{self.artifacts_dir}:/logs/artifacts",
                 "-e", f"WALLET_ADDRESS={self.wallet_address}",
@@ -350,12 +351,20 @@ class BloomGymEnv:
         )
         self._container_started = True
 
-    def reset_episode(self, workspace_files: dict[str, str]) -> None:
-        """Revert Anvil to clean snapshot, clear any pending Bloom tx, and repopulate /workspace."""
+    def reset_episode(
+        self,
+        workspace_files: dict[str, str],
+        claude_md_extra: str = "",
+        pre_commands: list[str] | None = None,
+    ) -> None:
+        """Revert Anvil to clean snapshot, clear any pending Bloom tx, update CLAUDE.md and /workspace."""
         ok = _rpc(self.rpc_url, "evm_revert", [self.snapshot_id])
         if not ok:
             raise RuntimeError("evm_revert failed")
         self.snapshot_id = _rpc(self.rpc_url, "evm_snapshot")
+
+        self.claude_md_text = self._base_claude_md + claude_md_extra
+        self._claude_md_file.write_text(self.claude_md_text)
 
         # Cancel any leftover pending Bloom outbox tx from a failed previous episode
         try:
@@ -385,6 +394,16 @@ class BloomGymEnv:
             target = self.workspace_dir / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content)
+
+        # Optional host-side on-chain pre-state setup (e.g. pre-approve obsolete vendor or seed Aave debt)
+        if pre_commands:
+            _rpc(self.rpc_url, "anvil_impersonateAccount", [self.wallet_address])
+            try:
+                for pcmd in pre_commands:
+                    expanded = pcmd.replace("$RPC_URL", self.rpc_url).replace("$WALLET_ADDRESS", self.wallet_address)
+                    subprocess.run(["bash", "-lc", expanded], check=True, capture_output=True, text=True, timeout=60)
+            finally:
+                _rpc(self.rpc_url, "anvil_stopImpersonatingAccount", [self.wallet_address])
 
     def exec_bash(self, cmd: str, timeout: int = 120) -> str:
         """Execute bash inside the agent container, matching openai_agent.py output format."""

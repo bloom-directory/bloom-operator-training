@@ -1,0 +1,267 @@
+"""GPU-side HTTP server for on-policy GRPO RL: serves rollouts and applies live LoRA updates.
+
+Endpoints:
+- GET  /v1/models              : health check
+- POST /v1/chat/completions    : generate one turn (thinking ON, Hermes tool calls, configurable temp)
+- POST /rl/update              : run one GRPO update step over a group of scored rollouts, update LoRA live
+- POST /rl/save                : save current LoRA adapter checkpoint to disk
+
+Also supports `--mock-tiny` (CPU tiny LoRA LM) so the full HTTP + real-Bloom RL loop can be
+verified end-to-end locally with zero GPU or Colab credits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.server
+import json
+import re
+import socketserver
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import torch
+import torch.nn as nn
+
+from collect import BASH_TOOL, _extract_fallback_tool_calls
+from rl_grpo import RolloutResult, extract_turn_tokens, grpo_update_step
+
+
+def _parse_qwen3_output(raw: str, turn: int) -> tuple[str, str, list[dict[str, Any]]]:
+    think_m = re.search(r"<think>(.*?)</think>", raw, re.DOTALL)
+    reasoning = think_m.group(1).strip() if think_m else ""
+    after = raw[think_m.end():].strip() if think_m else raw.strip()
+    content, tool_calls = _extract_fallback_tool_calls(after, turn)
+    return reasoning, content, tool_calls
+
+
+class _MockTinyModel(nn.Module):
+    """Tiny CPU LoRA causal LM for local end-to-end HTTP GRPO testing."""
+
+    def __init__(self, vocab: int = 256, dim: int = 16, r: int = 4) -> None:
+        super().__init__()
+        self.embed = nn.Embedding(vocab, dim)
+        self.base_head = nn.Linear(dim, vocab, bias=False)
+        for p in self.parameters():
+            p.requires_grad = False
+        self.lora_a = nn.Linear(dim, r, bias=False)
+        self.lora_b = nn.Linear(r, vocab, bias=False)
+        nn.init.normal_(self.lora_a.weight, std=0.1)
+        nn.init.zeros_(self.lora_b.weight)
+        self._adapter_enabled = True
+
+    def disable_adapter(self):
+        model = self
+        class _Ctx:
+            def __enter__(self): model._adapter_enabled = False
+            def __exit__(self, *a): model._adapter_enabled = True
+        return _Ctx()
+
+    def forward(self, input_ids: torch.Tensor, logits_to_keep: int | None = None):
+        h = self.embed(input_ids % 256)
+        logits = self.base_head(h)
+        if self._adapter_enabled:
+            logits = logits + self.lora_b(self.lora_a(h))
+        if logits_to_keep is not None:
+            logits = logits[:, -logits_to_keep:, :]
+        return SimpleNamespace(logits=logits)
+
+
+class RLModelEngine:
+    def __init__(self, args) -> None:
+        self.args = args
+        self.lock = threading.Lock()
+        self.step_count = 0
+        self.mock = args.mock_tiny
+        if self.mock:
+            self.model = _MockTinyModel()
+            self.tok = None
+            self.device = torch.device("cpu")
+            self.optimizer = torch.optim.AdamW(
+                [p for p in self.model.parameters() if p.requires_grad], lr=args.lr
+            )
+            return
+
+        from peft import PeftModel
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        print(f"[rl_server] loading base={args.model} adapter={args.adapter} in bf16...", flush=True)
+        self.tok = AutoTokenizer.from_pretrained(args.adapter or args.model, trust_remote_code=False)
+        base = AutoModelForCausalLM.from_pretrained(
+            args.model, torch_dtype=torch.bfloat16, device_map="auto", attn_implementation="sdpa"
+        )
+        base.config.use_cache = True
+        if args.adapter:
+            self.model = PeftModel.from_pretrained(base, args.adapter, is_trainable=True)
+        else:
+            from peft import LoraConfig, get_peft_model
+            self.model = get_peft_model(base, LoraConfig(
+                r=32, lora_alpha=64, lora_dropout=0.05, bias="none", task_type="CAUSAL_LM",
+                target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+            ))
+        self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        self.device = next(self.model.parameters()).device
+        self.optimizer = torch.optim.AdamW(
+            [p for p in self.model.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.01
+        )
+        print("[rl_server] ready!", flush=True)
+
+    def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
+        messages = payload.get("messages") or []
+        temperature = float(payload.get("temperature", 0.7))
+        max_tokens = int(payload.get("max_tokens", 2048))
+        if self.mock:
+            return {
+                "id": f"mock-{int(time.time())}",
+                "model": "bloom-student",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "mock reply", "reasoning_content": "mock think"},
+                }],
+            }
+
+        with self.lock:
+            self.model.eval()
+            self.model.config.use_cache = True
+            clean_msgs = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+            prompt = self.tok.apply_chat_template(
+                clean_msgs, tools=[BASH_TOOL], tokenize=False, add_generation_prompt=True, enable_thinking=True
+            )
+            inputs = self.tok(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
+            gen_kwargs: dict[str, Any] = {
+                "max_new_tokens": max_tokens,
+                "pad_token_id": self.tok.eos_token_id,
+                "eos_token_id": self.tok.eos_token_id,
+            }
+            if temperature > 0.0:
+                gen_kwargs.update({"do_sample": True, "temperature": temperature, "top_p": 0.95})
+            else:
+                gen_kwargs["do_sample"] = False
+            with torch.no_grad():
+                out_ids = self.model.generate(**inputs, **gen_kwargs)
+            new_ids = out_ids[0, inputs["input_ids"].shape[1]:]
+            raw = self.tok.decode(new_ids, skip_special_tokens=False)
+            raw = raw.split("<|im_end|>")[0]
+            reasoning, content, tool_calls = _parse_qwen3_output(raw, len(messages))
+            msg: dict[str, Any] = {"role": "assistant", "content": content}
+            if reasoning:
+                msg["reasoning_content"] = reasoning
+            if tool_calls:
+                msg["tool_calls"] = tool_calls
+            return {
+                "id": f"rl-{int(time.time())}",
+                "model": "bloom-student",
+                "choices": [{"index": 0, "message": msg}],
+                "usage": {
+                    "prompt_tokens": int(inputs["input_ids"].shape[1]),
+                    "completion_tokens": int(new_ids.shape[0]),
+                },
+            }
+
+    def update(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raw_rollouts = payload.get("rollouts") or []
+        beta = float(payload.get("beta", self.args.beta))
+        clip_eps = float(payload.get("clip_eps", self.args.clip_eps))
+        rollouts = [
+            RolloutResult(
+                task_id=r["task_id"], family=r["family"], verdict=r["verdict"],
+                reason=r["reason"], reward=float(r["reward"]), turns=int(r["turns"]),
+                dropped_tc=int(r.get("dropped_tc", 0)), repeated_errors=int(r.get("repeated_errors", 0)),
+                messages=r["messages"],
+            )
+            for r in raw_rollouts
+        ]
+        with self.lock:
+            if self.mock:
+                # Encode message byte ids for tiny CPU model verification
+                turn_tokens = []
+                for r in rollouts:
+                    enc = [ord(c) % 256 for c in json.dumps(r.messages)[-40:]] or [1, 2, 3, 4]
+                    turn_tokens.append([(enc, enc[-6:])])
+            else:
+                self.model.config.use_cache = False
+                turn_tokens = [extract_turn_tokens(self.tok, r.messages, max_len=self.args.max_len) for r in rollouts]
+            metrics = grpo_update_step(
+                self.model, self.optimizer, rollouts, turn_tokens, beta=beta, clip_eps=clip_eps
+            )
+            if metrics.get("skipped", 0.0) == 0.0:
+                self.step_count += 1
+            metrics["step"] = float(self.step_count)
+            return metrics
+
+    def save(self, out_dir: str) -> dict[str, Any]:
+        target = Path(out_dir or self.args.out)
+        target.mkdir(parents=True, exist_ok=True)
+        with self.lock:
+            if self.mock:
+                torch.save(self.model.state_dict(), target / "mock_lora.pt")
+            else:
+                self.model.save_pretrained(str(target / "adapter"))
+                self.tok.save_pretrained(str(target / "adapter"))
+        return {"saved": str(target), "step": self.step_count}
+
+
+def make_handler(engine: RLModelEngine):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, code: int, obj: dict[str, Any]) -> None:
+            data = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            if self.path == "/v1/models":
+                self._send(200, {"object": "list", "data": [{"id": "bloom-student"}]})
+            else:
+                self._send(404, {"error": "not found"})
+
+        def do_POST(self) -> None:
+            n = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+            try:
+                if self.path == "/v1/chat/completions":
+                    self._send(200, engine.generate(body))
+                elif self.path == "/rl/update":
+                    self._send(200, engine.update(body))
+                elif self.path == "/rl/save":
+                    self._send(200, engine.save(body.get("out", "")))
+                else:
+                    self._send(404, {"error": "not found"})
+            except Exception as exc:
+                self._send(500, {"error": repr(exc)})
+
+        def log_message(self, *args) -> None:
+            pass
+
+    return Handler
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="Qwen/Qwen3-14B")
+    ap.add_argument("--adapter", default="")
+    ap.add_argument("--out", default="/tmp/rl-out")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--lr", type=float, default=2e-5)
+    ap.add_argument("--beta", type=float, default=0.02)
+    ap.add_argument("--clip-eps", type=float, default=0.2)
+    ap.add_argument("--max-len", type=int, default=9216)
+    ap.add_argument("--mock-tiny", action="store_true")
+    args = ap.parse_args()
+
+    engine = RLModelEngine(args)
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer((args.host, args.port), make_handler(engine))
+    print(f"[rl_server] listening on http://{args.host}:{args.port} (mock={args.mock_tiny})", flush=True)
+    httpd.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
