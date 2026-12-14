@@ -217,6 +217,7 @@ def run_episode(
         task.workspace_files,
         claude_md_extra=getattr(task, "claude_md_extra", ""),
         pre_commands=getattr(task, "pre_commands", None),
+        reset_venues=getattr(task, "reset_venues", False),
     )
     pre_state = snapshot_pre_state(env, task)
 

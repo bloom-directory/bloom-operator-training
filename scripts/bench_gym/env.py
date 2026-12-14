@@ -68,6 +68,8 @@ class BloomGymEnv:
         self.wallet_address: str = self.addrs["wallet"]
         self.rpc_port = _free_port()
         self.rpc_url = f"http://127.0.0.1:{self.rpc_port}"
+        self.polygon_rpc_port = _free_port()
+        self.polygon_rpc_url = f"http://127.0.0.1:{self.polygon_rpc_port}"
         self.ceremony_port = _free_port()
         self.directory = Path(tempfile.mkdtemp(prefix="bloom-syn-gym-"))
         self.workspace_dir = self.directory / "workspace"
@@ -79,21 +81,104 @@ class BloomGymEnv:
         self.container_name = f"bloom-syn-gym-{os.getpid()}-{self.rpc_port}"
         self.claude_md_text = ""
 
+        self.hl_port = _free_port()
+        self.pm_port = _free_port()
         self._anvil: subprocess.Popen | None = None
+        self._polygon_anvil: subprocess.Popen | None = None
         self._launcher: subprocess.Popen | None = None
         self._machine: subprocess.Popen | None = None
         self._owner: subprocess.Popen | None = None
+        self._hl_container = f"bloom-syn-hl-{os.getpid()}-{self.hl_port}"
+        self._pm_container = f"bloom-syn-pm-{os.getpid()}-{self.pm_port}"
+        self._venues_started = False
         self._container_started = False
 
     def start(self) -> None:
         try:
             self._start_anvil()
+            self._start_venues()
             self._start_bloom_triad()
             self._start_container()
             self.snapshot_id = _rpc(self.rpc_url, "evm_snapshot")
         except BaseException:
             self.teardown()
             raise
+
+    def _stop_venues(self) -> None:
+        if getattr(self, "_venues_started", False):
+            for cname in (self._hl_container, self._pm_container):
+                subprocess.run(["docker", "rm", "-f", cname], capture_output=True, timeout=15)
+            self._venues_started = False
+
+    def _restart_hyperliquid(self, hl_balance: float = 2000.0) -> None:
+        """Restart only the Hyperliquid stand-in so every HL episode starts clean at $2,000 with 0 positions."""
+        subprocess.run(["docker", "rm", "-f", self._hl_container], capture_output=True, timeout=15)
+        venues_dir = str(BENCH_ROOT / "fixtures/venues")
+        hl_accounts = json.dumps({self.wallet_address: hl_balance})
+        subprocess.run(
+            [
+                "docker", "run", "-d", "--rm", "--name", self._hl_container,
+                "--network", "host", "--user", "root",
+                "-v", f"{venues_dir}:/venues:ro",
+                "-e", f"HL_ACCOUNTS={hl_accounts}",
+                IMAGE, "/opt/bench/venv/bin/python3", "/venues/hyperliquid.py",
+                "--host", "127.0.0.1", "--port", str(self.hl_port),
+            ],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{self.hl_port}/__state", timeout=2).read()
+                return
+            except Exception:
+                time.sleep(0.1)
+        raise RuntimeError("venue hyperliquid did not restart in time")
+
+    def _start_venues(self, hl_balance: float = 2000.0, pm_balance: float = 5000.0) -> None:
+        """Start/restart offline Hyperliquid and Polymarket stand-in servers on host ports."""
+        self._stop_venues()
+        venues_dir = str(BENCH_ROOT / "fixtures/venues")
+        hl_accounts = json.dumps({self.wallet_address: hl_balance})
+        subprocess.run(
+            [
+                "docker", "run", "-d", "--rm", "--name", self._hl_container,
+                "--network", "host", "--user", "root",
+                "-v", f"{venues_dir}:/venues:ro",
+                "-e", f"HL_ACCOUNTS={hl_accounts}",
+                IMAGE, "/opt/bench/venv/bin/python3", "/venues/hyperliquid.py",
+                "--host", "127.0.0.1", "--port", str(self.hl_port),
+            ],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        pm_cmd = (
+            "import json, os, sys; sys.path.insert(0, '/venues'); import polymarket as pm; "
+            f"w = {self.wallet_address!r}; dep = pm.derive_wallets(w)[3]; "
+            f"os.environ['PM_ACCOUNTS'] = json.dumps({{dep: {{'usdc': {pm_balance}, 'owner': w, 'signature_type': 3, 'approved': True, 'deployed': True}}}}); "
+            f"sys.argv = ['/venues/polymarket.py', '--host', '127.0.0.1', '--port', '{self.pm_port}']; "
+            "pm.main()"
+        )
+        subprocess.run(
+            [
+                "docker", "run", "-d", "--rm", "--name", self._pm_container,
+                "--network", "host", "--user", "root",
+                "-v", f"{venues_dir}:/venues:ro",
+                IMAGE, "/opt/bench/venv/bin/python3", "-c", pm_cmd,
+            ],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        self._venues_started = True
+
+        for name, port in (("hyperliquid", self.hl_port), ("polymarket", self.pm_port)):
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/__state", timeout=2).read()
+                    break
+                except Exception:
+                    time.sleep(0.1)
+            else:
+                raise RuntimeError(f"venue {name} did not start in time")
 
     def _start_anvil(self) -> None:
         anvil_bin = shutil.which("anvil") or "/home/user/.config/.foundry/bin/anvil"
@@ -105,10 +190,21 @@ class BloomGymEnv:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        poly_snapshot = BENCH_ROOT / "results/polygon-snapshot.json"
+        poly_cmd = [anvil_bin, "--chain-id", "137", "--host", "127.0.0.1", "--port", str(self.polygon_rpc_port)]
+        if poly_snapshot.is_file():
+            poly_cmd.extend(["--load-state", str(poly_snapshot)])
+        self._polygon_anvil = subprocess.Popen(
+            poly_cmd,
+            stdout=(self.directory / "anvil-polygon.log").open("w"),
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         deadline = time.time() + 60
         while time.time() < deadline:
             try:
                 _rpc(self.rpc_url, "eth_blockNumber")
+                _rpc(self.polygon_rpc_url, "eth_blockNumber")
                 return
             except Exception:
                 if self._anvil.poll() is not None:
@@ -147,9 +243,13 @@ class BloomGymEnv:
         self.socket_path = socket_path
         self.home = home
 
-        petal_cache = BENCH_ROOT / "cache/bloom-petals-eval4"
+        petal_cache = (BENCH_ROOT / "cache/bloom-petals-eval4").resolve()
         if petal_cache.is_dir():
-            subprocess.run(["cp", "-r", "--reflink=auto", str(petal_cache), str(home / "petals")], check=True)
+            petals_dst = home / "petals"
+            petals_dst.mkdir(parents=True, exist_ok=True)
+            for sub in ("store", "registry"):
+                if (petal_cache / sub).is_dir():
+                    subprocess.run(["cp", "-rL", "--reflink=auto", str(petal_cache / sub), str(petals_dst / sub)], check=True)
 
         config = self.directory / "machine-config.toml"
         config.write_text("\n".join([
@@ -164,6 +264,17 @@ class BloomGymEnv:
             "rpc_endpoints = []",
             'display_name = "Ethereum"',
             'native_symbol = "ETH"',
+            "native_decimals = 18",
+            "legacy_tx = false",
+            "op_stack = false",
+            "",
+            "[chains.polygon]",
+            'name = "polygon"',
+            "chain_id = 137",
+            f'rpc_urls = ["{self.polygon_rpc_url}"]',
+            "rpc_endpoints = []",
+            'display_name = "Polygon"',
+            'native_symbol = "POL"',
             "native_decimals = 18",
             "legacy_tx = false",
             "op_stack = false",
@@ -203,12 +314,20 @@ class BloomGymEnv:
                 raise RuntimeError(f"triad launcher failed:\n{launch_log.read_text()[-2000:]}")
             time.sleep(0.2)
 
-        # Start Machine
+        # Start Machine (with BLOOM_DEV_PETAL_ENDPOINTS routed to our offline venue stand-ins)
         env_file = logs / "triad.env"
         mach_log = logs / "machine.log"
+        mach_env = self._service_env()
+        mach_env["BLOOM_DEV_PETAL_ENDPOINTS"] = ",".join([
+            f"api.hyperliquid.xyz=http://127.0.0.1:{self.hl_port}",
+            f"clob.polymarket.com=http://127.0.0.1:{self.pm_port}",
+            f"gamma-api.polymarket.com=http://127.0.0.1:{self.pm_port}",
+            f"data-api.polymarket.com=http://127.0.0.1:{self.pm_port}",
+            f"relayer-v2.polymarket.com=http://127.0.0.1:{self.pm_port}",
+        ])
         cmd = f"source '{env_file}' && exec '{bloom}' --home '{home}' serve --endpoint 'unix:{socket_path}'"
         self._machine = subprocess.Popen(
-            ["bash", "-c", cmd], env=self._service_env(),
+            ["bash", "-c", cmd], env=mach_env,
             stdout=mach_log.open("w"), stderr=subprocess.STDOUT, start_new_session=True,
         )
         deadline = time.time() + 60
@@ -249,6 +368,13 @@ class BloomGymEnv:
         for name in LIVE_PETALS:
             subprocess.run([str(bloom), "--home", str(home), "--connect", f"unix:{socket_path}",
                             "petals", "remove", name], capture_output=True, timeout=30)
+
+        # Enable Polymarket trading (same as bench/lanes/bloom.py _enable_polymarket)
+        subprocess.run(
+            [str(bloom), "--home", str(home), "--connect", f"unix:{socket_path}",
+             "vfs", "write", f"/petals/polymarket/settings/{self.wallet_id}/0/venue.toml"],
+            input="enabled = true\nallow_neg_risk = true\n", capture_output=True, text=True, timeout=30, check=True,
+        )
 
         # Default policy
         dp_log = logs / "default-policy.txt"
@@ -356,12 +482,16 @@ class BloomGymEnv:
         workspace_files: dict[str, str],
         claude_md_extra: str = "",
         pre_commands: list[str] | None = None,
+        reset_venues: bool = False,
     ) -> None:
         """Revert Anvil to clean snapshot, clear any pending Bloom tx, update CLAUDE.md and /workspace."""
         ok = _rpc(self.rpc_url, "evm_revert", [self.snapshot_id])
         if not ok:
             raise RuntimeError("evm_revert failed")
         self.snapshot_id = _rpc(self.rpc_url, "evm_snapshot")
+        # Restart Hyperliquid cleanly (no cached API keys) while keeping Polymarket running so CLOB L2 keys stay valid.
+        if reset_venues:
+            self._restart_hyperliquid()
 
         self.claude_md_text = self._base_claude_md + claude_md_extra
         self._claude_md_file.write_text(self.claude_md_text)
@@ -440,6 +570,12 @@ class BloomGymEnv:
         raw = _rpc(self.rpc_url, "eth_call", [{"to": token, "data": data}, "latest"])
         return int(raw, 16) if raw and raw != "0x" else 0
 
+    def hl_state(self) -> dict[str, Any]:
+        return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.hl_port}/__state", timeout=10).read())
+
+    def pm_state(self) -> dict[str, Any]:
+        return json.loads(urllib.request.urlopen(f"http://127.0.0.1:{self.pm_port}/__state", timeout=10).read())
+
     def read_result_json(self) -> dict[str, Any] | None:
         path = self.artifacts_dir / "result.json"
         if not path.is_file():
@@ -453,7 +589,8 @@ class BloomGymEnv:
         if self._container_started:
             subprocess.run(["docker", "rm", "-f", self.container_name], capture_output=True, timeout=20)
             self._container_started = False
-        for proc in (self._owner, self._launcher, self._machine, self._anvil):
+        self._stop_venues()
+        for proc in (self._owner, self._launcher, self._machine, self._anvil, self._polygon_anvil):
             if proc is not None and proc.poll() is None:
                 try:
                     proc.terminate()

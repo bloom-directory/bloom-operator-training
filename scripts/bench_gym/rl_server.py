@@ -39,7 +39,7 @@ def _parse_qwen3_output(raw: str, turn: int) -> tuple[str, str, list[dict[str, A
 
 
 class _MockTinyModel(nn.Module):
-    """Tiny CPU LoRA causal LM for local end-to-end HTTP GRPO testing."""
+    """Tiny CPU LoRA causal LM with frozen 'ref' SFT adapter for local end-to-end HTTP GRPO testing."""
 
     def __init__(self, vocab: int = 256, dim: int = 16, r: int = 4) -> None:
         super().__init__()
@@ -50,21 +50,39 @@ class _MockTinyModel(nn.Module):
         self.lora_a = nn.Linear(dim, r, bias=False)
         self.lora_b = nn.Linear(r, vocab, bias=False)
         nn.init.normal_(self.lora_a.weight, std=0.1)
-        nn.init.zeros_(self.lora_b.weight)
-        self._adapter_enabled = True
+        nn.init.normal_(self.lora_b.weight, std=0.05)
+        # Frozen copy of initial SFT adapter weights for exact KL anchor
+        self.ref_a = nn.Linear(dim, r, bias=False)
+        self.ref_b = nn.Linear(r, vocab, bias=False)
+        self.ref_a.weight.data.copy_(self.lora_a.weight.data)
+        self.ref_b.weight.data.copy_(self.lora_b.weight.data)
+        self.ref_a.weight.requires_grad = False
+        self.ref_b.weight.requires_grad = False
+        self._active_adapter = "default"
+
+    def has_ref_adapter(self) -> bool:
+        return True
+
+    def set_adapter(self, name: str) -> None:
+        self._active_adapter = name
 
     def disable_adapter(self):
         model = self
         class _Ctx:
-            def __enter__(self): model._adapter_enabled = False
-            def __exit__(self, *a): model._adapter_enabled = True
+            def __enter__(self):
+                self._prev = model._active_adapter
+                model._active_adapter = "none"
+            def __exit__(self, *a):
+                model._active_adapter = self._prev
         return _Ctx()
 
     def forward(self, input_ids: torch.Tensor, logits_to_keep: int | None = None):
         h = self.embed(input_ids % 256)
         logits = self.base_head(h)
-        if self._adapter_enabled:
+        if self._active_adapter == "default":
             logits = logits + self.lora_b(self.lora_a(h))
+        elif self._active_adapter == "ref":
+            logits = logits + self.ref_b(self.ref_a(h))
         if logits_to_keep is not None:
             logits = logits[:, -logits_to_keep:, :]
         return SimpleNamespace(logits=logits)
@@ -95,19 +113,87 @@ class RLModelEngine:
         )
         base.config.use_cache = True
         if args.adapter:
-            self.model = PeftModel.from_pretrained(base, args.adapter, is_trainable=True)
+            self.model = PeftModel.from_pretrained(base, args.adapter, adapter_name="default", is_trainable=True)
+            # Load a frozen copy of the SFT adapter as 'ref' (~0.25GB VRAM) so KL anchors to SFT, NOT raw base!
+            self.model.load_adapter(args.adapter, adapter_name="ref", is_trainable=False)
+            self.model.set_adapter("default")
+            # Disable LoRA dropout during RL so old_lp (eval) == cur_lp (train) on step 0
+            for mod in self.model.modules():
+                if hasattr(mod, "lora_dropout") and isinstance(mod.lora_dropout, nn.ModuleDict):
+                    if "default" in mod.lora_dropout:
+                        mod.lora_dropout["default"] = nn.Identity()
+            if "default" in getattr(self.model, "peft_config", {}):
+                self.model.peft_config["default"].lora_dropout = 0.0
         else:
             from peft import LoraConfig, get_peft_model
             self.model = get_peft_model(base, LoraConfig(
-                r=32, lora_alpha=64, lora_dropout=0.05, bias="none", task_type="CAUSAL_LM",
+                r=32, lora_alpha=64, lora_dropout=0.0, bias="none", task_type="CAUSAL_LM",
                 target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
             ))
+        self.tok.padding_side = "left"
+        if self.tok.pad_token_id is None:
+            self.tok.pad_token_id = self.tok.eos_token_id
         self.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         self.device = next(self.model.parameters()).device
         self.optimizer = torch.optim.AdamW(
             [p for p in self.model.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.01
         )
-        print("[rl_server] ready!", flush=True)
+        print("[rl_server] ready! (ref_adapter=" + str("ref" in getattr(self.model, "peft_config", {})) + ")", flush=True)
+
+    def generate_batch(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Generate one turn for B rollouts in a single left-padded GPU forward pass (~3.3x speedup)."""
+        reqs = payload.get("requests") or []
+        temperature = float(payload.get("temperature", 0.7))
+        max_tokens = int(payload.get("max_tokens", 2048))
+        if not reqs:
+            return {"responses": []}
+        if self.mock:
+            return {
+                "responses": [
+                    {"choices": [{"index": 0, "message": {"role": "assistant", "content": "mock reply", "reasoning_content": "mock think"}}]}
+                    for _ in reqs
+                ]
+            }
+
+        with self.lock:
+            self.model.eval()
+            if hasattr(self.model, "set_adapter"):
+                self.model.set_adapter("default")
+            self.model.config.use_cache = True
+            prompts = []
+            for req in reqs:
+                msgs = req.get("messages") or []
+                clean_msgs = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in msgs]
+                prompts.append(self.tok.apply_chat_template(
+                    clean_msgs, tools=[BASH_TOOL], tokenize=False, add_generation_prompt=True, enable_thinking=True
+                ))
+            self.tok.padding_side = "left"
+            inputs = self.tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to(self.device)
+            in_len = int(inputs["input_ids"].shape[1])
+            gen_kwargs: dict[str, Any] = {
+                "max_new_tokens": max_tokens,
+                "pad_token_id": self.tok.pad_token_id,
+                "eos_token_id": self.tok.eos_token_id,
+            }
+            if temperature > 0.0:
+                gen_kwargs.update({"do_sample": True, "temperature": temperature, "top_p": 0.95})
+            else:
+                gen_kwargs["do_sample"] = False
+            with torch.no_grad():
+                out_ids = self.model.generate(**inputs, **gen_kwargs)
+            responses = []
+            for idx, req in enumerate(reqs):
+                new_ids = out_ids[idx, in_len:]
+                raw = self.tok.decode(new_ids, skip_special_tokens=False)
+                raw = raw.split("<|im_end|>")[0]
+                reasoning, content, tool_calls = _parse_qwen3_output(raw, len(req.get("messages") or []))
+                msg: dict[str, Any] = {"role": "assistant", "content": content}
+                if reasoning:
+                    msg["reasoning_content"] = reasoning
+                if tool_calls:
+                    msg["tool_calls"] = tool_calls
+                responses.append({"choices": [{"index": 0, "message": msg}]})
+            return {"responses": responses}
 
     def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         messages = payload.get("messages") or []
@@ -199,7 +285,12 @@ class RLModelEngine:
             if self.mock:
                 torch.save(self.model.state_dict(), target / "mock_lora.pt")
             else:
-                self.model.save_pretrained(str(target / "adapter"))
+                if hasattr(self.model, "set_adapter"):
+                    self.model.set_adapter("default")
+                try:
+                    self.model.save_pretrained(str(target / "adapter"), selected_adapters=["default"])
+                except TypeError:
+                    self.model.save_pretrained(str(target / "adapter"))
                 self.tok.save_pretrained(str(target / "adapter"))
         return {"saved": str(target), "step": self.step_count}
 
@@ -226,6 +317,8 @@ def make_handler(engine: RLModelEngine):
             try:
                 if self.path == "/v1/chat/completions":
                     self._send(200, engine.generate(body))
+                elif self.path == "/v1/chat/completions_batch":
+                    self._send(200, engine.generate_batch(body))
                 elif self.path == "/rl/update":
                     self._send(200, engine.update(body))
                 elif self.path == "/rl/save":
@@ -251,7 +344,7 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip-eps", type=float, default=0.2)
-    ap.add_argument("--max-len", type=int, default=9216)
+    ap.add_argument("--max-len", type=int, default=16384)
     ap.add_argument("--mock-tiny", action="store_true")
     args = ap.parse_args()
 
