@@ -14,6 +14,7 @@ MODEL="${5:-Qwen/Qwen3-14B}"
 PORT="${RL_LOCAL_PORT:-8445}"
 WORKERS="${RL_WORKERS:-4}"
 MAX_TOKENS="${RL_MAX_TOKENS:-2048}"
+MAX_LEN="${RL_MAX_LEN:-16384}"
 K="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 GYM_DIR="/home/code/bloom/worktrees/antigravity/bloom-grpo-gym/bloom-053/scripts/bench_gym"
 PY="${RL_PYTHON:-python3}"
@@ -39,6 +40,7 @@ subprocess.run(["pkill", "-f", "rl_server.py"], check=False)
 subprocess.run(["pkill", "-f", "vllm"], check=False)
 time.sleep(2)
 log = open("/content/rl_server.log", "w")
+env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
 subprocess.Popen(
     [
         "python3", "/content/rl_scripts/rl_server.py",
@@ -49,9 +51,9 @@ subprocess.Popen(
         "--port", "8000",
         "--lr", "1.5e-5",
         "--beta", "0.02",
-        "--max-len", "16384",
+        "--max-len", ${MAX_LEN@Q},
     ],
-    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+    stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env,
 )
 for _ in range(200):
     try:

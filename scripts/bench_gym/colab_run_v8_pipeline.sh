@@ -26,10 +26,10 @@ stopvm() {
 }
 trap stopvm EXIT
 
-echo "=== [Stage 0] Allocate one Colab GPU (A100/H100/G4) $(date +%H:%M) ==="
+echo "=== [Stage 0] Allocate one Colab GPU (H100/G4/A100) $(date +%H:%M) ==="
 ok=0
 for i in 1 2 3 4 5 6 7 8; do
-  for g in A100 H100 G4; do
+  for g in H100 G4 A100; do
     colab new -s "$S" --gpu "$g" >> "$SFT_RUN/alloc.log" 2>&1 || true
     if colab sessions 2>&1 | grep -q "$S"; then
       echo "ALLOCATED $g $(date +%H:%M)"
@@ -41,44 +41,63 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 [ "$ok" = 1 ] || { echo "NO_CAPACITY"; exit 1; }
 
-vram_mb=$(timeout 120 colab exec -s "$S" -c 'import subprocess; print(subprocess.check_output(["nvidia-smi","--query-gpu=memory.total","--format=csv,noheader,nounits"],text=True).strip().splitlines()[0])' --timeout 90 2>&1 | grep -Eo '[0-9]{4,6}' | tail -1 || echo 80000)
+cat > /tmp/colab_vram.py <<'EOF'
+import subprocess
+print("VRAM_MB:" + subprocess.check_output(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], text=True).strip().splitlines()[0])
+EOF
+vram_mb=$(timeout 120 colab exec -s "$S" -f /tmp/colab_vram.py --timeout 90 2>&1 | grep "^VRAM_MB:" | tail -1 | sed 's/^VRAM_MB://' | tr -dc '0-9')
+vram_mb="${vram_mb:-40960}"
 echo "GPU VRAM: ${vram_mb} MiB"
-if [ "${vram_mb:-80000}" -lt 60000 ]; then
+SFT_MAX_LEN=16384
+if [ "$vram_mb" -lt 60000 ]; then
+  SFT_MAX_LEN=10240
   export RL_WORKERS=2
-  echo "VRAM < 60GB -> setting RL_WORKERS=2 to avoid OOM"
+  export RL_MAX_LEN=10240
+  echo "VRAM < 60GB -> setting SFT_MAX_LEN=10240, RL_WORKERS=2, RL_MAX_LEN=10240"
 fi
 
 if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
   echo "=== [Stage 1] SKIP_SFT=1: uploading existing local v8 SFT adapter $(date +%H:%M) ==="
   tar -C "$SFT_RUN" -czf /tmp/sft_v8_upload.tar.gz adapter
   colab upload -s "$S" /tmp/sft_v8_upload.tar.gz /content/sft_v8_upload.tar.gz
-  timeout 600 colab exec -s "$S" -c 'import os, subprocess; subprocess.run(["pip","install","-q","peft","accelerate","transformers>=4.51.0","vllm"],check=True); os.makedirs("/content/runs/qwen3-14b-syn-v8",exist_ok=True); subprocess.run(["tar","-xzf","/content/sft_v8_upload.tar.gz","-C","/content/runs/qwen3-14b-syn-v8"],check=True); print("SFT_UPLOADED")' --timeout 540
-else
-  echo "=== [Stage 1] BF16 LoRA SFT v8 (237 verified trajectories, 2 epochs) $(date +%H:%M) ==="
-  colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
-  colab upload -s "$S" "$DATA" /content/train_v8.jsonl
-
-  cat > /tmp/colab_launch_sft_v8.py <<'EOF'
+  cat > /tmp/colab_unpack_sft_v8.py <<'EOF'
 import os, subprocess
 subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
 os.makedirs("/content/runs/qwen3-14b-syn-v8", exist_ok=True)
+subprocess.run(["tar", "-xzf", "/content/sft_v8_upload.tar.gz", "-C", "/content/runs/qwen3-14b-syn-v8"], check=True)
+print("SFT_UPLOADED", flush=True)
+EOF
+  timeout 600 colab exec -s "$S" -f /tmp/colab_unpack_sft_v8.py --timeout 540
+else
+  echo "=== [Stage 1] BF16 LoRA SFT v8 (237 verified trajectories, 2 epochs, max_len=${SFT_MAX_LEN}) $(date +%H:%M) ==="
+  colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
+  colab upload -s "$S" "$DATA" /content/train_v8.jsonl
+
+  cat > /tmp/colab_launch_sft_v8.py <<EOF
+import os, subprocess
+from pathlib import Path
+subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
+os.makedirs("/content/runs/qwen3-14b-syn-v8", exist_ok=True)
+for f in ["/content/TRAIN_DONE", "/content/TRAIN_FAILED", "/content/train.log"]:
+    if Path(f).exists():
+        Path(f).unlink()
 script = """#!/usr/bin/env bash
 set -euo pipefail
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 python3 /content/train_qwen3_bf16.py \\
   --model Qwen/Qwen3-14B \\
   --data /content/train_v8.jsonl \\
   --out /content/runs/qwen3-14b-syn-v8 \\
-  --epochs 2 --lr 1e-4 --grad-accum 16 --lora-r 32 --lora-alpha 64 --max-len 16384 \\
-  > /content/sft_train.log 2>&1
+  --epochs 2 --lr 1e-4 --grad-accum 16 --lora-r 32 --lora-alpha 64 --max-len ${SFT_MAX_LEN} \\
+  > /content/train.log 2>&1
 tar -C /content/runs/qwen3-14b-syn-v8 -czf /content/adapter.tar.gz adapter train.json
 split -b 8M /content/adapter.tar.gz /content/part_
-echo DONE > /content/train_status.txt
+echo DONE > /content/TRAIN_DONE
 """
 open("/content/run_sft.sh", "w").write(script)
 os.chmod("/content/run_sft.sh", 0o755)
-open("/content/train_status.txt", "w").write("RUNNING\n")
 subprocess.Popen(
-    ["bash", "-c", "/content/run_sft.sh || echo FAILED > /content/train_status.txt"],
+    ["bash", "-c", "/content/run_sft.sh || echo FAILED > /content/TRAIN_FAILED"],
     start_new_session=True,
 )
 print("SFT_LAUNCHED", flush=True)
