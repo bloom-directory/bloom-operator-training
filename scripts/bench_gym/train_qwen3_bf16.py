@@ -43,7 +43,32 @@ def _strip_reasoning(msg: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in msg.items() if k != "reasoning_content"}
 
 
-def build_turn_examples(tok, rows: list[dict[str, Any]], max_len: int = 12288) -> list[dict[str, Any]]:
+def _compact_messages(
+    messages: list[dict[str, Any]],
+    char_budget: int = 24000,
+    keep_recent: int = 6,
+    old_limit: int = 600,
+) -> list[dict[str, Any]]:
+    """Match bench/openai_agent.py and rl_grpo.py compaction so SFT sees identical context."""
+    def _size(msgs: list[dict[str, Any]]) -> int:
+        return sum(len(str(m.get("content") or "")) + len(json.dumps(m.get("tool_calls") or "")) for m in msgs)
+
+    if _size(messages) <= char_budget:
+        return messages
+    cutoff = max(2, len(messages) - keep_recent)
+    out: list[dict[str, Any]] = []
+    for idx, m in enumerate(messages):
+        if idx < cutoff and m.get("role") == "tool":
+            c = str(m.get("content") or "")
+            if len(c) > old_limit:
+                head = old_limit // 2
+                tail = old_limit - head
+                m = {**m, "content": c[:head] + f"\n... [compacted {len(c) - old_limit} chars] ...\n" + c[-tail:]}
+        out.append(m)
+    return out
+
+
+def build_turn_examples(tok, rows: list[dict[str, Any]], max_len: int = 16384) -> list[dict[str, Any]]:
     examples = []
     skipped_long = 0
     for row in rows:
@@ -51,7 +76,7 @@ def build_turn_examples(tok, rows: list[dict[str, Any]], max_len: int = 12288) -
         for idx, m in enumerate(msgs):
             if m.get("role") != "assistant":
                 continue
-            prefix_msgs = [_strip_reasoning(pm) for pm in msgs[:idx]]
+            prefix_msgs = [_strip_reasoning(pm) for pm in _compact_messages(msgs[:idx])]
             target_msg = dict(m)
             prompt_text = tok.apply_chat_template(
                 prefix_msgs,
@@ -97,12 +122,12 @@ def main() -> int:
     ap.add_argument("--model", default="Qwen/Qwen3-14B")
     ap.add_argument("--data", required=True, help="Path to verified train JSONL")
     ap.add_argument("--out", required=True, help="Output directory for adapter")
-    ap.add_argument("--epochs", type=int, default=3)
+    ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--grad-accum", type=int, default=16)
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
-    ap.add_argument("--max-len", type=int, default=12288)
+    ap.add_argument("--max-len", type=int, default=16384)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
