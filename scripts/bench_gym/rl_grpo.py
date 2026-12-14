@@ -16,10 +16,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-import torch
-import torch.nn.functional as F
+if TYPE_CHECKING:
+    import torch
 
 from collect import BASH_TOOL, DEFAULT_SYSTEM
 from tasks import SyntheticTask, snapshot_pre_state, verify_episode
@@ -337,8 +337,11 @@ def extract_turn_tokens(
     return turns
 
 
-def completion_logps(model, input_ids: list[int], comp_ids: list[int], device) -> torch.Tensor:
+def completion_logps(model, input_ids: list[int], comp_ids: list[int], device) -> "torch.Tensor":
     """Per-token log-probabilities for comp_ids using `logits_to_keep` when supported."""
+    import torch
+    import torch.nn.functional as F
+
     ids = torch.tensor([input_ids], dtype=torch.long, device=device)
     n_comp = len(comp_ids)
     try:
@@ -354,7 +357,7 @@ def completion_logps(model, input_ids: list[int], comp_ids: list[int], device) -
 
 def grpo_update_step(
     model,
-    optimizer: torch.optim.Optimizer,
+    optimizer: "torch.optim.Optimizer",
     rollouts: list[RolloutResult],
     turn_tokens_per_rollout: list[list[tuple[list[int], list[int]]]],
     *,
@@ -363,6 +366,8 @@ def grpo_update_step(
     max_grad_norm: float = 1.0,
 ) -> dict[str, float]:
     """One on-policy GRPO update step over a group of rollouts for a single task."""
+    import torch
+
     rewards = [r.reward for r in rollouts]
     advs, has_signal = group_advantages(rewards)
     if not has_signal:

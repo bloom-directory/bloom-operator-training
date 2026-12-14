@@ -181,6 +181,9 @@ class RLModelEngine:
                 gen_kwargs["do_sample"] = False
             with torch.no_grad():
                 out_ids = self.model.generate(**inputs, **gen_kwargs)
+            del inputs
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
             responses = []
             for idx, req in enumerate(reqs):
                 new_ids = out_ids[idx, in_len:]
@@ -268,6 +271,8 @@ class RLModelEngine:
                     enc = [ord(c) % 256 for c in json.dumps(r.messages)[-40:]] or [1, 2, 3, 4]
                     turn_tokens.append([(enc, enc[-6:])])
             else:
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 self.model.config.use_cache = False
                 turn_tokens = [extract_turn_tokens(self.tok, r.messages, max_len=self.args.max_len) for r in rollouts]
             metrics = grpo_update_step(

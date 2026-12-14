@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import subprocess
 import time
 import urllib.request
 from pathlib import Path
@@ -98,6 +99,8 @@ def main() -> int:
     ap.add_argument("--max-tokens", type=int, default=3072)
     ap.add_argument("--families", default="", help="Optional comma-separated family filter")
     ap.add_argument("--seed", type=int, default=777)
+    ap.add_argument("--checkpoint-every", type=int, default=10)
+    ap.add_argument("--checkpoint-cmd", default="", help="Optional shell command run after each /rl/save (receives STEP env)")
     ap.add_argument("--log", required=True)
     args = ap.parse_args()
 
@@ -169,9 +172,14 @@ def main() -> int:
                 f.write(json.dumps(rec) + "\n")
             print(f"[rl {step:3d}/{args.steps}] {task.family:24s} verdicts={rec['verdicts']} metrics={metrics} ({dt:.1f}s)", flush=True)
 
-            if step % 10 == 0:
+            if args.checkpoint_every > 0 and step % args.checkpoint_every == 0:
                 saved = _http_post(args.server_url.rstrip("/") + "/rl/save", {})
                 print(f"[rl] checkpoint saved: {saved}", flush=True)
+                if args.checkpoint_cmd:
+                    import os
+                    env_cp = dict(os.environ, STEP=str(step))
+                    rc = subprocess.run(args.checkpoint_cmd, shell=True, env=env_cp).returncode
+                    print(f"[rl] checkpoint-cmd rc={rc} (step={step})", flush=True)
 
             # Recycle Bloom Triads if Broker ceremony rate-limit ever triggers (or every 15 steps)
             hit_rate_limit = any(

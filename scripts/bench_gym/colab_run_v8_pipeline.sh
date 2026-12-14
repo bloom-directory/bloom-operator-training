@@ -14,6 +14,7 @@ DATA="/data/bloom-operator-runs/syn-gym-v8/train_v8.jsonl"
 SFT_RUN="/data/bloom-operator-runs/qwen3-14b-syn-v8"
 RL_RUN="/data/bloom-operator-runs/qwen3-14b-rl-v1"
 RL_STEPS="${1:-40}"
+SKIP_SFT="${SKIP_SFT:-0}"
 PORT=8445
 
 mkdir -p "$SFT_RUN" "$RL_RUN"
@@ -25,11 +26,13 @@ stopvm() {
 }
 trap stopvm EXIT
 
-echo "=== [Stage 0] Allocate one Colab GPU (G4/A100/H100) $(date +%H:%M) ==="
+echo "=== [Stage 0] Allocate one Colab 80GB GPU (H100/A100) $(date +%H:%M) ==="
 ok=0
 for i in 1 2 3 4 5 6 7 8; do
-  for g in G4 A100 H100; do
-    colab new -s "$S" --gpu "$g" >> "$SFT_RUN/alloc.log" 2>&1 || true
+  for g in H100 A100; do
+    extra=()
+    [ "$g" = "A100" ] && extra=(--high-mem)
+    colab new -s "$S" --gpu "$g" "${extra[@]}" >> "$SFT_RUN/alloc.log" 2>&1 || true
     if colab sessions 2>&1 | grep -q "$S"; then
       echo "ALLOCATED $g $(date +%H:%M)"
       ok=1
@@ -40,11 +43,24 @@ for i in 1 2 3 4 5 6 7 8; do
 done
 [ "$ok" = 1 ] || { echo "NO_CAPACITY"; exit 1; }
 
-echo "=== [Stage 1] BF16 LoRA SFT v8 (237 verified trajectories, 2 epochs) $(date +%H:%M) ==="
-colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
-colab upload -s "$S" "$DATA" /content/train_v8.jsonl
+vram_mb=$(timeout 120 colab exec -s "$S" -c 'import subprocess; print(subprocess.check_output(["nvidia-smi","--query-gpu=memory.total","--format=csv,noheader,nounits"],text=True).strip().splitlines()[0])' --timeout 90 2>&1 | grep -Eo '[0-9]{4,6}' | tail -1 || echo 80000)
+echo "GPU VRAM: ${vram_mb} MiB"
+if [ "${vram_mb:-80000}" -lt 60000 ]; then
+  export RL_WORKERS=2
+  echo "VRAM < 60GB -> setting RL_WORKERS=2 to avoid OOM"
+fi
 
-cat > /tmp/colab_launch_sft_v8.py <<'EOF'
+if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
+  echo "=== [Stage 1] SKIP_SFT=1: uploading existing local v8 SFT adapter $(date +%H:%M) ==="
+  tar -C "$SFT_RUN" -czf /tmp/sft_v8_upload.tar.gz adapter
+  colab upload -s "$S" /tmp/sft_v8_upload.tar.gz /content/sft_v8_upload.tar.gz
+  timeout 600 colab exec -s "$S" -c 'import os, subprocess; subprocess.run(["pip","install","-q","peft","accelerate","transformers>=4.51.0","vllm"],check=True); os.makedirs("/content/runs/qwen3-14b-syn-v8",exist_ok=True); subprocess.run(["tar","-xzf","/content/sft_v8_upload.tar.gz","-C","/content/runs/qwen3-14b-syn-v8"],check=True); print("SFT_UPLOADED")' --timeout 540
+else
+  echo "=== [Stage 1] BF16 LoRA SFT v8 (237 verified trajectories, 2 epochs) $(date +%H:%M) ==="
+  colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
+  colab upload -s "$S" "$DATA" /content/train_v8.jsonl
+
+  cat > /tmp/colab_launch_sft_v8.py <<'EOF'
 import os, subprocess
 subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
 os.makedirs("/content/runs/qwen3-14b-syn-v8", exist_ok=True)
@@ -69,30 +85,31 @@ subprocess.Popen(
 )
 print("SFT_LAUNCHED", flush=True)
 EOF
-timeout 900 colab exec -s "$S" -f /tmp/colab_launch_sft_v8.py --timeout 600
+  timeout 900 colab exec -s "$S" -f /tmp/colab_launch_sft_v8.py --timeout 600
 
-while true; do
-  out=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 90 2>&1 || true)
-  status=$(echo "$out" | grep "STATUS:" | tail -1 || true)
-  echo "$(date +%H:%M) $status"
-  if echo "$status" | grep -q "STATUS:DONE"; then break; fi
-  if echo "$status" | grep -q "STATUS:FAILED"; then echo "$out" | tail -40; exit 2; fi
-  sleep 45
-done
-
-# Download SFT adapter backup (chunked)
-parts=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_list_parts.py" --timeout 90 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
-rm -f "$SFT_RUN"/part_* "$SFT_RUN/adapter.tar.gz"
-for p in $parts; do
-  bn=$(basename "$p")
-  for try in 1 2 3; do
-    timeout 120 colab download -s "$S" "$p" "$SFT_RUN/$bn" && break
-    sleep 5
+  while true; do
+    out=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 90 2>&1 || true)
+    status=$(echo "$out" | grep "STATUS:" | tail -1 || true)
+    echo "$(date +%H:%M) $status"
+    if echo "$status" | grep -q "STATUS:DONE"; then break; fi
+    if echo "$status" | grep -q "STATUS:FAILED"; then echo "$out" | tail -40; exit 2; fi
+    sleep 45
   done
-done
-cat "$SFT_RUN"/part_* > "$SFT_RUN/adapter.tar.gz"
-tar -xzf "$SFT_RUN/adapter.tar.gz" -C "$SFT_RUN"
-cat "$SFT_RUN/train.json"
+
+  # Download SFT adapter backup (chunked)
+  parts=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_list_parts.py" --timeout 90 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
+  rm -f "$SFT_RUN"/part_* "$SFT_RUN/adapter.tar.gz"
+  for p in $parts; do
+    bn=$(basename "$p")
+    for try in 1 2 3; do
+      timeout 120 colab download -s "$S" "$p" "$SFT_RUN/$bn" && break
+      sleep 5
+    done
+  done
+  cat "$SFT_RUN"/part_* > "$SFT_RUN/adapter.tar.gz"
+  tar -xzf "$SFT_RUN/adapter.tar.gz" -C "$SFT_RUN"
+  cat "$SFT_RUN/train.json"
+fi
 
 echo "=== [Stage 2] 4-worker Batched GRPO RL ($RL_STEPS steps) $(date +%H:%M) ==="
 bash "$GYM/colab_run_rl.sh" "$S" "/content/runs/qwen3-14b-syn-v8/adapter" "$RL_RUN" "$RL_STEPS" "Qwen/Qwen3-14B"

@@ -12,9 +12,11 @@ OUT_DIR="${3:?Usage: colab_run_rl.sh <colab_session> <remote_sft_adapter_dir> <o
 STEPS="${4:-40}"
 MODEL="${5:-Qwen/Qwen3-14B}"
 PORT="${RL_LOCAL_PORT:-8445}"
+WORKERS="${RL_WORKERS:-4}"
+MAX_TOKENS="${RL_MAX_TOKENS:-2048}"
 K="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 GYM_DIR="/home/code/bloom/worktrees/antigravity/bloom-grpo-gym/bloom-053/scripts/bench_gym"
-PY="/home/code/bloom/worktrees/agy-qwen-1109/bloom-grpo-gym/operator-ready/.venv/bin/python"
+PY="${RL_PYTHON:-python3}"
 
 mkdir -p "$OUT_DIR"
 
@@ -98,19 +100,6 @@ for i in $(seq 1 20); do
 done
 [ "$c" = 200 ] || { echo "RL_SERVER_HTTP=$c"; exit 6; }
 
-echo "[4/5] Running 4-worker parallel GRPO RL ($STEPS steps)..."
-"$PY" "$GYM_DIR/rl_driver.py" \
-  --server-url "http://127.0.0.1:${PORT}" \
-  --steps "$STEPS" \
-  --group-size 4 \
-  --workers 4 \
-  --max-turns 20 \
-  --max-tokens 3072 \
-  --temperature 0.7 \
-  --log "$OUT_DIR/rl_train.jsonl"
-
-echo "[5/5] Saving and chunk-downloading RL adapter..."
-curl -sf -X POST "http://127.0.0.1:${PORT}/rl/save" -H "Content-Type: application/json" -d '{}'
 cat > /tmp/colab_pack_rl_out.py <<'EOF'
 import glob, os, subprocess
 for f in glob.glob("/content/rl_part_*"):
@@ -120,16 +109,41 @@ subprocess.run(["split", "-b", "8M", "/content/rl_adapter_out.tar.gz", "/content
 parts = sorted(glob.glob("/content/rl_part_*"))
 print("PARTS:" + " ".join(parts), flush=True)
 EOF
-parts=$(timeout 180 colab exec -s "$SESSION" -f /tmp/colab_pack_rl_out.py --timeout 150 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
-rm -f "$OUT_DIR"/rl_part_* "$OUT_DIR/adapter.tar.gz"
-for p in $parts; do
-  bn=$(basename "$p")
+
+cat > /tmp/colab_sync_rl_ckpt.sh <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+parts=\$(timeout 180 colab exec -s ${SESSION@Q} -f /tmp/colab_pack_rl_out.py --timeout 150 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
+[ -n "\$parts" ] || { echo "NO_PARTS"; exit 1; }
+rm -f ${OUT_DIR@Q}/rl_part_* ${OUT_DIR@Q}/adapter.tar.gz
+for p in \$parts; do
+  bn=\$(basename "\$p")
   for try in 1 2 3; do
-    timeout 120 colab download -s "$SESSION" "$p" "$OUT_DIR/$bn" && break
+    timeout 120 colab download -s ${SESSION@Q} "\$p" ${OUT_DIR@Q}/"\$bn" && break
     sleep 5
   done
 done
-cat "$OUT_DIR"/rl_part_* > "$OUT_DIR/adapter.tar.gz"
-mkdir -p "$OUT_DIR/adapter"
-tar -xzf "$OUT_DIR/adapter.tar.gz" -C "$OUT_DIR/adapter"
+cat ${OUT_DIR@Q}/rl_part_* > ${OUT_DIR@Q}/adapter.tar.gz
+mkdir -p ${OUT_DIR@Q}/adapter
+tar -xzf ${OUT_DIR@Q}/adapter.tar.gz -C ${OUT_DIR@Q}/adapter
+echo "Synced RL adapter checkpoint (step=\${STEP:-final}) to ${OUT_DIR}/adapter"
+EOF
+chmod +x /tmp/colab_sync_rl_ckpt.sh
+
+echo "[4/5] Running ${WORKERS}-worker parallel GRPO RL ($STEPS steps, max_tokens=${MAX_TOKENS})..."
+"$PY" "$GYM_DIR/rl_driver.py" \
+  --server-url "http://127.0.0.1:${PORT}" \
+  --steps "$STEPS" \
+  --group-size 4 \
+  --workers "$WORKERS" \
+  --max-turns 20 \
+  --max-tokens "$MAX_TOKENS" \
+  --temperature 0.7 \
+  --checkpoint-every 10 \
+  --checkpoint-cmd "/tmp/colab_sync_rl_ckpt.sh" \
+  --log "$OUT_DIR/rl_train.jsonl"
+
+echo "[5/5] Saving and chunk-downloading final RL adapter..."
+curl -sf -X POST "http://127.0.0.1:${PORT}/rl/save" -H "Content-Type: application/json" -d '{}'
+STEP=final /tmp/colab_sync_rl_ckpt.sh
 echo "DONE! RL adapter saved to $OUT_DIR/adapter"
