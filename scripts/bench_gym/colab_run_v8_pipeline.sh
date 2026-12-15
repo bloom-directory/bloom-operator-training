@@ -28,7 +28,7 @@ trap stopvm EXIT
 
 echo "=== [Stage 0] Allocate one Colab GPU (H100/G4/A100) $(date +%H:%M) ==="
 ok=0
-for i in 1 2 3 4 5 6 7 8; do
+for i in $(seq 1 20); do
   for g in H100 G4 A100; do
     colab new -s "$S" --gpu "$g" >> "$SFT_RUN/alloc.log" 2>&1 || true
     if colab sessions 2>&1 | grep -q "$S"; then
