@@ -15,6 +15,7 @@ PORT="${RL_LOCAL_PORT:-8445}"
 WORKERS="${RL_WORKERS:-4}"
 MAX_TOKENS="${RL_MAX_TOKENS:-2048}"
 MAX_LEN="${RL_MAX_LEN:-16384}"
+BETA="${RL_BETA:-0.03}"
 K="${COLAB_SSH_KEY:-$HOME/.ssh/id_ed25519_colab}"
 GYM_DIR="/home/code/bloom/worktrees/antigravity/bloom-grpo-gym/bloom-053/scripts/bench_gym"
 PY="${RL_PYTHON:-python3}"
@@ -50,7 +51,7 @@ subprocess.Popen(
         "--host", "127.0.0.1",
         "--port", "8000",
         "--lr", "1.5e-5",
-        "--beta", "0.02",
+        "--beta", ${BETA@Q},
         "--max-len", ${MAX_LEN@Q},
     ],
     stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env,
