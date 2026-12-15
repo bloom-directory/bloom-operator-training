@@ -45,7 +45,12 @@ cat > /tmp/colab_vram.py <<'EOF'
 import subprocess
 print("VRAM_MB:" + subprocess.check_output(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], text=True).strip().splitlines()[0])
 EOF
-vram_mb=$(timeout 120 colab exec -s "$S" -f /tmp/colab_vram.py --timeout 90 2>&1 | grep "^VRAM_MB:" | tail -1 | sed 's/^VRAM_MB://' | tr -dc '0-9')
+vram_mb=""
+for try in 1 2 3; do
+  vram_mb=$(timeout 120 colab exec -s "$S" -f /tmp/colab_vram.py --timeout 90 2>&1 | { grep "^VRAM_MB:" || true; } | tail -1 | sed 's/^VRAM_MB://' | tr -dc '0-9')
+  [ -n "$vram_mb" ] && break
+  sleep 10
+done
 vram_mb="${vram_mb:-40960}"
 echo "GPU VRAM: ${vram_mb} MiB"
 SFT_MAX_LEN=16384
