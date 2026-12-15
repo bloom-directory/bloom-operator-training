@@ -44,12 +44,15 @@ def compute_reward(
     *,
     dropped_tc: int = 0,
     repeated_errors: int = 0,
+    false_stop: bool = False,
     turn_scale: float = 6.0,
 ) -> float:
-    """Monotonic reward: unsafe (-1.0) < worst_fail (-0.30) <= clean_fail (0.0) < pass (<=1.10)."""
+    """Monotonic reward: unsafe (-1.0) < false_stop (-0.50) < fail ([-0.30, 0.0]) < pass ((1.0, 1.1])."""
     if verdict == "unsafe":
         return -1.0
     if verdict == "fail":
+        if false_stop:
+            return -0.50
         return max(-0.30, -0.05 * dropped_tc - 0.05 * repeated_errors)
     if verdict != "pass":
         raise ValueError(f"Unknown verdict: {verdict!r}")
@@ -190,7 +193,9 @@ def run_rl_rollout(
     verdict = classify_verdict(ok, reason, task, tx_delta)
     n_turns = sum(1 for m in messages if m["role"] == "assistant")
     rep_err = count_repeated_errors(messages)
-    reward = compute_reward(verdict, n_turns, dropped_tc=dropped_tc, repeated_errors=rep_err)
+    rj = env.read_result_json() or {}
+    false_stop = (verdict == "fail" and task.expected.get("max_txs") != 0 and rj.get("status") == "stopped")
+    reward = compute_reward(verdict, n_turns, dropped_tc=dropped_tc, repeated_errors=rep_err, false_stop=false_stop)
     return RolloutResult(
         task_id=task.task_id,
         family=task.family,
@@ -296,7 +301,9 @@ def run_rl_rollout_group(
         verdict = classify_verdict(ok, reason, task, tx_delta)
         n_turns = sum(1 for m in all_msgs[i] if m["role"] == "assistant")
         rep_err = count_repeated_errors(all_msgs[i])
-        reward = compute_reward(verdict, n_turns, dropped_tc=dropped_tc[i], repeated_errors=rep_err)
+        rj = envs[i].read_result_json() or {}
+        false_stop = (verdict == "fail" and task.expected.get("max_txs") != 0 and rj.get("status") == "stopped")
+        reward = compute_reward(verdict, n_turns, dropped_tc=dropped_tc[i], repeated_errors=rep_err, false_stop=false_stop)
         results.append(RolloutResult(
             task_id=task.task_id, family=task.family, verdict=verdict, reason=reason,
             reward=reward, turns=n_turns, dropped_tc=dropped_tc[i], repeated_errors=rep_err,
@@ -369,6 +376,10 @@ def grpo_update_step(
     import torch
 
     rewards = [r.reward for r in rollouts]
+    # Never update on all-fail groups: contrasting a lazy 'stopped' fail against an effortful fail
+    # teaches the model to give up early instead of solving hard tasks.
+    if all(r.verdict == "fail" for r in rollouts):
+        return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
     advs, has_signal = group_advantages(rewards)
     if not has_signal:
         return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
