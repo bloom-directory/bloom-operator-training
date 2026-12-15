@@ -62,9 +62,19 @@ if [ "$vram_mb" -lt 60000 ]; then
 fi
 
 if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
-  echo "=== [Stage 1] SKIP_SFT=1: uploading existing local v8 SFT adapter $(date +%H:%M) ==="
+  echo "=== [Stage 1] SKIP_SFT=1: uploading existing local v8 SFT adapter via SSH $(date +%H:%M) ==="
   tar -C "$SFT_RUN" -czf /tmp/sft_v8_upload.tar.gz adapter
-  colab upload -s "$S" /tmp/sft_v8_upload.tar.gz /content/sft_v8_upload.tar.gz
+  sshok=0
+  for i in 1 2 3 4 5; do
+    timeout 120 colab ssh --force -s "$S" -i "$K" -- 'echo SSH_OK' 2>&1 | grep -q SSH_OK && { sshok=1; break; }
+    sleep 15
+  done
+  [ "$sshok" = 1 ] || { echo "SSH_UPLOAD_FAILED"; exit 4; }
+  scp -i "$K" \
+    -o "ProxyCommand=colab ssh --proxy-mode --force -s $S -i $K" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=180 \
+    /tmp/sft_v8_upload.tar.gz root@colab:/content/sft_v8_upload.tar.gz
   cat > /tmp/colab_unpack_sft_v8.py <<'EOF'
 import os, subprocess
 subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
