@@ -161,7 +161,12 @@ class RLModelEngine:
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8")
-            return json.loads(raw) if raw.strip() else {}
+            if not raw.strip():
+                return {}
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return {"text": raw.strip()}
 
     def _sync_vllm_lora(self) -> None:
         """Save active 'default' LoRA adapter to disk and hot-reload into co-located vLLM (<1s)."""
