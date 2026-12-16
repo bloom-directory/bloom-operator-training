@@ -39,23 +39,62 @@ os.makedirs("/content/rl_out", exist_ok=True)
 subprocess.run(["tar", "-xzf", "/content/rl_gym_scripts.tar.gz", "-C", "/content/rl_scripts"], check=True)
 subprocess.run(["pkill", "-f", "rl_server.py"], check=False)
 subprocess.run(["pkill", "-f", "vllm"], check=False)
-time.sleep(2)
+time.sleep(3)
+
+vram_mb = int(subprocess.check_output(
+    ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], text=True
+).strip().splitlines()[0])
+vllm_url = ""
+if vram_mb >= 75000:
+    print(f"[colab_rl] VRAM={vram_mb} MiB >= 75GB: starting co-located vLLM on :8001 for ~10x faster rollouts", flush=True)
+    vllm_log = open("/content/vllm_rl.log", "w")
+    vllm_env = dict(os.environ, VLLM_ALLOW_RUNTIME_LORA_UPDATING="True")
+    vp = subprocess.Popen(
+        [
+            "vllm", "serve", ${MODEL@Q},
+            "--dtype", "bfloat16",
+            "--served-model-name", "qwen3-14b-base",
+            "--enable-lora", "--max-lora-rank", "32", "--max-loras", "2",
+            "--host", "127.0.0.1", "--port", "8001",
+            "--kv-cache-dtype", "fp8",
+            "--max-model-len", "16384",
+            "--max-num-seqs", "4",
+            "--gpu-memory-utilization", "0.38",
+            "--enable-auto-tool-choice",
+            "--tool-call-parser", "hermes",
+            "--reasoning-parser", "qwen3",
+        ],
+        stdout=vllm_log, stderr=subprocess.STDOUT, start_new_session=True, env=vllm_env,
+    )
+    for _ in range(300):
+        if vp.poll() is not None:
+            raise SystemExit("vllm_rl died: " + open("/content/vllm_rl.log").read()[-2000:])
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8001/v1/models", timeout=2).read()
+            print("VLLM_RL_READY", flush=True)
+            vllm_url = "http://127.0.0.1:8001"
+            break
+        except Exception:
+            time.sleep(3)
+    else:
+        raise SystemExit("vllm_rl timeout: " + open("/content/vllm_rl.log").read()[-1500:])
+
 log = open("/content/rl_server.log", "w")
 env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
-subprocess.Popen(
-    [
-        "python3", "/content/rl_scripts/rl_server.py",
-        "--model", ${MODEL@Q},
-        "--adapter", ${REMOTE_ADAPTER@Q},
-        "--out", "/content/rl_out",
-        "--host", "127.0.0.1",
-        "--port", "8000",
-        "--lr", "1.5e-5",
-        "--beta", ${BETA@Q},
-        "--max-len", ${MAX_LEN@Q},
-    ],
-    stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env,
-)
+cmd = [
+    "python3", "/content/rl_scripts/rl_server.py",
+    "--model", ${MODEL@Q},
+    "--adapter", ${REMOTE_ADAPTER@Q},
+    "--out", "/content/rl_out",
+    "--host", "127.0.0.1",
+    "--port", "8000",
+    "--lr", "1.5e-5",
+    "--beta", ${BETA@Q},
+    "--max-len", ${MAX_LEN@Q},
+]
+if vllm_url:
+    cmd += ["--vllm-url", vllm_url]
+subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
 for _ in range(200):
     try:
         urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2).read()

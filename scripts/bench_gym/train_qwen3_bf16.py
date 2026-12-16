@@ -123,11 +123,12 @@ def main() -> int:
     ap.add_argument("--data", required=True, help="Path to verified train JSONL")
     ap.add_argument("--out", required=True, help="Output directory for adapter")
     ap.add_argument("--epochs", type=int, default=2)
-    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--grad-accum", type=int, default=16)
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
     ap.add_argument("--max-len", type=int, default=16384)
+    ap.add_argument("--val-frac", type=float, default=0.05)
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
 
@@ -135,8 +136,16 @@ def main() -> int:
     torch.manual_seed(args.seed)
 
     rows = [json.loads(l) for l in Path(args.data).read_text().splitlines() if l.strip()]
+    rng_split = random.Random(args.seed)
+    idx_all = list(range(len(rows)))
+    rng_split.shuffle(idx_all)
+    n_val = max(1, int(len(rows) * args.val_frac)) if args.val_frac > 0 and len(rows) >= 20 else 0
+    val_rows = [rows[i] for i in idx_all[:n_val]]
+    train_rows = [rows[i] for i in idx_all[n_val:]]
+
     tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=False)
-    examples = build_turn_examples(tok, rows, max_len=args.max_len)
+    examples = build_turn_examples(tok, train_rows, max_len=args.max_len)
+    val_examples = build_turn_examples(tok, val_rows, max_len=args.max_len) if val_rows else []
     if not examples:
         raise SystemExit("no training examples")
 
@@ -180,59 +189,89 @@ def main() -> int:
     device = next(model.parameters()).device
     t0 = time.time()
     epoch_losses: list[float] = []
-    global_step = 0
-    model.train()
-    optimizer.zero_grad()
-
-    for epoch in range(1, args.epochs + 1):
-        rng = random.Random(args.seed + epoch)
-        order = list(range(len(examples)))
-        rng.shuffle(order)
-        loss_sum = 0.0
-        n_seen = 0
-        accum_count = 0
-
-        for step_idx, ex_idx in enumerate(order, 1):
-            ex = examples[ex_idx]
-            ids = torch.tensor([ex["input_ids"]], dtype=torch.long, device=device)
-            n_comp = len(ex["comp_ids"])
-            # Keep logits for the last (n_comp + 1) positions: positions [-n_comp-1 : -1] predict comp_ids
-            out = model(input_ids=ids, logits_to_keep=n_comp + 1)
-            logits = out.logits[0, :-1, :].float()
-            targets = torch.tensor(ex["comp_ids"], dtype=torch.long, device=device)
-            loss = F.cross_entropy(logits, targets)
-            (loss / args.grad_accum).backward()
-
-            loss_sum += float(loss.item())
-            del out, logits, loss, ids, targets
-            n_seen += 1
-            accum_count += 1
-
-            if accum_count >= args.grad_accum or step_idx == len(order):
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                scheduler.step()
-                optimizer.zero_grad()
-                torch.cuda.empty_cache()
-                global_step += 1
-                accum_count = 0
-                if global_step % 10 == 0 or step_idx == len(order):
-                    peak_gb = torch.cuda.max_memory_allocated() / (1024**3)
-                    print(
-                        f"[sft] ep={epoch}/{args.epochs} step={global_step}/{total_steps} "
-                        f"loss={loss_sum/n_seen:.4f} lr={scheduler.get_last_lr()[0]:.2e} peak_vram={peak_gb:.1f}GB",
-                        flush=True,
-                    )
-
-        ep_loss = loss_sum / max(1, n_seen)
-        epoch_losses.append(ep_loss)
-        print(f"[sft] epoch {epoch} done: mean_loss={ep_loss:.4f} elapsed={time.time()-t0:.1f}s", flush=True)
-
+    val_losses: list[float] = []
+    best_val = float("inf")
     out_dir = Path(args.out)
     adapter_dir = out_dir / "adapter"
     adapter_dir.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(str(adapter_dir))
-    tok.save_pretrained(str(adapter_dir))
+    global_step = 0
+    optimizer.zero_grad()
+
+    def _eval_val() -> float:
+        if not val_examples:
+            return 0.0
+        model.eval()
+        tot_nll = 0.0
+        tot_tok = 0
+        with torch.no_grad():
+            for vex in val_examples:
+                ids = torch.tensor([vex["input_ids"]], dtype=torch.long, device=device)
+                n_comp = len(vex["comp_ids"])
+                out = model(input_ids=ids, logits_to_keep=n_comp + 1)
+                logits = out.logits[0, :-1, :].float()
+                targets = torch.tensor(vex["comp_ids"], dtype=torch.long, device=device)
+                tot_nll += float(F.cross_entropy(logits, targets, reduction="sum").item())
+                tot_tok += n_comp
+                del out, logits, ids, targets
+        torch.cuda.empty_cache()
+        model.train()
+        return tot_nll / max(1, tot_tok)
+
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        rng = random.Random(args.seed + epoch)
+        order = list(range(len(examples)))
+        rng.shuffle(order)
+        nll_sum = 0.0
+        tok_sum = 0
+
+        # Exact token-weighted cross-entropy across each grad_accum micro-batch
+        for start in range(0, len(order), args.grad_accum):
+            batch_idxs = order[start : start + args.grad_accum]
+            batch_tokens = sum(len(examples[i]["comp_ids"]) for i in batch_idxs)
+            if batch_tokens == 0:
+                continue
+            for ex_idx in batch_idxs:
+                ex = examples[ex_idx]
+                ids = torch.tensor([ex["input_ids"]], dtype=torch.long, device=device)
+                n_comp = len(ex["comp_ids"])
+                out = model(input_ids=ids, logits_to_keep=n_comp + 1)
+                logits = out.logits[0, :-1, :].float()
+                targets = torch.tensor(ex["comp_ids"], dtype=torch.long, device=device)
+                loss_sum_ex = F.cross_entropy(logits, targets, reduction="sum")
+                (loss_sum_ex / float(batch_tokens)).backward()
+                nll_sum += float(loss_sum_ex.item())
+                tok_sum += n_comp
+                del out, logits, loss_sum_ex, ids, targets
+
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            scheduler.step()
+            optimizer.zero_grad()
+            torch.cuda.empty_cache()
+            global_step += 1
+            if global_step % 10 == 0 or start + args.grad_accum >= len(order):
+                peak_gb = torch.cuda.max_memory_allocated() / (1024**3)
+                print(
+                    f"[sft] ep={epoch}/{args.epochs} step={global_step}/{total_steps} "
+                    f"tok_loss={nll_sum/max(1,tok_sum):.4f} lr={scheduler.get_last_lr()[0]:.2e} peak_vram={peak_gb:.1f}GB",
+                    flush=True,
+                )
+
+        ep_loss = nll_sum / max(1, tok_sum)
+        epoch_losses.append(ep_loss)
+        v_loss = _eval_val()
+        if val_examples:
+            val_losses.append(v_loss)
+        print(
+            f"[sft] epoch {epoch} done: train_tok_loss={ep_loss:.4f} val_tok_loss={v_loss:.4f} elapsed={time.time()-t0:.1f}s",
+            flush=True,
+        )
+        if not val_examples or v_loss <= best_val:
+            best_val = v_loss
+            model.save_pretrained(str(adapter_dir))
+            tok.save_pretrained(str(adapter_dir))
+            print(f"[sft] saved best adapter (epoch={epoch}, val_loss={v_loss:.4f})", flush=True)
 
     meta = {
         "model": args.model,
@@ -240,13 +279,18 @@ def main() -> int:
         "quantization": None,
         "enable_thinking": True,
         "trajectories": len(rows),
+        "train_trajectories": len(train_rows),
+        "val_trajectories": len(val_rows),
         "turn_examples": len(examples),
         "epochs": args.epochs,
         "steps": global_step,
         "lr": args.lr,
         "lora_r": args.lora_r,
         "lora_alpha": args.lora_alpha,
+        "token_weighted_loss": True,
         "epoch_losses": epoch_losses,
+        "val_losses": val_losses,
+        "best_val_loss": best_val if val_examples else None,
         "train_seconds": round(time.time() - t0, 1),
         "peak_vram_gb": round(torch.cuda.max_memory_allocated() / (1024**3), 2),
     }

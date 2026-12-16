@@ -16,9 +16,13 @@ import argparse
 import http.server
 import json
 import re
+import shutil
 import socketserver
 import threading
 import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -138,10 +142,82 @@ class RLModelEngine:
         self.optimizer = torch.optim.AdamW(
             [p for p in self.model.parameters() if p.requires_grad], lr=args.lr, weight_decay=0.01
         )
-        print("[rl_server] ready! (ref_adapter=" + str("ref" in getattr(self.model, "peft_config", {})) + ")", flush=True)
+        self.vllm_url = (getattr(args, "vllm_url", "") or "").rstrip("/")
+        self.vllm_lora_name = getattr(args, "vllm_lora_name", "bloom-student") or "bloom-student"
+        self._live_lora_dir: Path | None = None
+        if self.vllm_url:
+            self._sync_vllm_lora()
+        print(
+            f"[rl_server] ready! (ref_adapter={'ref' in getattr(self.model, 'peft_config', {})} vllm={self.vllm_url or 'off'})",
+            flush=True,
+        )
+
+    def _vllm_post(self, path: str, obj: dict[str, Any], timeout: int = 300) -> dict[str, Any]:
+        req = urllib.request.Request(
+            self.vllm_url + path,
+            data=json.dumps(obj).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer dummy"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+
+    def _sync_vllm_lora(self) -> None:
+        """Save active 'default' LoRA adapter to disk and hot-reload into co-located vLLM (<1s)."""
+        if not self.vllm_url or self.mock:
+            return
+        t0 = time.time()
+        new_dir = Path(self.args.out) / f"_live_lora_s{self.step_count}_{int(t0 * 1000)}"
+        new_dir.mkdir(parents=True, exist_ok=True)
+        if hasattr(self.model, "set_adapter"):
+            self.model.set_adapter("default")
+        try:
+            self.model.save_pretrained(str(new_dir), selected_adapters=["default"])
+        except TypeError:
+            self.model.save_pretrained(str(new_dir))
+        try:
+            self._vllm_post("/v1/unload_lora_adapter", {"lora_name": self.vllm_lora_name}, timeout=30)
+        except Exception:
+            pass
+        self._vllm_post(
+            "/v1/load_lora_adapter",
+            {"lora_name": self.vllm_lora_name, "lora_path": str(new_dir)},
+            timeout=60,
+        )
+        prev = self._live_lora_dir
+        self._live_lora_dir = new_dir
+        if prev is not None and prev.exists():
+            shutil.rmtree(prev, ignore_errors=True)
+        print(f"[rl_server] vLLM LoRA hot-reloaded (step={self.step_count}, {time.time()-t0:.2f}s)", flush=True)
+
+    def _vllm_chat(self, msgs: list[dict[str, Any]], temperature: float, max_tokens: int) -> dict[str, Any]:
+        clean_msgs = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in msgs]
+        body: dict[str, Any] = {
+            "model": self.vllm_lora_name,
+            "messages": clean_msgs,
+            "tools": [BASH_TOOL],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if temperature > 0.0:
+            body["top_p"] = 0.95
+        resp = self._vllm_post("/v1/chat/completions", body, timeout=300)
+        msg = (resp.get("choices") or [{}])[0].get("message") or {}
+        content = msg.get("content") or ""
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls and "<tool_call>" in content:
+            content, tool_calls = _extract_fallback_tool_calls(content, len(msgs))
+        out_msg: dict[str, Any] = {"role": "assistant", "content": content}
+        if reasoning:
+            out_msg["reasoning_content"] = reasoning
+        if tool_calls:
+            out_msg["tool_calls"] = tool_calls
+        return {"choices": [{"index": 0, "message": out_msg}]}
 
     def generate_batch(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Generate one turn for B rollouts in a single left-padded GPU forward pass (~3.3x speedup)."""
+        """Generate one turn for B rollouts via co-located vLLM (~10x faster) or HF fallback."""
         reqs = payload.get("requests") or []
         temperature = float(payload.get("temperature", 0.7))
         max_tokens = int(payload.get("max_tokens", 2048))
@@ -154,6 +230,10 @@ class RLModelEngine:
                     for _ in reqs
                 ]
             }
+        if self.vllm_url:
+            with ThreadPoolExecutor(max_workers=len(reqs)) as pool:
+                futs = [pool.submit(self._vllm_chat, r.get("messages") or [], temperature, max_tokens) for r in reqs]
+                return {"responses": [f.result() for f in futs]}
 
         with self.lock:
             self.model.eval()
@@ -211,6 +291,8 @@ class RLModelEngine:
                     "message": {"role": "assistant", "content": "mock reply", "reasoning_content": "mock think"},
                 }],
             }
+        if self.vllm_url:
+            return self._vllm_chat(messages, temperature, max_tokens)
 
         with self.lock:
             self.model.eval()
@@ -280,6 +362,8 @@ class RLModelEngine:
             )
             if metrics.get("skipped", 0.0) == 0.0:
                 self.step_count += 1
+                if self.vllm_url:
+                    self._sync_vllm_lora()
             metrics["step"] = float(self.step_count)
             return metrics
 
@@ -350,6 +434,8 @@ def main() -> int:
     ap.add_argument("--beta", type=float, default=0.02)
     ap.add_argument("--clip-eps", type=float, default=0.2)
     ap.add_argument("--max-len", type=int, default=16384)
+    ap.add_argument("--vllm-url", default="", help="Optional co-located vLLM URL for ~10x faster batched rollouts with LoRA hot-reload")
+    ap.add_argument("--vllm-lora-name", default="bloom-student")
     ap.add_argument("--mock-tiny", action="store_true")
     args = ap.parse_args()
 
