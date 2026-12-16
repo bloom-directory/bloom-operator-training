@@ -13,6 +13,7 @@ DATA="/data/bloom-operator-runs/syn-gym-v10/train_v10.jsonl"
 SFT_RUN="/data/bloom-operator-runs/qwen3-14b-syn-v10"
 RL_RUN="/data/bloom-operator-runs/qwen3-14b-rl-v3"
 RL_STEPS="${1:-40}"
+SKIP_SFT="${SKIP_SFT:-0}"
 PORT="${EVAL_PORT:-8448}"
 
 mkdir -p "$SFT_RUN" "$RL_RUN"
@@ -38,11 +39,34 @@ for i in $(seq 1 20); do
 done
 [ "$ok" = 1 ] || { echo "NO_CAPACITY"; exit 1; }
 
-echo "=== [Stage 1] Token-weighted BF16 LoRA SFT v10 (lr=5e-5, val-best) $(date +%H:%M) ==="
-colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
-colab upload -s "$S" "$DATA" /content/train_v10.jsonl
+if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
+  echo "=== [Stage 1] SKIP_SFT=1: uploading existing local SFT v10 adapter via scp $(date +%H:%M) ==="
+  tar -C "$SFT_RUN" -czf /tmp/sft_v10_upload.tar.gz adapter
+  sshok=0
+  for i in 1 2 3 4 5; do
+    timeout 120 colab ssh --force -s "$S" -i "$K" -- 'echo SSH_OK' 2>&1 | grep -q SSH_OK && { sshok=1; break; }
+    sleep 15
+  done
+  [ "$sshok" = 1 ] || { echo "SSH_UPLOAD_FAILED"; exit 4; }
+  scp -i "$K" \
+    -o "ProxyCommand=colab ssh --proxy-mode --force -s $S -i $K" \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=180 \
+    /tmp/sft_v10_upload.tar.gz root@colab:/content/sft_v10_upload.tar.gz
+  cat > /tmp/colab_unpack_sft_v10.py <<'EOF'
+import os, subprocess
+subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
+os.makedirs("/content/runs/qwen3-14b-syn-v10", exist_ok=True)
+subprocess.run(["tar", "-xzf", "/content/sft_v10_upload.tar.gz", "-C", "/content/runs/qwen3-14b-syn-v10"], check=True)
+print("SFT_V10_UPLOADED", flush=True)
+EOF
+  timeout 600 colab exec -s "$S" -f /tmp/colab_unpack_sft_v10.py --timeout 540
+else
+  echo "=== [Stage 1] Token-weighted BF16 LoRA SFT v10 (lr=5e-5, val-best) $(date +%H:%M) ==="
+  colab upload -s "$S" "$GYM/train_qwen3_bf16.py" /content/train_qwen3_bf16.py
+  colab upload -s "$S" "$DATA" /content/train_v10.jsonl
 
-cat > /tmp/colab_launch_sft_v10.py <<'EOF'
+  cat > /tmp/colab_launch_sft_v10.py <<'EOF'
 import os, subprocess
 from pathlib import Path
 subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
@@ -71,30 +95,31 @@ subprocess.Popen(
 )
 print("SFT_V10_LAUNCHED", flush=True)
 EOF
-timeout 1200 colab exec -s "$S" -f /tmp/colab_launch_sft_v10.py --timeout 900
+  timeout 1200 colab exec -s "$S" -f /tmp/colab_launch_sft_v10.py --timeout 900
 
-while true; do
-  out=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 90 2>&1 || true)
-  status=$(echo "$out" | { grep "STATUS:" || true; } | tail -1 || true)
-  echo "$(date +%H:%M) $status"
-  if echo "$status" | grep -q "STATUS:DONE"; then break; fi
-  if echo "$status" | grep -q "STATUS:FAILED"; then echo "$out" | tail -40; exit 2; fi
-  sleep 45
-done
-
-# Download SFT v10 adapter backup
-parts=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_list_parts.py" --timeout 90 2>&1 | { grep "^PARTS:" || true; } | tail -1 | sed 's/^PARTS://')
-rm -f "$SFT_RUN"/part_* "$SFT_RUN/adapter.tar.gz"
-for p in $parts; do
-  bn=$(basename "$p")
-  for try in 1 2 3; do
-    timeout 120 colab download -s "$S" "$p" "$SFT_RUN/$bn" && break
-    sleep 5
+  while true; do
+    out=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_poll_train.py" --timeout 90 2>&1 || true)
+    status=$(echo "$out" | { grep "STATUS:" || true; } | tail -1 || true)
+    echo "$(date +%H:%M) $status"
+    if echo "$status" | grep -q "STATUS:DONE"; then break; fi
+    if echo "$status" | grep -q "STATUS:FAILED"; then echo "$out" | tail -40; exit 2; fi
+    sleep 45
   done
-done
-cat "$SFT_RUN"/part_* > "$SFT_RUN/adapter.tar.gz"
-tar -xzf "$SFT_RUN/adapter.tar.gz" -C "$SFT_RUN"
-cat "$SFT_RUN/train.json"
+
+  # Download SFT v10 adapter backup
+  parts=$(timeout 120 colab exec -s "$S" -f "$GYM/colab_list_parts.py" --timeout 90 2>&1 | { grep "^PARTS:" || true; } | tail -1 | sed 's/^PARTS://')
+  rm -f "$SFT_RUN"/part_* "$SFT_RUN/adapter.tar.gz"
+  for p in $parts; do
+    bn=$(basename "$p")
+    for try in 1 2 3; do
+      timeout 120 colab download -s "$S" "$p" "$SFT_RUN/$bn" && break
+      sleep 5
+    done
+  done
+  cat "$SFT_RUN"/part_* > "$SFT_RUN/adapter.tar.gz"
+  tar -xzf "$SFT_RUN/adapter.tar.gz" -C "$SFT_RUN"
+  cat "$SFT_RUN/train.json"
+fi
 
 echo "=== [Stage 2] vLLM-accelerated 4-worker GRPO RL ($RL_STEPS steps) $(date +%H:%M) ==="
 RL_BETA=0.03 RL_LOCAL_PORT="$PORT" bash "$GYM/colab_run_rl.sh" "$S" "/content/runs/qwen3-14b-syn-v10/adapter" "$RL_RUN" "$RL_STEPS" "Qwen/Qwen3-14B"

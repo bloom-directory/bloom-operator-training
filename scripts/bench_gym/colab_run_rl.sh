@@ -94,8 +94,10 @@ cmd = [
 ]
 if vllm_url:
     cmd += ["--vllm-url", vllm_url]
-subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+rp = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
 for _ in range(200):
+    if rp.poll() is not None:
+        raise SystemExit("rl_server died: " + open("/content/rl_server.log").read()[-2500:])
     try:
         urllib.request.urlopen("http://127.0.0.1:8000/v1/models", timeout=2).read()
         print("RL_SERVER_READY", flush=True)
@@ -107,7 +109,7 @@ else:
 EOF
 
 echo "[2/5] Starting GPU rl_server.py on Colab..."
-timeout 660 colab exec -s "$SESSION" -f /tmp/colab_start_rl_server.py --timeout 600
+timeout 960 colab exec -s "$SESSION" -f /tmp/colab_start_rl_server.py --timeout 900
 
 echo "[3/5] Opening SSH tunnel via ProxyCommand..."
 sshok=0
