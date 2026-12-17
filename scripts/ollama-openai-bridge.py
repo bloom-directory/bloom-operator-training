@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Tiny OpenAI /v1/chat/completions -> Ollama /api/chat bridge (with think=true & tool_calls).
+"""OpenAI /v1/chat/completions -> Ollama /api/chat bridge for Qwen3 Bloom operator models.
 
-Works around Ollama's /v1/chat/completions shim dropping tool_calls after <think> on
-custom Qwen3 GGUFs while native /api/chat (think=true) parses them cleanly.
+Fixes three Ollama /v1/chat/completions issues on custom Qwen3 GGUFs:
+1. Uses native /api/chat with think=true and explicit num_ctx=16384 so context never truncates at 4k.
+2. Recovers <think>...</think> and <tool_call>{...}</tool_call> if Ollama leaks them into content.
+3. Never returns an empty assistant message when thinking/content exists.
 """
 from __future__ import annotations
 
 import http.server
 import json
 import os
+import re
 import socketserver
 import time
 import urllib.request
@@ -16,6 +19,45 @@ import uuid
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 PORT = int(os.environ.get("BRIDGE_PORT", "11435"))
+DEFAULT_NUM_CTX = int(os.environ.get("BLOOM_CONTEXT", "16384"))
+
+
+def _extract_fallback_tool_calls(content: str) -> tuple[str, list[dict]]:
+    if "<tool_call>" not in content:
+        return content, []
+    matches = list(re.finditer(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content, re.DOTALL))
+    if not matches:
+        m = re.search(r"<tool_call>\s*(\{.*)", content, re.DOTALL)
+        if m:
+            matches = [m]
+    recovered = []
+    for idx, m in enumerate(matches):
+        raw = m.group(1).strip().replace("\\'", "'")
+        obj = None
+        for cand in (raw, raw + '"}', raw + '"}}'):
+            try:
+                parsed = json.loads(cand, strict=False)
+                if isinstance(parsed, dict) and "name" in parsed:
+                    obj = parsed
+                    break
+            except json.JSONDecodeError:
+                continue
+        if obj is not None:
+            args = obj.get("arguments", {})
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args, strict=False)
+                except json.JSONDecodeError:
+                    args = {"command": args}
+            recovered.append({
+                "id": f"call_{uuid.uuid4().hex[:8]}_{idx}",
+                "type": "function",
+                "function": {"name": str(obj.get("name", "bash")), "arguments": json.dumps(args)},
+            })
+    if not recovered:
+        return content, []
+    stripped = re.sub(r"<tool_call>.*?(?:</tool_call>|$)", "", content, flags=re.DOTALL).strip()
+    return stripped, recovered
 
 
 def _to_ollama_msgs(msgs: list[dict]) -> list[dict]:
@@ -53,13 +95,15 @@ def _call_ollama(body: dict) -> dict:
     }
     if body.get("tools"):
         payload["tools"] = body["tools"]
-    opts: dict = {}
+    opts: dict = {
+        "num_ctx": DEFAULT_NUM_CTX,
+        "repeat_penalty": 1.0,
+    }
     if "temperature" in body and body["temperature"] is not None:
         opts["temperature"] = body["temperature"]
     if "max_tokens" in body and body["max_tokens"]:
         opts["num_predict"] = body["max_tokens"]
-    if opts:
-        payload["options"] = opts
+    payload["options"] = opts
     req = urllib.request.Request(
         f"{OLLAMA_URL}/api/chat",
         data=json.dumps(payload).encode("utf-8"),
@@ -74,6 +118,15 @@ def _to_openai_msg(ol: dict) -> tuple[dict, str]:
     msg = ol.get("message") or {}
     content = msg.get("content") or ""
     thinking = msg.get("thinking") or ""
+
+    # Separate leaked <think>...</think> if Ollama didn't split it
+    if "<think>" in content and "</think>" in content:
+        m = re.search(r"<think>(.*?)</think>", content, re.DOTALL)
+        if m:
+            if not thinking:
+                thinking = m.group(1).strip()
+            content = (content[:m.start()] + content[m.end():]).strip()
+
     raw_tcs = msg.get("tool_calls") or []
     tcs = []
     for idx, tc in enumerate(raw_tcs):
@@ -87,13 +140,22 @@ def _to_openai_msg(ol: dict) -> tuple[dict, str]:
                 "arguments": args if isinstance(args, str) else json.dumps(args),
             },
         })
-    out: dict = {"role": "assistant", "content": "" if tcs else content.strip()}
+    if not tcs and "<tool_call>" in content:
+        content, tcs = _extract_fallback_tool_calls(content)
+
+    # When tool calls exist, any leftover text in content before tool_calls is thinking
+    if tcs and not thinking and content.strip():
+        thinking = content.strip()
+        content = ""
+
+    out: dict = {"role": "assistant", "content": content.strip()}
     if thinking:
         out["reasoning_content"] = thinking
-    elif tcs and content.strip():
-        out["reasoning_content"] = content.strip()
     if tcs:
         out["tool_calls"] = tcs
+    elif not out["content"] and thinking:
+        # Never return a completely blank assistant turn to Pi
+        out["content"] = thinking
     return out, ("tool_calls" if tcs else "stop")
 
 
@@ -163,5 +225,5 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     socketserver.TCPServer.allow_reuse_address = True
     httpd = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), Handler)
-    print(f"[ollama-openai-bridge] listening on http://127.0.0.1:{PORT} -> {OLLAMA_URL}/api/chat", flush=True)
+    print(f"[ollama-openai-bridge] listening on http://127.0.0.1:{PORT} -> {OLLAMA_URL}/api/chat (num_ctx={DEFAULT_NUM_CTX})", flush=True)
     httpd.serve_forever()
