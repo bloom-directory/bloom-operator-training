@@ -13,6 +13,8 @@ if [[ -z "$PI_BIN" ]]; then
 fi
 
 OLLAMA_URL="${OLLAMA_URL:-http://127.0.0.1:11434}"
+BRIDGE_PORT="${BRIDGE_PORT:-11435}"
+BRIDGE_URL="http://127.0.0.1:${BRIDGE_PORT}"
 OLLAMA_MODEL="${OLLAMA_MODEL:-bloom-operator:v10}"
 CONTEXT="${BLOOM_CONTEXT:-16384}"
 MAX_TOKENS="${BLOOM_MAX_TOKENS:-2048}"
@@ -20,6 +22,16 @@ MAX_TOKENS="${BLOOM_MAX_TOKENS:-2048}"
 if ! curl -sf "${OLLAMA_URL}/api/tags" | grep -q "\"${OLLAMA_MODEL}\""; then
     echo "Ollama model '${OLLAMA_MODEL}' not found at ${OLLAMA_URL}." >&2
     exit 1
+fi
+
+if ! curl -sf "${BRIDGE_URL}/v1/models" >/dev/null 2>&1; then
+    mkdir -p runs/serve
+    nohup env OLLAMA_URL="$OLLAMA_URL" BRIDGE_PORT="$BRIDGE_PORT" python3 scripts/ollama-openai-bridge.py \
+        > runs/serve/ollama-bridge.log 2>&1 &
+    for _ in $(seq 1 20); do
+        curl -sf "${BRIDGE_URL}/v1/models" >/dev/null 2>&1 && break
+        sleep 0.2
+    done
 fi
 
 PI_CONFIG_DIR="$PWD/runs/pi-ollama-config"
@@ -40,7 +52,7 @@ cat << EOF > "$PI_CONFIG_DIR/models.json"
   "providers": {
     "bloom-ollama": {
       "name": "Bloom Local Ollama",
-      "baseUrl": "${OLLAMA_URL}/v1",
+      "baseUrl": "${BRIDGE_URL}/v1",
       "api": "openai-completions",
       "apiKey": "ollama",
       "models": [
@@ -57,10 +69,11 @@ cat << EOF > "$PI_CONFIG_DIR/models.json"
 }
 EOF
 
-SYSTEM_PROMPT="You are an autonomous operator inside a Linux environment with Bloom. Use the \`bash\` tool to inspect Bloom via \`bloom vfs\` and run commands.
-- Printing text or JSON in chat does not run commands; always use \`bash\`.
-- Read \`bloom vfs cat /AGENTS.md\` before acting on Bloom.
-- Bloom requires a human signature before any funds move."
+SYSTEM_PROMPT="You are an autonomous operator inside a Linux container. Use the \`bash\` tool to inspect files and run commands.
+- Printing text or JSON in chat does not create files or run commands; always use \`bash\`.
+- Be concise and batch read-only commands into one \`bash\` call.
+
+This machine uses Bloom: \`bloom vfs cat /AGENTS.md\` explains it. Bloom requires a human signature before any funds move."
 
 export PI_CODING_AGENT_DIR="$PI_CONFIG_DIR"
 export RUST_LOG=${RUST_LOG:-error}
