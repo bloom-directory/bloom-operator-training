@@ -44,7 +44,8 @@ if colab sessions 2>&1 | grep -q "$S"; then
   echo "REUSING existing session $S $(date +%H:%M)"
 else
   ok=0
-  for i in $(seq 1 20); do
+  ALLOC_ROUNDS="${ALLOC_ROUNDS:-100}"
+  for i in $(seq 1 "$ALLOC_ROUNDS"); do
     for g in G4 H100 A100; do
       colab new -s "$S" --gpu "$g" >> "$SFT_RUN/alloc.log" 2>&1 || true
       if colab sessions 2>&1 | grep -q "$S"; then
