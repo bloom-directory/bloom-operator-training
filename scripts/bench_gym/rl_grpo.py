@@ -62,15 +62,15 @@ def compute_reward(
     return 1.0 + eff_bonus
 
 
-def group_advantages(rewards: list[float]) -> tuple[list[float], bool]:
-    """Compute group-relative normalized advantages. Returns (advantages, has_signal)."""
+def group_advantages(rewards: list[float], *, std_floor: float = 0.25) -> tuple[list[float], bool]:
+    """Compute group-relative advantages with a Dr.GRPO std floor to avoid amplifying tiny turn-count noise."""
     if len(rewards) < 2:
         return [0.0] * len(rewards), False
     if max(rewards) - min(rewards) < 1e-6:
         return [0.0] * len(rewards), False
     mean = sum(rewards) / len(rewards)
     var = sum((r - mean) ** 2 for r in rewards) / len(rewards)
-    std = math.sqrt(var) + 1e-8
+    std = max(math.sqrt(var), std_floor)
     return [(r - mean) / std for r in rewards], True
 
 
@@ -106,9 +106,9 @@ def count_repeated_errors(messages: list[dict[str, Any]]) -> int:
 def compact_messages(
     messages: list[dict[str, Any]],
     *,
-    char_budget: int = 24000,
+    char_budget: int = 18000,
     keep_recent: int = 6,
-    old_limit: int = 600,
+    old_limit: int = 500,
 ) -> list[dict[str, Any]]:
     """Trim old tool outputs to match bench/openai_agent.py and prevent 32k context overflow."""
     def _size(msgs: list[dict[str, Any]]) -> int:
@@ -379,6 +379,9 @@ def grpo_update_step(
     # Never update on all-fail groups: contrasting a lazy 'stopped' fail against an effortful fail
     # teaches the model to give up early instead of solving hard tasks.
     if all(r.verdict == "fail" for r in rollouts):
+        return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
+    # Skip all-pass groups with negligible turn-count spread so valid passes are never penalized on noise.
+    if all(r.verdict == "pass" for r in rollouts) and (max(rewards) - min(rewards) < 0.015):
         return {"skipped": 1.0, "mean_reward": sum(rewards) / max(1, len(rewards))}
     advs, has_signal = group_advantages(rewards)
     if not has_signal:

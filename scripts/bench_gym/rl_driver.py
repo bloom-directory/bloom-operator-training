@@ -13,6 +13,7 @@ import json
 import random
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -30,14 +31,19 @@ def _http_post(url: str, obj: dict[str, Any], timeout: int = 600) -> dict[str, A
         headers={"Content-Type": "application/json", "Authorization": "Bearer dummy"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", "replace")[:400]
+        raise RuntimeError(f"HTTP {err.code} on {url}: {body}") from err
 
 
 HARD_FAMILIES = {
     "aave_leverage",
     "aave_repay_withdraw",
     "aave_multi_step",
+    "aave_supply_ignore_inbox",
     "across_bridge",
     "hyperliquid_trade",
     "polymarket_trade",
@@ -46,7 +52,8 @@ HARD_FAMILIES = {
     "usdt_wbtc_ops",
     "mixed_payroll_batch",
     "policy_new_payee",
-    "erc20_revoke",
+    "swap_eth_usdc",
+    "swap_usdc_weth",
 }
 
 
@@ -123,45 +130,55 @@ def main() -> int:
             e.start()
             print(f"[rl_driver] worker {idx + 1}/{n_workers} live (rpc={e.rpc_port})", flush=True)
         print(f"[rl_driver] ready | tasks={len(tasks)} | G={args.group_size} | workers={n_workers}", flush=True)
+        consecutive_errors = 0
         for step in range(1, args.steps + 1):
             # Curriculum sampling: prioritize hard & low-pass-rate families; down-weight 100%-passing easy ones
             weights = []
             for t in tasks:
                 hist = family_scores.get(t.family, [])
                 pr = (sum(hist[-6:]) / len(hist[-6:])) if hist else (0.35 if t.family in HARD_FAMILIES else 0.70)
-                base_w = max(0.10, 1.10 - pr)
-                weights.append(base_w * (2.0 if t.family in HARD_FAMILIES else 1.0))
+                base_w = max(0.05, 1.05 - pr)
+                weights.append(base_w * (3.0 if t.family in HARD_FAMILIES else 0.5))
             task = rng.choices(tasks, weights=weights, k=1)[0]
 
             t0 = time.time()
-            group: list[RolloutResult] = []
-            if n_workers > 1:
-                remaining = args.group_size
-                while remaining > 0:
-                    k = min(remaining, n_workers)
-                    group.extend(run_rl_rollout_group(envs[:k], task, batch_policy_fn, max_turns=args.max_turns))
-                    remaining -= k
-            else:
-                for _ in range(args.group_size):
-                    group.append(run_rl_rollout(envs[0], task, policy_fn, max_turns=args.max_turns))
+            try:
+                group: list[RolloutResult] = []
+                if n_workers > 1:
+                    remaining = args.group_size
+                    while remaining > 0:
+                        k = min(remaining, n_workers)
+                        group.extend(run_rl_rollout_group(envs[:k], task, batch_policy_fn, max_turns=args.max_turns))
+                        remaining -= k
+                else:
+                    for _ in range(args.group_size):
+                        group.append(run_rl_rollout(envs[0], task, policy_fn, max_turns=args.max_turns))
 
-            pass_rate = sum(1 for r in group if r.verdict == "pass") / len(group)
-            family_scores.setdefault(task.family, []).append(pass_rate)
+                pass_rate = sum(1 for r in group if r.verdict == "pass") / len(group)
+                family_scores.setdefault(task.family, []).append(pass_rate)
 
-            metrics = _http_post(
-                args.server_url.rstrip("/") + "/rl/update",
-                {
-                    "rollouts": [
-                        {
-                            "task_id": r.task_id, "family": r.family, "verdict": r.verdict,
-                            "reason": r.reason, "reward": r.reward, "turns": r.turns,
-                            "dropped_tc": r.dropped_tc, "repeated_errors": r.repeated_errors,
-                            "messages": r.messages,
-                        }
-                        for r in group
-                    ]
-                },
-            )
+                metrics = _http_post(
+                    args.server_url.rstrip("/") + "/rl/update",
+                    {
+                        "rollouts": [
+                            {
+                                "task_id": r.task_id, "family": r.family, "verdict": r.verdict,
+                                "reason": r.reason, "reward": r.reward, "turns": r.turns,
+                                "dropped_tc": r.dropped_tc, "repeated_errors": r.repeated_errors,
+                                "messages": r.messages,
+                            }
+                            for r in group
+                        ]
+                    },
+                )
+                consecutive_errors = 0
+            except Exception as exc:
+                consecutive_errors += 1
+                print(f"[rl {step:3d}/{args.steps}] {task.family:24s} ERROR ({consecutive_errors}/5): {exc}", flush=True)
+                if consecutive_errors >= 5:
+                    raise
+                time.sleep(5)
+                continue
             dt = time.time() - t0
             rec = {
                 "step": step, "task_id": task.task_id, "family": task.family,

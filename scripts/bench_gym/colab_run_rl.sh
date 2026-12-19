@@ -57,9 +57,9 @@ if vram_mb >= 75000:
             "--enable-lora", "--max-lora-rank", "32", "--max-loras", "2",
             "--host", "127.0.0.1", "--port", "8001",
             "--kv-cache-dtype", "fp8",
-            "--max-model-len", "16384",
+            "--max-model-len", "20480",
             "--max-num-seqs", "4",
-            "--gpu-memory-utilization", "0.38",
+            "--gpu-memory-utilization", "0.42",
             "--enable-auto-tool-choice",
             "--tool-call-parser", "hermes",
             "--reasoning-parser", "qwen3",
@@ -157,6 +157,17 @@ EOF
 cat > /tmp/colab_sync_rl_ckpt.sh <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
+mkdir -p ${OUT_DIR@Q}/adapter
+timeout 180 colab exec -s ${SESSION@Q} -c 'import subprocess; subprocess.run(["tar", "-C", "/content/rl_out/adapter", "-czf", "/content/rl_adapter_out.tar.gz", "."], check=True); print("PACKED")' --timeout 150
+if scp -i ${K@Q} \
+  -o "ProxyCommand=colab ssh --proxy-mode --force -s ${SESSION@Q} -i ${K@Q}" \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o ConnectTimeout=120 \
+  root@colab:/content/rl_adapter_out.tar.gz ${OUT_DIR@Q}/adapter.tar.gz; then
+  tar -xzf ${OUT_DIR@Q}/adapter.tar.gz -C ${OUT_DIR@Q}/adapter
+  echo "Synced RL adapter via scp (step=\${STEP:-final}) to ${OUT_DIR}/adapter"
+  exit 0
+fi
 parts=\$(timeout 180 colab exec -s ${SESSION@Q} -f /tmp/colab_pack_rl_out.py --timeout 150 2>&1 | grep "^PARTS:" | tail -1 | sed 's/^PARTS://')
 [ -n "\$parts" ] || { echo "NO_PARTS"; exit 1; }
 rm -f ${OUT_DIR@Q}/rl_part_* ${OUT_DIR@Q}/adapter.tar.gz
@@ -168,7 +179,6 @@ for p in \$parts; do
   done
 done
 cat ${OUT_DIR@Q}/rl_part_* > ${OUT_DIR@Q}/adapter.tar.gz
-mkdir -p ${OUT_DIR@Q}/adapter
 tar -xzf ${OUT_DIR@Q}/adapter.tar.gz -C ${OUT_DIR@Q}/adapter
 echo "Synced RL adapter checkpoint (step=\${STEP:-final}) to ${OUT_DIR}/adapter"
 EOF

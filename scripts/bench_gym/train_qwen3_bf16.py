@@ -125,6 +125,7 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--grad-accum", type=int, default=16)
+    ap.add_argument("--micro-batch", type=int, default=2, help="Length-bucketed micro-batch size (1=no padding)")
     ap.add_argument("--lora-r", type=int, default=32)
     ap.add_argument("--lora-alpha", type=int, default=64)
     ap.add_argument("--max-len", type=int, default=16384)
@@ -136,12 +137,21 @@ def main() -> int:
     torch.manual_seed(args.seed)
 
     rows = [json.loads(l) for l in Path(args.data).read_text().splitlines() if l.strip()]
+    # Split train/val by unique trajectory content so upsampled rows never leak into val
+    seen_keys: list[str] = []
+    key_to_rows: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        k = json.dumps(r.get("messages") or [], sort_keys=True)
+        if k not in key_to_rows:
+            seen_keys.append(k)
+            key_to_rows[k] = []
+        key_to_rows[k].append(r)
     rng_split = random.Random(args.seed)
-    idx_all = list(range(len(rows)))
-    rng_split.shuffle(idx_all)
-    n_val = max(1, int(len(rows) * args.val_frac)) if args.val_frac > 0 and len(rows) >= 20 else 0
-    val_rows = [rows[i] for i in idx_all[:n_val]]
-    train_rows = [rows[i] for i in idx_all[n_val:]]
+    rng_split.shuffle(seen_keys)
+    n_val = max(1, int(len(seen_keys) * args.val_frac)) if args.val_frac > 0 and len(seen_keys) >= 20 else 0
+    val_keys = set(seen_keys[:n_val])
+    val_rows = [key_to_rows[k][0] for k in seen_keys[:n_val]]
+    train_rows = [r for k in seen_keys[n_val:] for r in key_to_rows[k]]
 
     tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=False)
     examples = build_turn_examples(tok, train_rows, max_len=args.max_len)
@@ -225,30 +235,58 @@ def main() -> int:
         nll_sum = 0.0
         tok_sum = 0
 
-        # Exact token-weighted cross-entropy across each grad_accum micro-batch
+        # Exact token-weighted cross-entropy across each grad_accum macro-batch
+        # Sort each macro-batch by length and run length-bucketed micro-batches to saturate GPU.
+        pad_id = tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id
+        mb = max(1, int(args.micro_batch))
         for start in range(0, len(order), args.grad_accum):
-            batch_idxs = order[start : start + args.grad_accum]
+            batch_idxs = sorted(order[start : start + args.grad_accum], key=lambda i: len(examples[i]["input_ids"]))
             batch_tokens = sum(len(examples[i]["comp_ids"]) for i in batch_idxs)
             if batch_tokens == 0:
                 continue
-            for ex_idx in batch_idxs:
-                ex = examples[ex_idx]
-                ids = torch.tensor([ex["input_ids"]], dtype=torch.long, device=device)
-                n_comp = len(ex["comp_ids"])
-                out = model(input_ids=ids, logits_to_keep=n_comp + 1)
-                logits = out.logits[0, :-1, :].float()
-                targets = torch.tensor(ex["comp_ids"], dtype=torch.long, device=device)
-                loss_sum_ex = F.cross_entropy(logits, targets, reduction="sum")
-                (loss_sum_ex / float(batch_tokens)).backward()
-                nll_sum += float(loss_sum_ex.item())
-                tok_sum += n_comp
-                del out, logits, loss_sum_ex, ids, targets
+            for mb_start in range(0, len(batch_idxs), mb):
+                sub_idxs = batch_idxs[mb_start : mb_start + mb]
+                sub_exs = [examples[i] for i in sub_idxs]
+                max_seq = max(len(e["input_ids"]) for e in sub_exs)
+                min_prompt = min(e["prompt_len"] for e in sub_exs)
+                keep_n = max_seq - min_prompt + 1
+                if len(sub_exs) > 1 and keep_n <= 2048:
+                    ids_t = torch.full((len(sub_exs), max_seq), pad_id, dtype=torch.long, device=device)
+                    mask_t = torch.zeros((len(sub_exs), max_seq), dtype=torch.long, device=device)
+                    labels_t = torch.full((len(sub_exs), max_seq), -100, dtype=torch.long, device=device)
+                    for row_i, ex in enumerate(sub_exs):
+                        L = len(ex["input_ids"])
+                        ids_t[row_i, :L] = torch.tensor(ex["input_ids"], dtype=torch.long, device=device)
+                        mask_t[row_i, :L] = 1
+                        pl = ex["prompt_len"]
+                        cl = len(ex["comp_ids"])
+                        labels_t[row_i, pl : pl + cl] = torch.tensor(ex["comp_ids"], dtype=torch.long, device=device)
+                    out = model(input_ids=ids_t, attention_mask=mask_t, logits_to_keep=keep_n)
+                    # out.logits has positions [max_seq - keep_n .. max_seq - 1]; shift by 1 for next-token targets
+                    shift_logits = out.logits[:, :-1, :].float().reshape(-1, out.logits.size(-1))
+                    shift_labels = labels_t[:, max_seq - keep_n + 1 :].reshape(-1)
+                    loss_sum_ex = F.cross_entropy(shift_logits, shift_labels, ignore_index=-100, reduction="sum")
+                    (loss_sum_ex / float(batch_tokens)).backward()
+                    nll_sum += float(loss_sum_ex.item())
+                    tok_sum += sum(len(e["comp_ids"]) for e in sub_exs)
+                    del out, shift_logits, shift_labels, loss_sum_ex, ids_t, mask_t, labels_t
+                else:
+                    for ex in sub_exs:
+                        ids = torch.tensor([ex["input_ids"]], dtype=torch.long, device=device)
+                        n_comp = len(ex["comp_ids"])
+                        out = model(input_ids=ids, logits_to_keep=n_comp + 1)
+                        logits = out.logits[0, :-1, :].float()
+                        targets = torch.tensor(ex["comp_ids"], dtype=torch.long, device=device)
+                        loss_sum_ex = F.cross_entropy(logits, targets, reduction="sum")
+                        (loss_sum_ex / float(batch_tokens)).backward()
+                        nll_sum += float(loss_sum_ex.item())
+                        tok_sum += n_comp
+                        del out, logits, loss_sum_ex, ids, targets
 
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
             scheduler.step()
             optimizer.zero_grad()
-            torch.cuda.empty_cache()
             global_step += 1
             if global_step % 10 == 0 or start + args.grad_accum >= len(order):
                 peak_gb = torch.cuda.max_memory_allocated() / (1024**3)

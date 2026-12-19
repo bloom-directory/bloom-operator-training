@@ -31,7 +31,7 @@ import torch
 import torch.nn as nn
 
 from collect import BASH_TOOL, _extract_fallback_tool_calls
-from rl_grpo import RolloutResult, extract_turn_tokens, grpo_update_step
+from rl_grpo import RolloutResult, compact_messages, extract_turn_tokens, grpo_update_step
 
 
 def _parse_qwen3_output(raw: str, turn: int) -> tuple[str, str, list[dict[str, Any]]]:
@@ -198,16 +198,32 @@ class RLModelEngine:
 
     def _vllm_chat(self, msgs: list[dict[str, Any]], temperature: float, max_tokens: int) -> dict[str, Any]:
         clean_msgs = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in msgs]
-        body: dict[str, Any] = {
-            "model": self.vllm_lora_name,
-            "messages": clean_msgs,
-            "tools": [BASH_TOOL],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
-        if temperature > 0.0:
-            body["top_p"] = 0.95
-        resp = self._vllm_post("/v1/chat/completions", body, timeout=300)
+        budgets = [None, (12000, 4, 300), (7000, 2, 200)]
+        resp = None
+        last_err: Exception | None = None
+        for b in budgets:
+            cur_msgs = clean_msgs if b is None else compact_messages(clean_msgs, char_budget=b[0], keep_recent=b[1], old_limit=b[2])
+            body: dict[str, Any] = {
+                "model": self.vllm_lora_name,
+                "messages": cur_msgs,
+                "tools": [BASH_TOOL],
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            }
+            if temperature > 0.0:
+                body["top_p"] = 0.95
+            try:
+                resp = self._vllm_post("/v1/chat/completions", body, timeout=300)
+                break
+            except urllib.error.HTTPError as err:
+                err_body = err.read().decode("utf-8", "replace")[:400]
+                last_err = RuntimeError(f"vLLM HTTP {err.code}: {err_body}")
+                if err.code == 400 and ("context length" in err_body or "max_tokens" in err_body or "maximum" in err_body):
+                    print(f"[rl_server] vLLM 400 context overflow, re-compacting (budget={b}): {err_body[:160]}", flush=True)
+                    continue
+                raise last_err from err
+        if resp is None:
+            raise last_err or RuntimeError("vLLM request failed")
         msg = (resp.get("choices") or [{}])[0].get("message") or {}
         content = msg.get("content") or ""
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
@@ -420,6 +436,8 @@ def make_handler(engine: RLModelEngine):
                 else:
                     self._send(404, {"error": "not found"})
             except Exception as exc:
+                import traceback
+                traceback.print_exc()
                 self._send(500, {"error": repr(exc)})
 
         def log_message(self, *args) -> None:
@@ -445,8 +463,8 @@ def main() -> int:
     args = ap.parse_args()
 
     engine = RLModelEngine(args)
-    socketserver.TCPServer.allow_reuse_address = True
-    httpd = socketserver.TCPServer((args.host, args.port), make_handler(engine))
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    httpd = socketserver.ThreadingTCPServer((args.host, args.port), make_handler(engine))
     print(f"[rl_server] listening on http://{args.host}:{args.port} (mock={args.mock_tiny})", flush=True)
     httpd.serve_forever()
     return 0
