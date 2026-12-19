@@ -197,6 +197,11 @@ def main() -> int:
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     device = next(model.parameters()).device
+    total_vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024**3) if torch.cuda.is_available() else 0.0
+    low_vram = 0.0 < total_vram_gb < 50.0
+    if low_vram and args.micro_batch > 1:
+        print(f"[sft] {total_vram_gb:.1f}GB GPU detected (<50GB): forcing micro_batch=1 + per-step empty_cache", flush=True)
+        args.micro_batch = 1
     t0 = time.time()
     epoch_losses: list[float] = []
     val_losses: list[float] = []
@@ -287,6 +292,8 @@ def main() -> int:
             optimizer.step()
             scheduler.step()
             optimizer.zero_grad()
+            if low_vram and torch.cuda.is_available():
+                torch.cuda.empty_cache()
             global_step += 1
             if global_step % 10 == 0 or start + args.grad_accum >= len(order):
                 peak_gb = torch.cuda.max_memory_allocated() / (1024**3)

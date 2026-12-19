@@ -105,7 +105,7 @@ python3 /content/train_qwen3_bf16.py \\\\
   --model Qwen/Qwen3-14B \\\\
   --data /content/train_v11_clean.jsonl \\\\
   --out /content/runs/qwen3-14b-syn-v11 \\\\
-  --epochs 2 --lr 5e-5 --grad-accum 16 --micro-batch ${MICRO_BATCH} --lora-r 32 --lora-alpha 64 --max-len 16384 --val-frac 0.05 \\\\
+  --epochs 2 --lr 5e-5 --grad-accum 16 --micro-batch ${MICRO_BATCH} --lora-r 32 --lora-alpha 64 --max-len ${MAX_LEN:-12288} --val-frac 0.05 \\\\
   > /content/train.log 2>&1
 tar -C /content/runs/qwen3-14b-syn-v11 -czf /content/adapter.tar.gz adapter train.json
 echo DONE > /content/TRAIN_DONE
@@ -151,6 +151,12 @@ import subprocess, time, urllib.request
 subprocess.run(["pkill", "-f", "rl_server.py"], check=False)
 subprocess.run(["pkill", "-f", "vllm"], check=False)
 time.sleep(3)
+vram_mb = int(subprocess.check_output(
+    ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], text=True
+).strip().splitlines()[0])
+max_len = "32768" if vram_mb >= 70000 else "24576"
+max_seqs = "8" if vram_mb >= 70000 else "4"
+print(f"[eval] VRAM={vram_mb}MiB -> max_model_len={max_len}, max_num_seqs={max_seqs}", flush=True)
 log = open("/content/vllm.log", "w")
 cmd = [
     "vllm", "serve", "Qwen/Qwen3-14B",
@@ -160,8 +166,8 @@ cmd = [
     "--lora-modules", "bloom-student=${REMOTE_ADAPTER}",
     "--host", "127.0.0.1", "--port", "8000",
     "--kv-cache-dtype", "fp8",
-    "--max-model-len", "32768",
-    "--max-num-seqs", "8",
+    "--max-model-len", max_len,
+    "--max-num-seqs", max_seqs,
     "--gpu-memory-utilization", "0.92",
     "--enable-auto-tool-choice",
     "--tool-call-parser", "hermes",
