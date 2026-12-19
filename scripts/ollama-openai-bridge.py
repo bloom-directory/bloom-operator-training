@@ -14,6 +14,7 @@ import os
 import re
 import socketserver
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -170,7 +171,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path.rstrip("/") == "/v1/models":
-            self._send_json(200, {"object": "list", "data": [{"id": "bloom-operator:v10"}]})
+            try:
+                with urllib.request.urlopen(f"{OLLAMA_URL}/api/tags", timeout=5) as resp:
+                    tags = json.loads(resp.read().decode("utf-8")).get("models") or []
+                data = [{"id": m["name"], "object": "model"} for m in tags if m.get("name")]
+            except Exception:
+                data = [{"id": os.environ.get("OLLAMA_MODEL", "bloom-operator:v10"), "object": "model"}]
+            self._send_json(200, {"object": "list", "data": data})
         else:
             self._send_json(404, {"error": "not found"})
 
@@ -215,6 +222,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
                     "usage": usage,
                 })
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", "replace")[:500]
+            self._send_json(exc.code, {"error": f"Ollama HTTP {exc.code}: {err_body}"})
         except Exception as exc:
             self._send_json(500, {"error": repr(exc)})
 

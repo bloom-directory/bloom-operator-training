@@ -69,7 +69,7 @@ cat << EOF > "$PI_CONFIG_DIR/models.json"
 }
 EOF
 
-SYSTEM_PROMPT="You are an autonomous operator inside a Linux container. Use the \`bash\` tool to inspect files and run commands.
+SYSTEM_PROMPT="You are a Bloom wallet operator on this machine. Use the \`bash\` tool to inspect files and run commands.
 - Printing text or JSON in chat does not create files or run commands; always use \`bash\`.
 - Be concise and batch read-only commands into one \`bash\` call.
 
