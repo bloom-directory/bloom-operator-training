@@ -154,11 +154,16 @@ parts = sorted(glob.glob("/content/rl_part_*"))
 print("PARTS:" + " ".join(parts), flush=True)
 EOF
 
+cat > /tmp/colab_pack_rl_tar.py <<'EOF'
+import subprocess
+subprocess.run(["tar", "-C", "/content/rl_out/adapter", "-czf", "/content/rl_adapter_out.tar.gz", "."], check=True)
+print("PACKED")
+EOF
 cat > /tmp/colab_sync_rl_ckpt.sh <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p ${OUT_DIR@Q}/adapter
-timeout 180 colab exec -s ${SESSION@Q} -c 'import subprocess; subprocess.run(["tar", "-C", "/content/rl_out/adapter", "-czf", "/content/rl_adapter_out.tar.gz", "."], check=True); print("PACKED")' --timeout 150
+timeout 180 colab exec -s ${SESSION@Q} -f /tmp/colab_pack_rl_tar.py --timeout 150
 if scp -i ${K@Q} \
   -o "ProxyCommand=colab ssh --proxy-mode --force -s ${SESSION@Q} -i ${K@Q}" \
   -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
