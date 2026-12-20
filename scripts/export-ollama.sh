@@ -13,6 +13,7 @@ GGUF_PATH="${RUN_DIR}/model-bf16.gguf"
 MODELFILE="${RUN_DIR}/Modelfile.qwen3"
 
 LLAMA_CPP="${LLAMA_CPP_DIR:-/data/memo-training/llama.cpp-1.1.1}"
+export HF_HOME="${HF_HOME:-/data/hf-cache}"
 PY="${EXPORT_PYTHON:-/home/user/code/bloom/worktrees/agy-qwen-1109/bloom-grpo-gym/operator-ready/.venv/bin/python}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
