@@ -94,8 +94,11 @@ else
   colab upload -s "$S" "$DATA" /content/train_v11_clean.jsonl
 
   cat > /tmp/colab_launch_sft_v11.py <<EOF
-import os, subprocess
+import os, subprocess, time
 from pathlib import Path
+subprocess.run(["pkill", "-f", "vllm"], check=False)
+subprocess.run(["pkill", "-f", "rl_server.py"], check=False)
+time.sleep(3)
 subprocess.run(["pip", "install", "-q", "peft", "accelerate", "transformers>=4.51.0", "vllm"], check=True)
 os.makedirs("/content/runs/qwen3-14b-syn-v11", exist_ok=True)
 for f in ["/content/TRAIN_DONE", "/content/TRAIN_FAILED", "/content/train.log"]:
@@ -242,6 +245,8 @@ for t in tasks/evm/* tasks/solana/*; do
   idx=$((idx + 1))
   run_one "$idx" "$t" &
   pids+=($!)
+  # Stagger first wave slightly to avoid cold Petal-cache provisioning races
+  [ "$idx" -le "$EVAL_WORKERS" ] && sleep 8
   while [ "$(jobs -rp | wc -l)" -ge "$EVAL_WORKERS" ]; do
     sleep 2
   done
