@@ -89,7 +89,7 @@ def _to_ollama_msgs(msgs: list[dict]) -> list[dict]:
 
 def _call_ollama(body: dict) -> dict:
     payload: dict = {
-        "model": body.get("model", "bloom-operator:v10"),
+        "model": body.get("model", os.environ.get("OLLAMA_MODEL", "bloom-operator:latest")),
         "stream": False,
         "think": True,
         "messages": _to_ollama_msgs(body.get("messages") or []),
