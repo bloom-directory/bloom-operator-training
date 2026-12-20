@@ -185,16 +185,19 @@ EOF
 chmod +x /tmp/colab_sync_rl_ckpt.sh
 
 echo "[4/5] Running ${WORKERS}-worker parallel GRPO RL ($STEPS steps, max_tokens=${MAX_TOKENS})..."
+FAM_ARG=()
+[ -n "${RL_FAMILIES:-}" ] && FAM_ARG=(--families "$RL_FAMILIES")
 "$PY" "$GYM_DIR/rl_driver.py" \
   --server-url "http://127.0.0.1:${PORT}" \
   --steps "$STEPS" \
   --group-size 4 \
   --workers "$WORKERS" \
-  --max-turns 20 \
+  --max-turns 18 \
   --max-tokens "$MAX_TOKENS" \
   --temperature 0.7 \
   --checkpoint-every 10 \
   --checkpoint-cmd "/tmp/colab_sync_rl_ckpt.sh" \
+  "${FAM_ARG[@]}" \
   --log "$OUT_DIR/rl_train.jsonl"
 
 echo "[5/5] Saving and chunk-downloading final RL adapter..."
