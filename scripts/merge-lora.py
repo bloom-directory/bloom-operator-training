@@ -35,9 +35,11 @@ def main() -> None:
     )
     model = PeftModel.from_pretrained(model, args.adapter)
     model = model.merge_and_unload()
-    tok = AutoTokenizer.from_pretrained(args.adapter)
-
     model.save_pretrained(out)
+    try:
+        tok = AutoTokenizer.from_pretrained(args.adapter)
+    except Exception:
+        tok = AutoTokenizer.from_pretrained(args.base)
     tok.save_pretrained(out)
     print(f"merged {args.adapter} -> {out}")
 
