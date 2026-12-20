@@ -20,6 +20,7 @@ BENCH="/home/code/bloom/worktrees/antigravity/onchain-agent-bench/local-operator
 DATA="${DATA:-/data/bloom-operator-runs/syn-gym-v11/train_v11_clean.jsonl}"
 SFT_RUN="${SFT_RUN:-/data/bloom-operator-runs/qwen3-14b-syn-v11}"
 SKIP_SFT="${SKIP_SFT:-0}"
+SKIP_SERVE="${SKIP_SERVE:-0}"
 SKIP_EVAL="${SKIP_EVAL:-0}"
 KEEP_SESSION="${KEEP_SESSION:-0}"
 EVAL_WORKERS="${EVAL_WORKERS:-4}"
@@ -68,7 +69,9 @@ ensure_ssh() {
   [ "$sshok" = 1 ] || { echo "SSH_FAILED"; return 1; }
 }
 
-if [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
+if [ "$SKIP_SFT" = "2" ]; then
+  echo "=== [Stage 1] SKIP_SFT=2: adapter already on Colab $(date +%H:%M) ==="
+elif [ "$SKIP_SFT" = "1" ] && [ -f "$SFT_RUN/adapter/adapter_model.safetensors" ]; then
   echo "=== [Stage 1] SKIP_SFT=1: uploading existing adapter via scp $(date +%H:%M) ==="
   ensure_ssh
   tar -C "$SFT_RUN" -czf /tmp/sft_v11_upload.tar.gz adapter
@@ -145,8 +148,9 @@ if [ "$SKIP_EVAL" = "1" ]; then
   exit 0
 fi
 
-echo "=== [Stage 2] Serve adapter in vLLM (max-num-seqs=8, 32k) & run 29 tasks ($EVAL_WORKERS parallel workers) $(date +%H:%M) ==="
-cat > /tmp/colab_serve_v11.py <<EOF
+if [ "$SKIP_SERVE" != "1" ]; then
+  echo "=== [Stage 2] Serve adapter in vLLM & run 29 tasks ($EVAL_WORKERS parallel workers) $(date +%H:%M) ==="
+  cat > /tmp/colab_serve_v11.py <<EOF
 import subprocess, time, urllib.request
 subprocess.run(["pkill", "-f", "rl_server.py"], check=False)
 subprocess.run(["pkill", "-f", "vllm"], check=False)
@@ -186,7 +190,10 @@ for i in range(400):
 else:
     raise SystemExit("VLLM_TIMEOUT: " + open("/content/vllm.log").read()[-1500:])
 EOF
-timeout 1200 colab exec -s "$S" -f /tmp/colab_serve_v11.py --timeout 900
+  timeout 1200 colab exec -s "$S" -f /tmp/colab_serve_v11.py --timeout 900
+else
+  echo "=== [Stage 2] SKIP_SERVE=1: reusing live vLLM on :8000 ($EVAL_WORKERS parallel workers) $(date +%H:%M) ==="
+fi
 
 ensure_ssh
 tun=0
